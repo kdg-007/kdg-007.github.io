@@ -43,16 +43,15 @@ try{
   const ipad=await device();
   const [chooser]=await Promise.all([ipad.page.waitForEvent('filechooser'),ipad.frame.getByRole('button',{name:'Import spreadsheet'}).first().click()]);
   await chooser.setFiles(join(root,base,'tests/fixtures-sample-trip.xlsx'));
-  await ipad.frame.locator('.stop .what',{hasText:'Boat tour'}).waitFor({timeout:30000});
+  await ipad.frame.locator('.tcard',{hasText:'Boat tour'}).waitFor({timeout:30000});
   await ipad.frame.locator('#sync[data-state=ok]').waitFor({timeout:60000});
   // A photo added from a stop is saved into KeepIt through the real host bridge and shows as a thumbnail.
-  await ipad.frame.locator('.stop .what',{hasText:'Boat tour'}).click();await ipad.frame.locator('#sheet[open]').waitFor();
-  const [pick]=await Promise.all([ipad.page.waitForEvent('filechooser'),ipad.frame.locator('[data-sact=att-photo]').click()]);
+  await ipad.frame.locator('.tcard',{hasText:'Boat tour'}).locator('.tc-body').click();await ipad.frame.locator('.tcard.editing').waitFor();
+  const [pick]=await Promise.all([ipad.page.waitForEvent('filechooser'),ipad.frame.locator('.tcard.editing [data-act=ed-photo]').click()]);
   await pick.setFiles({name:'pier.jpg',mimeType:'image/jpeg',buffer:Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAkADADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCCiiivjj9VCiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA//9k=','base64')});
-  await ipad.frame.locator('#att-list').getByText('pier · file').waitFor({timeout:30000});
-  await ipad.frame.locator('#att-list img.thumb').waitFor({timeout:30000});
-  await ipad.frame.locator('#sheet button[value=save]').click();await ipad.frame.locator('#sheet').waitFor({state:'hidden'});
-  await ipad.frame.locator('.stop',{hasText:'Boat tour'}).locator('img.thumb').waitFor({timeout:30000});
+  await ipad.frame.locator('.tcard.editing .ed-doc',{hasText:'pier'}).locator('img.ed-img').waitFor({timeout:30000});
+  await ipad.frame.locator('.tcard.editing [data-act=ed-close]').click();
+  await ipad.frame.locator('.tcard',{hasText:'Boat tour'}).locator('img.tc-img').waitFor({timeout:30000});
   // The journal shows the stop photo as a blog post cover, and a day turns into a real KeepIt note whose text shows in the post.
   await tab(ipad.frame,'Journal');await ipad.frame.locator('.post img.cover-img').first().waitFor({timeout:30000});
   await ipad.frame.locator('[data-act=journal-text]').first().fill('Calm lake, great pancakes.');await ipad.frame.getByText('Journal saved').waitFor();
@@ -71,6 +70,18 @@ try{
   await ipad.frame.getByText('Offline road map · © OpenStreetMap contributors').waitFor({timeout:20000});
   assert.ok(await ipad.frame.locator('#map canvas').count()>0,'offline roads drawn');
   await ipad.context.setOffline(false);
+  // Saving the visible view stays on the map, shows progress there, and outlines what is saved.
+  await tab(ipad.frame,'Plan');await ipad.frame.locator('.tabs a',{hasText:'Map'}).click();await ipad.frame.locator('#map .leaflet-marker-icon').first().waitFor();
+  const outlinesBefore=await ipad.frame.locator('#map path.leaflet-interactive, #map svg path').count();
+  await ipad.frame.getByRole('button',{name:'Save this view offline'}).click();await ipad.frame.getByText('This view is already saved for offline use.').waitFor();
+  // Move the map beyond the saved trip area, then save what is on screen.
+  const mb=await ipad.frame.locator('#map').boundingBox();for(let k=0;k<5;k++){await ipad.page.mouse.move(mb.x+mb.width*0.8,mb.y+mb.height*0.15);await ipad.page.mouse.down();await ipad.page.mouse.move(mb.x+mb.width*0.1,mb.y+mb.height*0.15,{steps:12});await ipad.page.mouse.up();}
+  await ipad.frame.getByRole('button',{name:'Save this view offline'}).click();
+  await ipad.frame.locator('#view-save',{hasText:/Saved · \d+ pieces?, ready without signal/}).waitFor({timeout:90000});
+  assert.match(await ipad.frame.locator('html').evaluate(()=>location.href),/trips\.html(\?[^#]*)?#trip\/.+\/map$/,'still on the map');
+  assert.equal(await ipad.frame.locator('#map').count(),1);
+  assert.ok(await ipad.frame.locator('#map svg path').count()>outlinesBefore,'saved areas are outlined');
+  await ipad.page.waitForFunction(()=>localStorage.getItem('keepit-map-backup-pending')===null&&localStorage.getItem('travelit-view-save')===null,null,{timeout:60000});
 
   // iPhone: an empty device opens the trip from KeepIt by itself.
   const phone=await device();
@@ -80,7 +91,7 @@ try{
   await phone.frame.locator('label',{hasText:'Swimwear'}).click();await phone.frame.locator('.money',{hasText:'2/3'}).waitFor();
   await phone.frame.locator('#sync[data-state=ok]').waitFor({timeout:60000});
   // The offline map saved on the iPad installs on the second device by itself.
-  await phone.page.waitForFunction(async()=>(await document.querySelector('iframe[title="TravelIt trip planning workspace"]').contentWindow.keepItAppFiles.listMaps()).length===1,null,{timeout:60000,polling:1000});
+  await phone.page.waitForFunction(async()=>(await document.querySelector('iframe[title="TravelIt trip planning workspace"]').contentWindow.keepItAppFiles.listMaps()).length>=1,null,{timeout:60000,polling:1000});
   await tab(phone.frame,'Map');await phone.frame.getByText('1/1 areas saved').waitFor({timeout:15000});
 
   // Back on the iPad the edit from the phone arrives.

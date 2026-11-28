@@ -40,42 +40,51 @@ async function run(engine){
     // Import every sheet of the workbook.
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import spreadsheet'}).first().click()]);
     await chooser.setFiles(fixture);await page.waitForURL(/#trip\/.+\/plan$/);
-    assert.equal(await page.locator('.stop .what').count(),6,'all stops imported');
-    assert.match(await page.locator('.stop',{hasText:'Morning swim'}).innerText(),/Optional \/ weather/,'priority from Activity Links');
+    assert.equal(await page.locator('.tcard').count(),6,'all stops imported');
+    assert.match(await page.locator('.tcard',{hasText:'Morning swim'}).innerText(),/Optional \/ weather/,'priority from Activity Links');
+    // The plan reads as day pages: nothing scrolls sideways, and scrolling never moves a stop.
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways scrolling');
+    assert.equal(await page.locator('.dayp').count(),2);assert.equal(await page.locator('.dayp').first().locator('.strip .seg').count(),4,'day strip shows every stop');
+    const card=name=>page.locator('.tcard',{hasText:name});
+    const boatBefore=await card('Boat tour').locator('.tc-time').innerText();
+    await card('Boat tour').hover();await page.mouse.wheel(0,400);await page.mouse.wheel(0,-400);
+    assert.equal(await card('Boat tour').locator('.tc-time').innerText(),boatBefore,'scrolling does not change times');
 
-    // Edit a stop: change its time, attach a KeepIt note and add a new photo.
-    await page.locator('.stop .what',{hasText:'Boat tour'}).click();await page.locator('#sheet[open]').waitFor();
-    await page.locator('#sheet [name=time]').fill('10:00');
-    await page.locator('[data-sact=att-pick]').click();await page.locator('#att-items label',{hasText:'Pier sketch'}).locator('input').check();await page.locator('[data-sact=att-add]').click();
-    const [pick]=await Promise.all([page.waitForEvent('filechooser'),page.locator('[data-sact=att-photo]').click()]);
+    // Edit a stop in place (no dialog): time, notes, a linked KeepIt note and a new photo.
+    await card('Boat tour').locator('.tc-body').click();const ed=page.locator('.tcard.editing');await ed.waitFor();
+    assert.equal(await page.locator('#sheet[open]').count(),0,'editing happens in the page');
+    await ed.locator('[data-ed=time]').fill('10:00');await page.getByText('Saved',{exact:true}).waitFor();
+    await ed.locator('[data-ed=notes]').fill('Bring jackets; the deck gets windy.');
+    await ed.locator('[data-act=ed-pick]').click();await ed.locator('.ed-picker label',{hasText:'Pier sketch'}).locator('input').check();await ed.locator('[data-act=ed-add]').click();await page.getByText('Linked to this stop').waitFor();
+    const [pick]=await Promise.all([page.waitForEvent('filechooser'),page.locator('.tcard.editing [data-act=ed-photo]').click()]);
     await pick.setFiles({name:'pier.jpg',mimeType:'image/jpeg',buffer:photo});
-    await page.locator('#att-list').getByText('pier.jpg').waitFor();
-    await page.locator('#sheet button[value=save]').click();await page.locator('#sheet').waitFor({state:'hidden'});
-    const boat=page.locator('.stop',{hasText:'Boat tour'});
-    assert.match(await boat.innerText(),/10:00/);assert.equal(await boat.locator('.thumbs > *').count(),2,'two KeepIt items linked');
-    await boat.locator('img.thumb').waitFor();
+    await page.locator('.tcard.editing .ed-doc',{hasText:'pier.jpg'}).waitFor();
+    assert.equal(await page.locator('.tcard.editing [data-ed=notes]').inputValue(),'Bring jackets; the deck gets windy.','typed notes survive other edits');
+    await page.locator('.tcard.editing [data-act=ed-close]').click();await page.locator('.tcard.editing').waitFor({state:'detached'});
+    // The card shows the photo large, the notes and the linked note's text.
+    assert.match(await card('Boat tour').innerText(),/10:00–12:00[\s\S]*Boat tour[\s\S]*Boat pier[\s\S]*Bring jackets[\s\S]*Pier sketch/);
+    await card('Boat tour').locator('img.tc-img').waitFor();
 
-    // Timeline shows readable blocks with the attached photo.
-    await page.getByRole('button',{name:'Timeline'}).click();
-    const block=page.locator('.tl-block',{hasText:'Boat tour'});
-    assert.match(await block.innerText(),/10:00[\s\S]*Boat tour[\s\S]*Boat pier/);
-    await block.locator('img:not([hidden])').waitFor();
-    await block.click();await page.locator('#sheet[open]').waitFor();await page.getByRole('button',{name:'Close'}).click();
-    // Drag a block 30 minutes later, then stretch it by 30 minutes from its right edge.
-    const pph=Number(await page.locator('.tl-inner').getAttribute('data-pph'));
-    let box=await block.boundingBox();
-    await page.mouse.move(box.x+20,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+20+pph/4,box.y+box.height/2,{steps:6});await page.mouse.move(box.x+20+pph/2,box.y+box.height/2,{steps:6});await page.mouse.up();
-    await page.getByText('Boat tour → 10:30').waitFor();
-    box=await page.locator('.tl-block',{hasText:'Boat tour'}).boundingBox();
-    await page.mouse.move(box.x+box.width-5,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width-5+pph/2,box.y+box.height/2,{steps:8});await page.mouse.up();
-    await page.getByText('Boat tour · 2 h 30 min').waitFor();
-    assert.equal(await page.locator('#sheet[open]').count(),0,'dragging does not open the editor');
-    await page.getByRole('button',{name:'List',exact:true}).click();
+    // Running longer or later pushes only the stops it would overlap; Undo puts the times back.
+    await card('Boat tour').locator('.tc-body').click();await page.locator('.tcard.editing [data-ed=time]').fill('12:30');
+    await page.getByText(/Saved · 1 later stop pushed/).waitFor();
+    assert.match(await card('Hotel check-in').locator('.tc-time').innerText(),/^14:30/);assert.match(await card('Breakfast by the lake').locator('.tc-time').innerText(),/^08:30/);
+    await page.getByRole('button',{name:'Undo time change'}).click();await page.getByText('Times restored').waitFor();
+    assert.match(await card('Hotel check-in').locator('.tc-time').innerText(),/^14:00/);
+    assert.equal(await page.locator('.tcard.editing [data-ed=time]').inputValue(),'10:00','the editor stays open on the restored time');
+    for(const [f,label] of [['len','15 minutes longer'],['len','15 minutes longer'],['time','15 minutes later'],['time','15 minutes later']]){await page.locator('.tcard.editing').getByRole('button',{name:label}).click();await page.waitForTimeout(250)}
+    await page.locator('.tcard.editing .stepper output',{hasText:'2 h 30 min'}).waitFor();assert.equal(await page.locator('.tcard.editing [data-ed=time]').inputValue(),'10:30');
+    assert.match(await card('Hotel check-in').locator('.tc-time').innerText(),/^14:00/,'no overlap, nothing pushed');
+    await page.keyboard.press('Escape');await page.locator('.tcard.editing').waitFor({state:'detached'}).catch(()=>page.locator('.tcard.editing [data-act=ed-close]').click());
     // Sketch from a stop (KeepIt's sketchbook is stood in by the bridge).
-    await page.locator('.stop .what',{hasText:'Morning swim'}).click();await page.locator('#sheet[open]').waitFor();
-    await page.locator('[data-sact=att-sketch]').click();await page.locator('#att-list').getByText('Sketch',{exact:true}).waitFor();
-    await page.locator('#sheet button[value=save]').click();await page.locator('#sheet').waitFor({state:'hidden'});
-    assert.match(await page.locator('.stop',{hasText:'Morning swim'}).innerText(),/Sketch/);
+    await card('Morning swim').locator('.tc-body').click();await page.locator('.tcard.editing [data-act=ed-sketch]').click();
+    await page.locator('.tcard.editing .ed-doc',{hasText:'Morning swim · sketch'}).waitFor();await page.locator('.tcard.editing [data-act=ed-close]').click();
+    // Adding a stop puts it after the day's last stop and opens it for typing.
+    await page.locator('.dayp').nth(1).getByRole('button',{name:'Add stop'}).click();await page.locator('.tcard.editing').waitFor();
+    assert.equal(await page.evaluate(()=>document.activeElement.className),'ed-title');
+    await page.keyboard.type('Ice cream stop');await page.waitForTimeout(900);await page.locator('.tcard.editing [data-act=ed-close]').click();
+    assert.match(await card('Ice cream stop').locator('.tc-time').innerText(),/^12:30/);
+    await card('Ice cream stop').locator('.tc-body').click();await page.locator('.tcard.editing [data-act=ed-delete]').click();await page.getByText('Stop deleted').waitFor();
     // Running late on day 1 at 08:00: everything from the current stop moves 30 minutes, and Undo restores it.
     await page.locator('.tabs a',{hasText:'Today'}).click();await page.locator('#sim-day').selectOption('2030-03-01');await page.locator('#sim-time').fill('08:00');await page.getByRole('button',{name:'Show',exact:true}).click();
     await page.getByRole('button',{name:'+30 min'}).click();await page.getByText(/stops moved later by 30 min/).waitFor();
