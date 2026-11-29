@@ -21,7 +21,7 @@ button{cursor:pointer}:focus-visible{outline:3px solid var(--coral);outline-offs
 .btn.ghost{background:transparent;color:inherit;border-color:#ffffff40}.btn[disabled]{opacity:.5;cursor:default}
 .top{background:var(--teal);color:var(--teal-ink)}
 .top .wrap{display:flex;align-items:center;gap:12px;min-height:56px;padding-top:env(safe-area-inset-top)}
-@media(min-width:1100px){.top .wrap{padding-right:max(max(3vw,14px),calc(var(--connected-controls-width,0px) - (100vw - min(1180px,100vw))/2))}}
+.top .wrap{padding-right:max(max(3vw,14px),calc(var(--connected-controls-width,0px) - (100vw - min(1180px,100vw))/2))}
 .brand{font-weight:700;font-size:20px;text-decoration:none}.crumb{opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sync{cursor:pointer;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;background:#ffffff22}.sync[data-state=ok]{background:#2f7a55}.sync[data-state=warn]{background:var(--coral)}
 .net{background:var(--coral);color:#fff;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700}
@@ -207,3 +207,7 @@ body.map-open{overflow:hidden}body.map-open .tabs{z-index:auto}
 @media (max-width:760px){.ed{grid-template-columns:1fr}}
 .map-wrap>.map-note{position:absolute;left:10px;right:10px;bottom:28px;top:auto;z-index:450;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:#fffffff2;color:#18201f;font-weight:600;font-size:14px;box-shadow:0 2px 10px #0003}
 .map-wrap>.map-note[hidden]{display:none}.map-wrap>.map-note span{flex:1;min-width:12em}
+
+/* Trip file status: a quiet dot (tap for details); the suite shows the KeepIt connection beside it. */
+.top .sync{font-size:0;width:12px;height:12px;padding:0;border-radius:50%;background:#ffffff66;box-shadow:0 0 0 3px #ffffff1f}
+.top .sync[data-state=ok]{background:#5cc58f}.top .sync[data-state=warn]{background:#ff9a7a}

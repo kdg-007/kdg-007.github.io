@@ -42,7 +42,7 @@ async function layout(browser,origin){
   context.on('page',p=>{p.on('pageerror',e=>console.error('LAYOUT_PAGE_ERROR',e.message));p.on('console',m=>{if(m.type()==='error')console.error('LAYOUT_CONSOLE',m.text());});});context.on('requestfailed',r=>console.error('LAYOUT_REQUEST_FAILED',r.url(),r.failure()));
   const page=await context.newPage();await page.goto(origin+'/thinkit/');await page.locator('#diStartCreate').click();
   await page.getByRole('button',{name:'Create blank project',exact:true}).click();
-  for(const scheme of ['journal','linen','midnight','forest','lavender']){
+  for(const scheme of ['light','dark','journal','linen','midnight','forest','lavender']){
    await page.locator('html').evaluate((node,scheme)=>node.dataset.appScheme=scheme,scheme);
    const samples=await page.evaluate(()=>{
     const luminance=value=>(value.match(/[\d.]+/g)||[]).slice(0,3).map(Number).reduce((sum,n,i)=>{const v=n/255;return sum+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);},0);

@@ -4,7 +4,7 @@
  'use strict';
  const modes=Object.freeze([
   {id:'liveit',label:'LiveIt',help:'Today, tasks and journal'},
-  {id:'keepit',label:'KeepIt',help:'Canonical notes and files'},
+  {id:'keepit',label:'KeepIt',help:'Notes, files and photos'},
   {id:'thinkit',label:'ThinkIt',help:'Mind maps and diagrams'},
   {id:'travelit',label:'TravelIt',help:'Trips and activities'}
  ]);
@@ -16,11 +16,14 @@
   return;
  }
  const current=selected[0];
+ // Small line icons drawn in the page, so they look the same on every device.
+ const icon=(d,label='')=>'<svg class="suite-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+d+'</svg>'+(label?'<span class="suite-label">'+label+'</span>':'');
+ const ICON={apps:'<rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/>',cloud:'<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.4 4.3 4.3 0 0 0 7 18z"/>'};
  document.documentElement.dataset.connectedApp=current;
  const nav=document.createElement('nav');
  nav.id='connected-apps-nav';nav.setAttribute('aria-label','Connected applications');
  const opener=document.createElement('button');
- opener.type='button';opener.id='connected-apps-toggle';opener.textContent='▦ Apps';
+ opener.type='button';opener.id='connected-apps-toggle';opener.innerHTML=icon(ICON.apps,'Apps');opener.setAttribute('aria-label','Apps');
  opener.setAttribute('aria-expanded','false');opener.setAttribute('aria-controls','connected-apps-list');
  opener.setAttribute('title','Open another app without closing LiveIt');
  const list=document.createElement('div');list.id='connected-apps-list';list.hidden=true;
@@ -63,8 +66,9 @@
   if(!detail?.message)return;
   connection.hidden=false;
   const labels={local:'Connect KeepIt',connected:'KeepIt connected',connecting:'Connecting…',waiting:'Sync waiting',signin:'Reconnect KeepIt','choose-folder':'Choose KeepIt folder',error:'Connection needs attention'};
-  connection.textContent=labels[detail.phase]||'KeepIt connection';
-  connection.setAttribute('aria-label',connection.textContent+' · '+detail.message);
+  const short={local:'Connect',connected:'Synced',connecting:'Connecting…',waiting:'Waiting',signin:'Sign in','choose-folder':'Choose folder',error:'Sync issue'};
+  connection.innerHTML=icon(ICON.cloud,short[detail.phase]||'Sync')+'<i class="suite-dot" aria-hidden="true"></i>';
+  connection.setAttribute('aria-label',(labels[detail.phase]||'KeepIt connection')+' · '+detail.message);
   connection.dataset.phase=detail.phase;
   connection.title=detail.message+' · Open connection details';
  };
@@ -138,7 +142,7 @@
   return true;
  }
  const note=document.createElement('p');note.className='connected-apps-notice';
- note.textContent='Native notes use KeepIt. Device save is not proof of OneDrive sync. Existing standalone app data is not migrated.';
+ note.textContent='Notes and files are kept in KeepIt.';
  list.append(note);nav.append(opener,list);document.body.append(nav);
  if(!presentConnectedWorkspace()){
   const observer=new MutationObserver(()=>{

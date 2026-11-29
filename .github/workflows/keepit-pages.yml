@@ -68,7 +68,7 @@ jobs:
           html=Path('_site/index.html')
           s=html.read_text()
           css='<link rel="stylesheet" href="/keepit-responsive-qa.css?v=20261103b">'
-          appearance='<link rel="stylesheet" href="/partners/design/app-appearance.css?v=workspace-2"><script src="/partners/design/app-appearance.js?v=journal-1"></script>'
+          appearance='<link rel="stylesheet" href="/partners/design/app-appearance.css?v=clean-1"><script src="/partners/design/app-appearance.js?v=clean-1"></script>'
           js='<script src="/keepit-responsive-qa.js?v=20261103b" defer></script>'
           if s.count('</head>')!=1 or s.count('</body>')!=1:raise SystemExit('Unexpected KeepIt HTML: QA overlay refused')
           if 'keepit-responsive-qa.css' in s or 'keepit-responsive-qa.js' in s:raise SystemExit('Refusing duplicate QA overlay')
@@ -116,7 +116,7 @@ jobs:
               ('partners/liveit/thinkit/connected-w18e-c15396/index.html','liveit'),
           ]
           css='<link rel="stylesheet" href="/partners/design/app-family-v1.css">'
-          appearance='<link rel="stylesheet" href="/partners/design/app-appearance.css?v=workspace-2"><script src="/partners/design/app-appearance.js?v=journal-1"></script>'
+          appearance='<link rel="stylesheet" href="/partners/design/app-appearance.css?v=clean-1"><script src="/partners/design/app-appearance.js?v=clean-1"></script>'
           for rel,app in pages:
               file=Path('_site')/rel
               current=Path(rel)

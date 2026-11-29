@@ -35,13 +35,13 @@ const server=createServer({key:readFileSync(key),cert:readFileSync(cert)},(req,r
 });
 const screens=[
  {app:'liveit',path:'/partners/liveit/thinkit/c15396ee7cd1cba9b5e5/index.html',
-  selector:'.app-shell',token:'--ground',expected:'#e9dfcb'},
+  selector:'.app-shell',token:'--ground',expected:'#f5f3ee'},
  {app:'liveit',path:'/partners/liveit/thinkit/connected-w18e-c15396/index.html',
-  selector:'.app-shell',token:'--ground',expected:'#e9dfcb'},
+  selector:'.app-shell',token:'--ground',expected:'#f5f3ee'},
  {app:'thinkit',path:'/thinkit/index.html',
-  selector:'#app .topbar',token:'--paper',expected:'#e9dfcb',onBody:true},
+  selector:'#app .topbar',token:'--paper',expected:'#f5f3ee',onBody:true},
  {app:'travelit',path:'/partners/travelit/thinkit/afda98f5ced9406d0fe5/index.html',
-  selector:'#app .topbar',token:'--paper',expected:'#e9dfcb'}
+  selector:'#app .topbar',token:'--paper',expected:'#f5f3ee'}
 ];
 const layouts=[
  {name:'iphone',width:393,height:852,device:'iPhone'},
@@ -138,12 +138,12 @@ async function checkLauncher(browser,origin,layout){
     assert.equal(await editor.locator('#docName').inputValue(),'Mobile focus test');
     console.log('THINKIT_MOBILE_CANVAS_EXIT_'+browser.browserType().name().toUpperCase()+'_PASS');
    }
-   assert.equal(await page.locator('html').getAttribute('data-app-scheme'),'journal');
+   assert.equal(await page.locator('html').getAttribute('data-app-scheme'),'light');
    if(layout.name==='macbook'&&browser.browserType().name()==='chromium'){
     await page.screenshot({path:join(screenshots,workspace.id+'-journal.png')});
    }
    await checkMenu(page,workspace.label);
-   const returned=await open(bar(page).getByRole('link',{name:'LiveIt',exact:true}));
+   const returned=await open(bar(page).locator('#connected-apps-list a',{hasText:'LiveIt'}));
    assert.equal(await bar(returned).locator('.connected-shell-current').innerText({timeout:15000}),'Today');
    await returned.close();
    await page.close();
@@ -153,10 +153,11 @@ async function checkLauncher(browser,origin,layout){
   if(layout.name==='macbook'){
    const mirror=await context.newPage();
    await mirror.goto(origin+'/partners/connected/?connected-app=keepit',{waitUntil:'domcontentloaded'});
+   await home.locator('#connected-apps-toggle').click();
    await home.getByRole('button',{name:'Appearance',exact:true}).click();
    const preference=home.getByLabel('Color scheme',{exact:true});
    const frame=home.frameLocator('iframe[title="LiveIt journal workspace"]');
-   for(const value of ['midnight','linen','lavender','forest','journal']){
+   for(const value of ['dark','midnight','linen','lavender','forest','journal','light']){
     await preference.selectOption(value);
     await frame.locator('html[data-app-scheme="'+value+'"]').waitFor({state:'attached'});
     await mirror.locator('html[data-app-scheme="'+value+'"]').waitFor({state:'attached'});
@@ -181,7 +182,7 @@ async function checkLauncher(browser,origin,layout){
    await reopened.goto(address,{waitUntil:'domcontentloaded'});
    await reopened.frameLocator('iframe[title="LiveIt journal workspace"]').locator('#app .app-shell')
     .waitFor({state:'visible',timeout:20000});
-   assert.equal(await reopened.locator('html').getAttribute('data-app-scheme'),'journal');
+   assert.equal(await reopened.locator('html').getAttribute('data-app-scheme'),'light');
    if(browser.browserType().name()==='chromium')await reopened.screenshot({path:join(screenshots,'liveit-journal.png')});
    console.log('SHARED_APPEARANCE_SYNC_AND_REOPEN_'+browser.browserType().name().toUpperCase()+'_PASS');
   }
