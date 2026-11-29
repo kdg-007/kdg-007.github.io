@@ -106,7 +106,7 @@ async function noteBlocks(ref){
 }
 function hydrateNotes(root=document){
   for(const el of root.querySelectorAll('[data-note]:not([data-done])')){el.dataset.done='1';const ref=JSON.parse(el.dataset.note);
-    noteBlocks(ref).then(n=>{if(!n?.blocks?.length){el.innerHTML='<p class="muted">Open the note in KeepIt to write the story.</p>';return}
+    noteBlocks(ref).then(n=>{if(!n?.blocks?.length){el.innerHTML=el.dataset.empty??'<p class="muted">Open the note in KeepIt to write the story.</p>';return}
       let list=false;el.innerHTML=n.blocks.map(b=>{const open=b.type==='item'&&!list?'<ul>':'',close=b.type!=='item'&&list?'</ul>':'';list=b.type==='item';
         return close+open+(b.type==='heading'?`<h3>${esc(b.text)}</h3>`:b.type==='item'?`<li>${esc(b.text)}</li>`:`<p>${esc(b.text).replace(/\n/g,'<br>')}</p>`)}).join('')+(list?'</ul>':'')})}
 }
@@ -126,7 +126,9 @@ function render(){
   tabs.firstElementChild.innerHTML=`<a href="#trips" class="all-trips">‹ All trips</a>`+TABS.map(([id,l])=>`<a href="${link(r.trip,id)}" ${id===r.tab?'aria-current="page"':''}>${l}</a>`).join('')+`<a href="#" data-act="edit-trip" style="margin-left:auto">Trip details</a>`;
   view.innerHTML=({today:viewToday,plan:viewPlan,map:viewMap,bookings:viewBookings,packing:viewPacking,budget:viewBudget,journal:viewJournal})[r.tab](r.trip);
   if(r.tab==='map'){mountMap(r.trip);document.body.classList.toggle('map-open',!!state.ui.mapFull)}
-  hydrateThumbs();
+  hydrateThumbs();document.documentElement.style.setProperty('--tabs-h',(tabs.hidden?0:tabs.getBoundingClientRect().height)+'px');
+  for(const n of view.querySelectorAll('.ed-notes')){n.style.height='auto';n.style.height=n.scrollHeight+'px'}
+  if(state.ui.scrollTo&&r.tab==='plan'){const n=document.getElementById('stop-'+state.ui.scrollTo);state.ui.scrollTo=null;n?.scrollIntoView({block:'center'})}
 }
 
 /* ---------- My trips ---------- */
@@ -230,33 +232,136 @@ async function shiftDay(t,day,fromId,delta){
 }
 async function undoShift(t){
   const last=state.ui.lastShift;if(!last||last.trip!==t.id)return;
-  await commit(async()=>{for(const b of last.before){const s=of('stop').find(x=>x.id===b.id);if(s)await saveStop(t,{...s,time:b.time})}},'Times restored');
+  await commit(async()=>{for(const b of last.before){const s=of('stop').find(x=>x.id===b.id);if(s)await saveStop(t,{...s,time:b.time,...(b.date?{date:b.date}:{}),...(b.durationMinutes!==undefined?{durationMinutes:b.durationMinutes}:{})})}},'Times restored');
   state.ui.lastShift=null;keepUi();render();
 }
 
-/* ---------- Plan: list and timeline ---------- */
+/* ---------- Plan: each day is a page section that fits the screen; cards edit in place ---------- */
+const endOf=s=>mins(s.time)+(s.durationMinutes||0);
+/** Day facts for a card: gap before it, or overlap with the previous stop. */
+function dayFlow(list){
+  const out=new Map();let prev=null;
+  for(const s of list.filter(x=>x.time)){
+    if(prev){const gap=mins(s.time)-endOf(prev);out.set(s.id,gap<0?{overlap:-gap,with:prev}:gap>=15?{free:gap}:{})}
+    if(!prev||endOf(s)>endOf(prev))prev=s;
+  }
+  return out;
+}
 function viewPlan(t){
-  const tl=state.ui.planView==='timeline',days=daysOf(t),st=stopsOf(t);
-  const head=`<div class="row between" style="margin-bottom:8px"><h1>Plan</h1><div class="row"><div class="row" role="group" aria-label="View"><button class="chip" data-act="plan-view" data-v="list" aria-pressed="${!tl}">List</button><button class="chip" data-act="plan-view" data-v="timeline" aria-pressed="${tl}">Timeline</button></div><button class="btn teal" data-act="new-stop" data-day="${days[0]}">Add stop</button></div></div>
-  <div class="row small muted">${TYPES.filter(x=>st.some(s=>typeOf(s)===x)).map(x=>`<span class="row" style="gap:5px"><span class="dot" style="background:${TYPE_COLOR[x]}"></span>${TYPE_LABEL[x]}</span>`).join('')}</div>`;
-  if(tl)return head+timelineHtml(t);
+  const list=state.ui.planView==='list',days=daysOf(t),st=stopsOf(t);
+  const head=`<div class="row between plan-head"><h1>Plan</h1><div class="row"><div class="row" role="group" aria-label="View"><button class="chip" data-act="plan-view" data-v="board" aria-pressed="${!list}">Day pages</button><button class="chip" data-act="plan-view" data-v="list" aria-pressed="${list}">List</button></div></div></div>
+  <div class="row small muted">${TYPES.filter(x=>st.some(s=>typeOf(s)===x)).map(x=>`<span class="row" style="gap:5px"><span class="dot" style="background:${TYPE_COLOR[x]}"></span>${TYPE_LABEL[x]}</span>`).join('')}</div>
+  <nav class="day-jump" aria-label="Days">${days.map((d,i)=>`<a href="#" data-act="jump-day" data-day="${d}">Day ${i+1} · ${dayName(d).split(',')[0]}</a>`).join('')}</nav>`;
+  if(!list)return head+boardHtml(t);
   return head+days.map((d,i)=>{const l=st.filter(s=>s.date===d);
-    const first=l.find(s=>!s.done&&s.time);
-    return `<div class="section-head"><h2>Day ${i+1} · ${longDay(d)}</h2><span class="row"><span class="muted small nowrap">${l.length?`${l[0].time||''}–${l.at(-1).time?hhmm(mins(l.at(-1).time)+(l.at(-1).durationMinutes||0)):''}`:''}</span>${first?`<button class="btn sm" data-act="late-open" data-day="${d}" data-from="${esc(first.id)}">Shift times</button>`:''}</span></div>${state.ui.lateOpen===d?lateHtml(t,d,first?.id,true):''}
+    return `<div class="section-head" id="day-${d}"><h2>Day ${i+1} · ${longDay(d)}</h2>${dayTools(t,d,l)}</div>${state.ui.lateOpen===d?lateHtml(t,d,l.find(s=>!s.done&&s.time)?.id,true):''}
     <ul class="stops">${l.map(s=>stopRow(t,s)).join('')}<li class="add-row"><button class="btn sm" data-act="new-stop" data-day="${d}">Add stop to day ${i+1}</button></li></ul>`}).join('');
 }
-function timelineHtml(t){
-  const st=stopsOf(t).filter(s=>s.time),days=daysOf(t);
-  const t0=Math.floor(Math.min(...st.map(s=>mins(s.time)),8*60)/60)*60,t1=Math.ceil(Math.max(...st.map(s=>mins(s.time)+(s.durationMinutes||30)),18*60)/60)*60;
-  const pph=state.ui.zoom||150,W=(t1-t0)/60*pph,mo=moment(t);
-  const hours=[];for(let m=t0;m<=t1;m+=60)hours.push(m);
-  return `<div class="row small muted" style="margin:10px 0">Tap a block to edit · drag it to move · drag its right edge to change length.<span class="grow"></span><button class="chip" data-act="zoom" data-z="-1" aria-label="Narrower">−</button><button class="chip" data-act="zoom" data-z="1" aria-label="Wider">+</button></div>
-  <div class="tl"><div class="tl-inner" data-t0="${t0}" data-pph="${pph}"><div class="tl-scale" style="width:${W}px">${hours.map(m=>`<span style="left:${(m-t0)/60*pph}px">${hhmm(m)}</span>`).join('')}</div>
-  ${days.map((d,i)=>`<div class="tl-row" data-day="${d}"><div class="tl-day">Day ${i+1}<br><span class="small muted">${dayName(d).split(',')[0]}</span></div><div class="tl-track" style="width:${W}px">${hours.map(m=>`<i class="tl-hour" style="left:${(m-t0)/60*pph}px"></i>`).join('')}
-   ${mo.date===d?`<i class="tl-now" style="left:${(mo.m-t0)/60*pph}px" title="Now"></i>`:''}
-   ${st.filter(s=>s.date===d).map(s=>{const p=placeById(s.placeId),w=Math.max(28,(s.durationMinutes||30)/60*pph-3),img=(s.keepItDocuments||[]).find(x=>x.kind!=='note');
-    return `<button class="tl-block${s.done?' done':''}" data-act="edit-stop" data-drag="${esc(s.id)}" data-id="${esc(s.id)}" style="left:${(mins(s.time)-t0)/60*pph+1}px;width:${w}px;background:${TYPE_COLOR[typeOf(s)]}" title="${esc(`${s.time} ${s.title}${p?' · '+p.name:''}`)}">
-    <span class="t">${esc(s.time)}${w>90&&s.durationMinutes?' · '+fmtDur(s.durationMinutes):''}</span><b>${esc(s.title)}</b>${w>70&&p?`<span class="t">${esc(p.name)}</span>`:''}${img&&w>60?`<img data-thumb="${esc(JSON.stringify(img))}" alt="" hidden>`:''}<i class="tl-grip" aria-hidden="true"></i></button>`}).join('')}</div></div>`).join('')}</div></div>`;
+function dayTools(t,d,l){
+  const first=l.find(s=>!s.done&&s.time),undo=state.ui.lastShift?.trip===t.id&&state.ui.lastShift.day===d;
+  return `<span class="row"><span class="muted small nowrap">${l.filter(s=>s.time).length?`${l.find(s=>s.time).time}–${hhmm(Math.max(...l.filter(s=>s.time).map(endOf)))}`:''}</span>${undo?`<button class="btn sm" data-act="late-undo">Undo time change</button>`:''}${first?`<button class="btn sm" data-act="late-open" data-day="${d}" data-from="${esc(first.id)}">Shift times</button>`:''}<button class="btn sm teal" data-act="new-stop" data-day="${d}">Add stop</button></span>`;
+}
+function boardHtml(t){
+  const st=stopsOf(t),timed=st.filter(s=>s.time),days=daysOf(t),mo=moment(t);
+  const t0=Math.floor(Math.min(...timed.map(s=>mins(s.time)),8*60)/60)*60,t1=Math.ceil(Math.max(...timed.map(endOf),18*60)/60)*60,pct=m=>((Math.max(t0,Math.min(t1,m))-t0)/(t1-t0)*100).toFixed(3);
+  const marks=[];for(let m=t0;m<=t1;m+=120)marks.push(m);
+  return days.map((d,i)=>{const l=st.filter(s=>s.date===d),flow=dayFlow(l),done=l.filter(s=>s.done).length;
+    const strip=`<div class="strip" aria-hidden="true"><div class="strip-scale">${marks.map(m=>`<span style="left:${pct(m)}%">${hhmm(m)}</span>`).join('')}</div><div class="strip-bar">
+      ${l.filter(s=>s.time).map(s=>`<button tabindex="-1" class="seg${s.done?' done':''}${flow.get(s.id)?.overlap?' clash':''}" data-act="jump-stop" data-id="${esc(s.id)}" title="${esc(s.time+' '+s.title)}" style="left:${pct(mins(s.time))}%;width:calc(${(pct(endOf(s)||mins(s.time)+15)-pct(mins(s.time))).toFixed(3)}% - 2px);background:${TYPE_COLOR[typeOf(s)]}"></button>`).join('')}
+      ${mo.date===d&&mo.m>=t0&&mo.m<=t1?`<i class="strip-now" style="left:${pct(mo.m)}%"></i>`:''}</div></div>`;
+    return `<section class="dayp" id="day-${d}"><header class="dayp-head"><div><span class="kicker">Day ${i+1}${mo.date===d?' · Today':''}</span><h2>${longDay(d)}</h2><span class="small muted">${l.length} stops${done?` · ${done} done`:''}</span></div>${dayTools(t,d,l)}</header>
+    ${state.ui.lateOpen===d?lateHtml(t,d,l.find(s=>!s.done&&s.time)?.id,true):''}${strip}
+    <div class="cards-flow">${l.map(s=>state.ui.editStop===s.id?editCard(t,s,flow.get(s.id)):stopCard(t,s,flow.get(s.id),mo)).join('')||'<p class="muted">Nothing planned yet.</p>'}</div></section>`}).join('');
+}
+function stopCard(t,s,f={},mo){
+  const p=placeById(s.placeId),docs=s.keepItDocuments||[],pics=docs.filter(d=>d.kind!=='note'),notes=docs.filter(d=>d.kind==='note'),ty=typeOf(s),nav=navUrl(s,p);
+  const now=mo.date===s.date&&s.time&&mins(s.time)<=mo.m&&mo.m<endOf(s),past=!now&&(s.date<mo.date||(s.date===mo.date&&s.time&&endOf(s)<=mo.m));
+  return `<article class="tcard${s.done?' done':''}${now?' now':''}${past&&!s.done?' past':''}" id="stop-${esc(s.id)}" style="--c:${TYPE_COLOR[ty]}">
+   ${f?.overlap?`<p class="flag clash">Overlaps “${esc(f.with.title)}” by ${fmtDur(f.overlap)}</p>`:f?.free?`<p class="flag">${fmtDur(f.free)} free before</p>`:''}
+   ${pics.length?`<div class="tc-media${pics.length>1?' many':''}">${pics.slice(0,3).map((d,k)=>`<button class="tc-pic" data-act="open-ref" data-ref="${esc(JSON.stringify(d))}" aria-label="Open ${esc(d.title)}">${thumbHtml(d,'tc-img').replace('data-thumb=',`data-size="${k?320:640}" data-thumb=`)}</button>`).join('')}${pics.length>3?`<span class="more">+${pics.length-3}</span>`:''}</div>`:''}
+   <div class="tc-body" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}">
+    <span class="tc-time">${esc(s.time||'Any time')}${s.time&&s.durationMinutes?`–${hhmm(endOf(s))} · ${fmtDur(s.durationMinutes)}`:''}</span>
+    <b class="tc-title">${esc(s.title)}</b>
+    <span class="tc-meta"><span class="dot" style="background:${TYPE_COLOR[ty]}"></span>${esc(TYPE_LABEL[ty])}${p?' · '+esc(p.name):''}${s.priority?` <span class="tag ${/option|weather/i.test(s.priority)?'opt':''}">${esc(s.priority)}</span>`:''}</span>
+    ${s.notes?`<p class="tc-notes">${esc(s.notes)}</p>`:''}
+    ${notes.map(n=>`<div class="tc-note" role="button" tabindex="0" data-act="open-ref" data-ref="${esc(JSON.stringify(n))}">${thumbHtml(n,'tc-noteimg')}<b>${esc(n.title)}</b><div class="note-text" data-empty="" data-note="${esc(JSON.stringify(n))}"></div></div>`).join('')}</div>
+   <footer class="row"><button class="btn sm" data-act="toggle-done" data-id="${esc(s.id)}" aria-pressed="${!!s.done}">${s.done?'Done ✓':'Done'}</button>${nav?`<a class="btn sm" href="${esc(nav)}" target="_blank" rel="noopener">Directions</a>`:''}<span class="grow"></span><button class="btn sm" data-act="edit-stop" data-id="${esc(s.id)}">Edit</button></footer></article>`;
+}
+function editCard(t,s,f={}){
+  const docs=s.keepItDocuments||[],places=of('place').sort((a,b)=>a.name.localeCompare(b.name)),ripple=state.ui.ripple!==false;
+  return `<article class="tcard editing" id="stop-${esc(s.id)}" style="--c:${TYPE_COLOR[typeOf(s)]}"><form class="ed" data-stop="${esc(s.id)}" data-form="stop-inline">
+   <div class="ed-fields">
+    <input class="ed-title" name="title" data-ed="title" value="${esc(s.title)}" aria-label="What" placeholder="What are you doing?" required>
+    <div class="ed-row"><label class="field">Day<select data-ed="date">${opt(daysOf(t).map((d,i)=>[d,`Day ${i+1} · ${dayName(d)}`]),s.date)}</select></label>
+     <div class="field">Start<span class="stepper"><button class="btn sm" data-act="ed-step" data-f="time" data-d="-15" aria-label="15 minutes earlier">−15</button><input type="time" data-ed="time" value="${esc(s.time)}" aria-label="Start"><button class="btn sm" data-act="ed-step" data-f="time" data-d="15" aria-label="15 minutes later">+15</button></span></div>
+     <div class="field">Length<span class="stepper"><button class="btn sm" data-act="ed-step" data-f="len" data-d="-15" aria-label="15 minutes shorter">−15</button><output>${fmtDur(s.durationMinutes)||'0 min'}</output><button class="btn sm" data-act="ed-step" data-f="len" data-d="15" aria-label="15 minutes longer">+15</button></span></div></div>
+    <label class="row small ed-ripple"><input type="checkbox" data-ed="ripple" ${ripple?'checked':''}> When this runs longer or later, push the next stops so nothing overlaps</label>
+    ${f?.overlap?`<p class="flag clash">Overlaps “${esc(f.with.title)}” by ${fmtDur(f.overlap)}</p>`:''}
+    <div class="ed-row"><label class="field">Type<select data-ed="activityType">${opt(TYPES.map(x=>[x,TYPE_LABEL[x]]),typeOf(s))}</select></label><label class="field">Priority<select data-ed="priority">${opt(PRIORITIES,s.priority||'Planned')}</select></label>
+     <label class="field grow">Place<select data-ed="placeId"><option value="">No place</option>${opt(places.map(p=>[p.id,p.name+(hasPin(p)?'':' (no pin)')]),s.placeId)}</select></label></div>
+    <label class="field">Notes<textarea class="ed-notes" data-ed="notes" placeholder="Tips, what to bring, what happened">${esc(s.notes)}</textarea></label>
+   </div>
+   <div class="ed-media"><b class="small">Photos, notes and drawings</b><div class="ed-docs">${docs.map((d,k)=>`<div class="ed-doc">${thumbHtml(d,'ed-img')}<span>${esc(d.title)}</span><span class="row"><button class="btn sm" data-act="ed-open" data-i="${k}">Open</button><button class="btn sm danger" data-act="ed-remove" data-i="${k}">Remove</button></span></div>`).join('')||'<p class="small muted">Nothing linked yet.</p>'}</div>
+    <div class="row"><button class="btn sm teal" data-act="ed-photo">Add photo</button><button class="btn sm" data-act="ed-sketch">Sketch</button><button class="btn sm" data-act="ed-pick">From KeepIt</button></div><div class="ed-picker"></div></div>
+   <footer class="row"><label class="row"><input type="checkbox" data-ed="done" ${s.done?'checked':''}> Done</label><span class="grow"></span><button class="btn sm danger" data-act="ed-delete">Delete</button><button class="btn sm" data-act="ed-duplicate">Duplicate</button><button class="btn sm teal" data-act="ed-close">Close</button></footer>
+  </form></article>`;
+}
+/* Inline editing: words save as you type; time, length and day changes push later stops when asked. */
+let edTimer=null,edPending=null;
+const flushEdit=async()=>{clearTimeout(edTimer);const p=edPending;edPending=null;if(p)await p()};
+function queueTextSave(t,id,field,value){
+  edPending=async()=>{const s=of('stop').find(x=>x.id===id);if(!s)return;try{await saveStop(t,{...s,[field]:value});await load();notifyHost('travelit-workspace-change');$('#sync')?.setAttribute('title','Saved on this device')}catch(e){toast(e.message,true)}};
+  clearTimeout(edTimer);edTimer=setTimeout(flushEdit,700);
+}
+async function changeStop(t,id,patch,message){
+  await flushEdit();const s=of('stop').find(x=>x.id===id);if(!s)return;
+  const next={...s,...patch,kind:patch.activityType?TYPE_KIND[patch.activityType]||'Activity':s.kind},moves=[];
+  if(state.ui.ripple!==false&&next.time&&(endOf(next)>(s.time&&s.date===next.date?endOf(s):-1)||next.date!==s.date)){
+    let cursor=endOf(next);
+    for(const x of stopsOf(t).filter(x=>x.date===next.date&&x.id!==id&&x.time&&mins(x.time)>=mins(next.time)).sort((a,b)=>mins(a.time)-mins(b.time))){
+      if(mins(x.time)>=cursor)break;
+      if(x.done)break;
+      if(cursor+(x.durationMinutes||0)>24*60)return toast(`“${x.title}” would be pushed past midnight. Shorten something or move it to another day.`,true);
+      moves.push({...x,time:hhmm(cursor)});cursor+=x.durationMinutes||0;
+    }
+  }
+  const before=[s,...moves.map(m=>of('stop').find(x=>x.id===m.id))].map(x=>({id:x.id,time:x.time,date:x.date,durationMinutes:x.durationMinutes}));
+  const ok=await commit(async()=>{await saveStop(t,next);for(const m of moves)await saveStop(t,m)},(message||'Saved')+(moves.length?` · ${moves.length} later stop${moves.length===1?'':'s'} pushed`:''));
+  if(ok&&(patch.time!==undefined||patch.durationMinutes!==undefined||patch.date!==undefined)){state.ui.lastShift={trip:t.id,day:next.date,before};keepUi();render()}
+}
+function openStop(t,id,{focus=false}={}){
+  state.ui.editStop=id;state.ui.planView='board';keepUi();
+  if(route().tab!=='plan'){state.ui.scrollTo=id;location.hash=link(t,'plan');return}
+  render();const card=document.getElementById('stop-'+id);card?.scrollIntoView({block:'nearest',behavior:'smooth'});
+  if(focus){const i=card?.querySelector('.ed-title');i?.focus();i?.select()}
+}
+async function newStopInline(t,day){
+  const l=stopsOf(t).filter(s=>s.date===day&&s.time),start=l.length?Math.min(23*60,Math.max(...l.map(endOf))):9*60,id=crypto.randomUUID();
+  const ok=await commit(()=>saveStop(t,{id,title:'New stop',date:day,time:hhmm(Math.ceil(start/15)*15),durationMinutes:60,activityType:'Tour',kind:'Activity',placeId:null,notes:''}),'Stop added · type what it is');
+  if(ok)openStop(t,id,{focus:true});
+}
+async function editAction(a,el,t){
+  const id=el.closest('form.ed')?.dataset.stop,s=of('stop').find(x=>x.id===id);if(!s)return;
+  const docs=[...(s.keepItDocuments||[])],setDocs=(list,msg)=>commit(async()=>{await flushEdit();await saveStop(t,{...of('stop').find(x=>x.id===id),keepItDocuments:list})},msg);
+  if(a==='ed-close'){await flushEdit();state.ui.editStop=null;keepUi();render();document.getElementById('stop-'+id)?.scrollIntoView({block:'nearest'})}
+  else if(a==='ed-step'){const d=Number(el.dataset.d);
+    if(el.dataset.f==='len')changeStop(t,id,{durationMinutes:Math.max(0,Math.min(1440,(s.durationMinutes||0)+d))},`${s.title} · ${fmtDur(Math.max(0,(s.durationMinutes||0)+d))||'0 min'}`);
+    else{const m=(mins(s.time)??9*60)+d;if(m<0||m>23*60+45)return toast('That would cross midnight. Move it to another day instead.',true);changeStop(t,id,{time:hhmm(m)},`${s.title} → ${hhmm(m)}`)}}
+  else if(a==='ed-delete'){if(!confirm(`Delete “${s.title}”?`))return;await flushEdit();state.ui.editStop=null;commit(()=>remove('stop',id),'Stop deleted')}
+  else if(a==='ed-duplicate'){await flushEdit();const fresh=of('stop').find(x=>x.id===id),copy={...fresh,id:crypto.randomUUID(),title:fresh.title+' (copy)',time:fresh.time?hhmm(Math.min(23*60,endOf(fresh))):''};delete copy.createdAt;delete copy.importSource;
+    if(await commit(()=>saveStop(t,copy),'Stop duplicated'))openStop(t,copy.id,{focus:true})}
+  else if(a==='ed-open')openRef(docs[+el.dataset.i]);
+  else if(a==='ed-remove'){docs.splice(+el.dataset.i,1);setDocs(docs,'Removed from this stop (still in KeepIt)')}
+  else if(!bridge())toast('Open TravelIt from KeepIt to add photos, notes and drawings.',true);
+  else if(a==='ed-photo'){const file=await pickPhoto();if(!file)return;el.disabled=true;el.textContent='Saving to KeepIt…';
+    try{if(!bridge().addFile)throw Error('Update KeepIt to add photos from TravelIt.');docs.push(refOf(await bridge().addFile(file,{title:file.name})));await setDocs(docs,'Photo saved in KeepIt and shown on this stop')}catch(e){toast(e.message,true);render()}}
+  else if(a==='ed-sketch'){try{if(!bridge().sketch)throw Error('Update KeepIt to sketch from TravelIt.');toast('Draw in KeepIt’s sketchbook, then tap Done.');const ref=await bridge().sketch({title:s.title+' · sketch'});if(ref){docs.push(refOf(ref));await setDocs(docs,'Sketch linked to this stop')}}catch(e){toast(e.message,true)}}
+  else if(a==='ed-pick'){const box=el.closest('form').querySelector('.ed-picker');box.innerHTML='<p class="small muted">Loading your KeepIt library…</p>';
+    try{const items=await bridge().list(),have=new Set(docs.map(d=>d.itemId));
+      box.innerHTML=`<input class="ed-q" placeholder="Search photos, notes, PDFs" aria-label="Search KeepIt"><div class="picker">${items.map(x=>`<label data-q="${esc((x.title+' '+(x.filename||'')).toLowerCase())}"><input type="checkbox" value="${esc(JSON.stringify(refOf(x)))}" ${have.has(x.itemId)?'checked disabled':''}><span>${esc(x.title)}<span class="small muted"> · ${x.kind}</span></span></label>`).join('')}</div><button class="btn sm teal" data-act="ed-add">Link selected</button>`;
+      box.querySelector('.ed-q').oninput=e=>{const q=e.target.value.toLowerCase();for(const l of box.querySelectorAll('[data-q]'))l.hidden=!l.dataset.q.includes(q)};
+    }catch(e){box.innerHTML=`<p class="notice">${esc(e.message)}</p>`}}
+  else if(a==='ed-add'){for(const c of el.closest('.ed-picker').querySelectorAll('input:checked:not([disabled])'))docs.push(JSON.parse(c.value));setDocs(docs,'Linked to this stop')}
 }
 
 /* ---------- Offline road maps for a trip ---------- */
@@ -308,44 +413,19 @@ async function saveTripMaps(t,button){
   await load();render();notifyHost('travelit-maps-change');toast(`Saved ${saved} offline road map${saved===1?'':'s'} for this trip`);
 }
 /** Draws saved offline roads under the pins; used when street tiles cannot load. */
-async function atlasLayer(L,bounds){
-  const regions=(state.atlases||[]).filter(m=>m.bounds.minLat<=bounds.maxLat&&m.bounds.maxLat>=bounds.minLat&&m.bounds.minLng<=bounds.maxLng&&m.bounds.maxLng>=bounds.minLng);
-  if(!regions.length)return null;
-  const renderer=L.canvas({padding:.3}),group=L.layerGroup(),style={'road-major':{color:'#e8a33d',weight:5},'road-secondary':{color:'#f2d27a',weight:4},'road-local':{color:'#9aa5a3',weight:2.2},'road-path':{color:'#9aa5a3',weight:1.2,dashArray:'3 4'},water:{color:'#6fa8dc',weight:2}};
-  for(const m of regions){const rows=await getAtlasTiles(state.db,m.id,m.tiles),byKind={};
-    for(const row of rows)for(const f of row?.features||[])(byKind[f.kind]||=[]).push(...f.groups.map(g=>g.coords.map(([x,y])=>[y,x])));
-    for(const [kind,lines] of Object.entries(byKind))L.polyline(lines,{...style[kind],renderer,interactive:false}).addTo(group);}
-  group.attribution=regions[0].attribution;return group;
+/** Offline roads for what is on screen: only tiles near the view are read, so large saved areas stay light. */
+function atlasLayer(L,map){
+  const renderer=L.canvas({padding:.3}),group=L.layerGroup(),style={'road-major':{color:'#e8a33d',weight:5},'road-secondary':{color:'#f2d27a',weight:4},'road-local':{color:'#9aa5a3',weight:2.2},'road-path':{color:'#9aa5a3',weight:1.2,dashArray:'3 4'}},drawn=new Set();let busy=false;
+  const refresh=async()=>{if(busy||!group._map)return;busy=true;try{
+    const v=map.getBounds().pad(.25),b={minLat:v.getSouth(),maxLat:v.getNorth(),minLng:v.getWest(),maxLng:v.getEast()},hit=x=>x.minLat<=b.maxLat&&x.maxLat>=b.minLat&&x.minLng<=b.maxLng&&x.maxLng>=b.minLng;
+    for(const m of (state.atlases||[]).filter(m=>hit(m.bounds))){const want=m.tiles.filter(d=>!drawn.has(m.id+':'+d.tileId)&&(!d.bounds||hit(d.bounds)));if(!want.length)continue;
+      const rows=await getAtlasTiles(state.db,m.id,want),byKind={};want.forEach(d=>drawn.add(m.id+':'+d.tileId));
+      for(const row of rows)for(const f of row?.features||[])(byKind[f.kind]||=[]).push(...f.groups.map(g=>g.coords.map(([x,y])=>[y,x])));
+      for(const [kind,lines] of Object.entries(byKind))L.polyline(lines,{...(style[kind]||style['road-local']),renderer,interactive:false}).addTo(group);}
+  }finally{busy=false}};
+  group.on('add',()=>{map.on('moveend',refresh);refresh()});group.on('remove',()=>map.off('moveend',refresh));
+  group.attribution=state.atlases?.[0]?.attribution||'';group.count=(state.atlases||[]).length;return group;
 }
-
-/* ---------- Timeline drag: move in time or between days, resize from the right edge ---------- */
-let dragState=null,dragJustEnded=0;
-document.addEventListener('pointerdown',e=>{
-  const block=e.target.closest('.tl-block[data-drag]');if(!block||e.button>0)return;
-  const inner=block.closest('.tl-inner'),t=route().trip,s=of('stop').find(x=>x.id===block.dataset.drag);if(!inner||!t||!s)return;
-  const r=block.getBoundingClientRect(),resize=e.clientX>r.right-16;
-  dragState={block,s,t,resize,x:e.clientX,y:e.clientY,moved:false,pph:Number(inner.dataset.pph),left:block.offsetLeft,width:block.offsetWidth,id:e.pointerId};
-  try{block.setPointerCapture(e.pointerId)}catch{}
-});
-document.addEventListener('pointermove',e=>{
-  const d=dragState;if(!d||e.pointerId!==d.id)return;
-  const dx=e.clientX-d.x,dy=e.clientY-d.y;if(!d.moved&&Math.hypot(dx,dy)<6)return;
-  d.moved=true;e.preventDefault();d.block.classList.add('dragging');
-  if(d.resize){d.block.style.width=Math.max(20,d.width+dx)+'px'}else{d.block.style.transform=`translate(${dx}px,${dy}px)`}
-},{passive:false});
-document.addEventListener('pointerup',async e=>{
-  const d=dragState;if(!d||e.pointerId!==d.id)return;dragState=null;
-  if(!d.moved)return;dragJustEnded=Date.now();
-  const dx=e.clientX-d.x,snap=m=>Math.round(m/5)*5,{s,t}=d;
-  if(d.resize){const dur=Math.max(5,snap((s.durationMinutes||30)+dx/d.pph*60));
-    return commit(()=>saveStop(t,{...s,durationMinutes:dur}),`${s.title} · ${fmtDur(dur)}`)}
-  d.block.style.visibility='hidden';const row=document.elementFromPoint(e.clientX,e.clientY)?.closest('.tl-row');d.block.style.visibility='';
-  const day=row?.dataset.day||s.date,start=Math.max(0,Math.min(23*60+55,snap(mins(s.time)+dx/d.pph*60)));
-  commit(()=>saveStop(t,{...s,date:day,time:hhmm(start)}),`${s.title} → ${day!==s.date?dayName(day)+' ':''}${hhmm(start)}`);
-});
-document.addEventListener('pointercancel',()=>{if(dragState){dragState.block.style.transform='';dragState.block.style.width='';dragState=null}});
-// A drag must not also open the editor.
-document.addEventListener('click',e=>{if(Date.now()-dragJustEnded<400&&e.target.closest('.tl-block')){e.stopImmediatePropagation();e.preventDefault()}},true);
 
 /* ---------- Map tools: full screen, save the visible area offline ---------- */
 function toggleMapFull(force){
@@ -355,31 +435,55 @@ function toggleMapFull(force){
   if(btn){btn.textContent=state.ui.mapFull?'Exit full screen':'Full screen';btn.setAttribute('aria-pressed',String(state.ui.mapFull))}
   setTimeout(()=>state.leaflet?.invalidateSize({pan:false}),50);
 }
-async function saveViewOffline(t,button){
-  const map=state.leaflet;if(!map)return;
-  const b=map.getBounds(),bounds={minLat:b.getSouth(),maxLat:b.getNorth(),minLng:b.getWest(),maxLng:b.getEast()};
-  let pieces;try{pieces=viewPieces(bounds)}catch(e){return toast(e.message,true)}
-  const covered=p=>(state.atlases||[]).some(m=>m.bounds.minLat<=p.minLat+0.002&&m.bounds.maxLat>=p.maxLat-0.002&&m.bounds.minLng<=p.minLng+0.002&&m.bounds.maxLng>=p.maxLng-0.002);
-  const todo=pieces.filter(p=>!covered(p));if(!todo.length)return toast('This view is already saved for offline use.');
-  const c=map.getCenter(),near=[...of('place')].filter(hasPin).sort((a,b)=>km(a,{lat:c.lat,lng:c.lng})-km(b,{lat:c.lat,lng:c.lng}))[0];
-  const label=near&&km(near,{lat:c.lat,lng:c.lng})<8?near.name.split(' — ')[0]:`${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}`;
-  let saved=0;
-  for(const [i,piece] of todo.entries()){
-    button.textContent=`Saving piece ${i+1} of ${todo.length}…`;
-    let atlas;
-    for(let attempt=1;;attempt++){
-      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);
-      try{atlas=await downloadRoadBox({bounds:piece,name:`${t.title} · near ${label}${todo.length>1?` (${i+1}/${todo.length})`:''}`,signal:controller.signal});clearTimeout(timer);break}
-      catch(e){clearTimeout(timer);const busy=controller.signal.aborted||/HTTP (429|5\d\d)|busy|incomplete|fetch|network|load failed/i.test(e.message||'');
-        if(!busy||attempt>=4){await load();render();notifyHost('travelit-maps-change');return toast(`${saved?`Saved ${saved} of ${todo.length} pieces. `:''}${e.message}`,true)}
-        button.textContent=`Map service busy · retrying piece ${i+1}…`;await new Promise(ok=>setTimeout(ok,attempt*4000))}
-    }
-    try{const {manifest,tiles}=await prepareRegionAtlas(atlas),{mapRevision}=await getWorkspaceMetadata(state.db);await putAtlasRegion(state.db,manifest,tiles,{expectedMapRevision:mapRevision,rejectExisting:true});saved++}
-    catch(e){await load();render();return toast(e.message,true)}
-    if(i<todo.length-1)await new Promise(ok=>setTimeout(ok,1500));
+/* Saving a view: pieces download one at a time; progress is kept so an interrupted save continues later. */
+const VIEW_JOB='travelit-view-save';
+const viewJob=()=>{try{return JSON.parse(localStorage.getItem(VIEW_JOB)||'null')}catch{return null}};
+const setViewJob=j=>{try{j?localStorage.setItem(VIEW_JOB,JSON.stringify(j)):localStorage.removeItem(VIEW_JOB)}catch{}};
+const pieceCovered=p=>(state.atlases||[]).some(m=>m.bounds.minLat<=p.minLat+0.002&&m.bounds.maxLat>=p.maxLat-0.002&&m.bounds.minLng<=p.minLng+0.002&&m.bounds.maxLng>=p.maxLng-0.002);
+let viewSaving=false;
+async function saveViewOffline(t,{resume=false}={}){
+  if(viewSaving)return;const map=state.leaflet;
+  let job=resume?viewJob():null;
+  if(!job){if(!map)return;
+    const b=map.getBounds(),bounds={minLat:b.getSouth(),maxLat:b.getNorth(),minLng:b.getWest(),maxLng:b.getEast()};
+    let pieces;try{pieces=viewPieces(bounds)}catch(e){return toast(e.message,true)}
+    const c=map.getCenter(),near=[...of('place')].filter(hasPin).sort((a,b)=>km(a,{lat:c.lat,lng:c.lng})-km(b,{lat:c.lat,lng:c.lng}))[0];
+    const label=near&&km(near,{lat:c.lat,lng:c.lng})<8?near.name.split(' — ')[0]:`${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}`;
+    job={trip:t.id,name:`${t.title} · near ${label}`,bounds,total:pieces.length,left:pieces.filter(p=>!pieceCovered(p))};
+    if(!job.left.length)return toast('This view is already saved for offline use.');
   }
-  await load();render();notifyHost('travelit-maps-change');toast(`Saved this view for offline use (${saved} piece${saved===1?'':'s'})`);
+  viewSaving=true;setViewJob(job);
+  const show=text=>{const el=$('#view-save');if(el){el.hidden=false;el.querySelector('span').textContent=text}};
+  try{
+    while(job.left.length){
+      const piece=job.left[0],n=job.total-job.left.length+1;show(`Saving offline map · piece ${n} of ${job.total}…`);
+      let atlas;
+      for(let attempt=1;;attempt++){
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);
+        try{atlas=await downloadRoadBox({bounds:piece,name:`${job.name}${job.total>1?` (${n}/${job.total})`:''}`,signal:controller.signal});clearTimeout(timer);break}
+        catch(e){clearTimeout(timer);const busy=controller.signal.aborted||/HTTP (429|5\d\d)|busy|incomplete|fetch|network|load failed/i.test(e.message||'');
+          if(/No roads were found/.test(e.message||'')){atlas=null;break}
+          if(!busy||attempt>=4)throw e;show(`Map service busy · retrying piece ${n}…`);await new Promise(ok=>setTimeout(ok,attempt*4000))}
+      }
+      if(atlas){const {manifest,tiles}=await prepareRegionAtlas(atlas),{mapRevision}=await getWorkspaceMetadata(state.db);atlas=null;
+        await putAtlasRegion(state.db,manifest,tiles,{expectedMapRevision:mapRevision,rejectExisting:true});
+        // Read the piece back so "saved" means it opens offline on this device.
+        const rows=await getAtlasTiles(state.db,manifest.id,manifest.tiles);if(rows.some(r=>!r))throw Error('A saved piece could not be read back. Try saving the view again.');}
+      job.left.shift();setViewJob(job);state.atlases=await listAtlasRegions(state.db).catch(()=>state.atlases);drawSavedAreas();
+      if(job.left.length)await new Promise(ok=>setTimeout(ok,1500));
+    }
+    setViewJob(null);show(`Saved · ${job.total} piece${job.total===1?'':'s'}, ready without signal`);toast('This view is saved and opens without signal (roads and street names).');
+    notifyHost('travelit-maps-change');setTimeout(()=>{const el=$('#view-save');if(el&&!viewSaving)el.hidden=true},6000);
+  }catch(e){show(`Saved ${job.total-job.left.length} of ${job.total} pieces. ${e.message}`);toast(e.message,true);if(job.total>job.left.length)notifyHost('travelit-maps-change')}
+  finally{viewSaving=false;await load();const btn=$('[data-act=map-save-view]');if(btn)btn.disabled=false;resumeBanner()}
 }
+function resumeBanner(){const j=viewJob(),el=$('#view-resume');if(!el)return;const t=route().trip;el.hidden=!(j&&!viewSaving&&j.trip===t?.id&&j.left?.length);
+  if(!el.hidden)el.querySelector('span').textContent=`Saving “${j.name}” stopped with ${j.left.length} of ${j.total} pieces left.`}
+/** Dashed outlines of saved offline areas, so it is clear what opens without signal. */
+let savedAreaLayer=null;
+function drawSavedAreas(){const L=window.L,map=state.leaflet;if(!L||!map)return;savedAreaLayer?.remove();savedAreaLayer=L.layerGroup();
+  for(const m of state.atlases||[])L.rectangle([[m.bounds.minLat,m.bounds.minLng],[m.bounds.maxLat,m.bounds.maxLng]],{color:'#0d4f5a',weight:1.5,dashArray:'6 5',fill:false,interactive:false}).addTo(savedAreaLayer);
+  savedAreaLayer.addTo(map)}
 
 /* ---------- Map ---------- */
 /** Places for the chosen day in visiting order; pinned ones numbered 1, 2, 3… with no gaps. */
@@ -394,7 +498,9 @@ function viewMap(t){
   return `<div class="row between" style="margin-bottom:12px"><h1>Map</h1><div class="row" role="group" aria-label="Day"><button class="chip" data-act="map-day" data-d="all" aria-pressed="${day==='all'}">All days</button>${daysOf(t).map((d,i)=>`<button class="chip" data-act="map-day" data-d="${d}" aria-pressed="${day===d}">Day ${i+1}</button>`).join('')}<button class="btn sm teal" data-act="edit-place">Add place</button></div></div>
   ${picking?`<div class="notice" style="margin-bottom:10px">Tap the map where <b>${esc(placeById(picking)?.name)}</b> is. <button class="btn sm" data-act="cancel-pin">Cancel</button></div>`:''}
   <div class="grid2"><div class="map-wrap${state.ui.mapFull?' full':''}"><div id="map"></div><span class="map-status" id="map-status">Loading street map…</span>
-   <div class="map-tools"><button class="map-tool" data-act="map-full" aria-pressed="${!!state.ui.mapFull}">${state.ui.mapFull?'Exit full screen':'Full screen'}</button><button class="map-tool" data-act="map-save-view" ${navigator.onLine===false?'disabled':''}>Save this view offline</button></div></div>
+   <div class="map-tools"><button class="map-tool" data-act="map-full" aria-pressed="${!!state.ui.mapFull}">${state.ui.mapFull?'Exit full screen':'Full screen'}</button><button class="map-tool" data-act="map-save-view" ${navigator.onLine===false||viewSaving?'disabled':''}>Save this view offline</button></div>
+   <div class="map-note" id="view-save" role="status" ${viewSaving?'':'hidden'}><span></span></div>
+   <div class="map-note" id="view-resume" hidden><span></span><button class="btn sm teal" data-act="map-save-resume">Continue</button><button class="btn sm" data-act="map-save-forget">Discard</button></div></div>
   <div style="display:grid;gap:10px">${offlineMapsHtml(t)}${list.map(({p,n,stops})=>`<div class="place${p.id===sel?' sel':''}" data-act="map-select" data-id="${esc(p.id)}"><span class="n${n?'':' link'}">${n||'–'}</span><div><b>${esc(p.name)}</b>
    <div class="small muted">${n?esc(p.coordinateStatus||'Pinned'):'Not on the map yet'} · ${stops} stop${stops===1?'':'s'}</div>${p.notes?`<div class="small" style="margin-top:3px">${esc(p.notes)}</div>`:''}
    <div class="row" style="margin-top:8px"><a class="btn sm" href="${esc(navUrl(null,p))}" target="_blank" rel="noopener">Google Maps</a>${hasPin(p)?`<a class="btn sm" href="${esc(wazeUrl(p))}" target="_blank" rel="noopener">Waze</a>`:''}<button class="btn sm" data-act="pin-place" data-id="${esc(p.id)}">${hasPin(p)?'Move pin':'Set pin on map'}</button><button class="btn sm" data-act="edit-place" data-id="${esc(p.id)}">Edit</button></div></div></div>`).join('')||'<div class="empty">No places on this day yet. Add a place to a stop to see it here.</div>'}</div></div>`;
@@ -407,7 +513,7 @@ function mountMap(t){
   const map=L.map(el,{zoomControl:true,attributionControl:true});state.leaflet=map;
   const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'}).addTo(map);
   let loaded=0,fallback=null,disposed=false;
-  const useOffline=async()=>{if(fallback||disposed)return;fallback='loading';const b=state.ui.tripBounds;const layer=b&&await atlasLayer(L,b);if(disposed)return;
+  const useOffline=async()=>{if(fallback||disposed)return;fallback='loading';const layer=(state.atlases||[]).length?atlasLayer(L,map):null;if(disposed)return;
     if(layer){fallback=layer;layer.addTo(map);layer.eachLayer(l=>l.bringToBack?.());status.textContent='Offline road map · © OpenStreetMap contributors';}else{fallback=null;status.textContent='No signal. Pins and routes still show; save offline maps while online for roads.'}};
   tiles.on('tileload',()=>{loaded++;if(!fallback)status.textContent='Street map · OpenStreetMap'});tiles.on('load',()=>{if(!loaded)useOffline()});tiles.on('tileerror',()=>{if(!loaded)setTimeout(()=>{if(!loaded)useOffline()},2500)});
   setTimeout(()=>{if(!loaded&&status.isConnected)useOffline()},8000);
@@ -422,6 +528,7 @@ function mountMap(t){
   if(sel&&hasPin(sel)&&ids.includes(sel.id))map.setView([sel.lat,sel.lng],14);else if(pts.length>1)map.fitBounds(pts,{padding:[36,36],maxZoom:14});else if(pts.length)map.setView(pts[0],13);else map.setView([14.6,121.2],9);
   map.on('click',e=>{const id=state.ui.pinFor;if(!id)return;const p=placeById(id);state.ui.pinFor=null;keepUi();
     commit(()=>put('place',normalizePlace({...p,lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6),coordinateStatus:'Pinned in TravelIt'})),'Pin saved')});
+  drawSavedAreas();resumeBanner();
   const ro=new ResizeObserver(()=>map.invalidateSize({pan:false}));ro.observe(el);
   mapDispose=()=>{disposed=true;ro.disconnect();map.remove();state.leaflet=null};
 }
@@ -689,12 +796,15 @@ document.addEventListener('click',async e=>{
   else if(a==='late-undo')undoShift(t);
   else if(a==='late-open'){state.ui.lateOpen=state.ui.lateOpen===el.dataset.day?null:el.dataset.day;keepUi();render()}
   else if(a==='map-full')toggleMapFull();
-  else if(a==='map-save-view'){el.disabled=true;try{await saveViewOffline(t,el)}finally{if(el.isConnected){el.disabled=false;el.textContent='Save this view offline'}}}
-  else if(a==='new-stop')stopEditor(t,null,{day:el.dataset.day});
-  else if(a==='edit-stop')stopEditor(t,of('stop').find(s=>s.id===id));
+  else if(a==='map-save-view'){el.disabled=true;try{await saveViewOffline(t)}finally{if(el.isConnected)el.disabled=viewSaving}}
+  else if(a==='map-save-resume'){$('#view-resume').hidden=true;await saveViewOffline(t,{resume:true})}
+  else if(a==='map-save-forget'){setViewJob(null);resumeBanner()}
+  else if(a==='new-stop')newStopInline(t,el.dataset.day);
+  else if(a==='edit-stop'){if(state.ui.editStop&&state.ui.editStop!==id)await flushEdit();openStop(t,id)}
+  else if(a.startsWith('ed-'))editAction(a,el,t);
+  else if(a==='jump-day'||a==='jump-stop'){const n=document.getElementById(a==='jump-day'?'day-'+el.dataset.day:'stop-'+id);n?.scrollIntoView({block:a==='jump-day'?'start':'center',behavior:'smooth'});if(a==='jump-stop'){n?.classList.add('flash');setTimeout(()=>n?.classList.remove('flash'),1200)}}
   else if(a==='toggle-done'){const s=of('stop').find(x=>x.id===id);commit(()=>saveStop(t,{...s,done:!s.done}),s.done?'Marked not done':'Marked done')}
   else if(a==='plan-view'){state.ui.planView=el.dataset.v;keepUi();render()}
-  else if(a==='zoom'){state.ui.zoom=Math.max(70,Math.min(320,(state.ui.zoom||150)+Number(el.dataset.z)*40));keepUi();render()}
   else if(a==='map-day'){state.ui.mapDay=el.dataset.d;state.ui.mapSel=null;keepUi();render()}
   else if(a==='map-select'&&!e.target.closest('a,button')){state.ui.mapSel=id;keepUi();render()}
   else if(a==='pin-place'){state.ui.pinFor=id;keepUi();render();toast('Tap the map to place the pin')}
@@ -725,11 +835,23 @@ document.addEventListener('click',async e=>{
   }
 });
 $('#sync').addEventListener('click',e=>toast(e.currentTarget.title||'Sync status',e.currentTarget.dataset.state==='warn'));
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.ui.mapFull&&!sheet.open){toggleMapFull(false);return}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.what[data-act]')){e.preventDefault();e.target.click()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.ui.mapFull&&!sheet.open){toggleMapFull(false);return}if(e.key==='Escape'&&state.ui.editStop&&!sheet.open&&e.target.closest?.('form.ed')){$('form.ed [data-act=ed-close]')?.click();return}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.what[data-act],.tc-body[data-act]')){e.preventDefault();e.target.click()}});
 document.addEventListener('change',e=>{
   const el=e.target,t=route().trip;if(!t||el.closest('#sheet'))return;
   if(el.dataset.act==='actual'){const x=expensesOf(t).find(v=>v.id===el.dataset.id);commit(()=>put('expense',normalizeExpense({...x,actualPhp:num(el.value),amountPending:x.plannedPhp===null&&num(el.value)===null},t)),'Actual saved')}
   if(el.dataset.act==='shop'){const list=(t.shopping||[]).map(x=>x.id===el.dataset.id?{...x,[el.dataset.f]:num(el.value)}:x);commit(()=>saveTrip(t,{shopping:list}))}
+});
+document.addEventListener('input',e=>{
+  const ed=e.target.dataset?.ed;
+  if(ed==='title'||ed==='notes'){const t=route().trip,id=e.target.closest('form.ed')?.dataset.stop;if(ed==='notes'){e.target.style.height='auto';e.target.style.height=e.target.scrollHeight+'px'}
+    if(t&&id&&(ed!=='title'||e.target.value.trim()))queueTextSave(t,id,ed,e.target.value);return}
+});
+document.addEventListener('change',e=>{
+  const ed=e.target.dataset?.ed,t=route().trip,id=e.target.closest('form.ed')?.dataset.stop;if(!ed||!t||!id||ed==='title'||ed==='notes')return;
+  if(ed==='ripple'){state.ui.ripple=e.target.checked;keepUi();return}
+  const v=e.target.type==='checkbox'?e.target.checked:e.target.value;
+  if(ed==='time'&&!v)return;
+  changeStop(t,id,{[ed]:ed==='placeId'?v||null:v},ed==='done'?(v?'Marked done':'Marked not done'):'Saved');
 });
 document.addEventListener('input',e=>{
   const el=e.target;if(el.dataset.act!=='journal-text')return;el.style.height='auto';el.style.height=el.scrollHeight+'px';const t=route().trip,d=el.dataset.day;
