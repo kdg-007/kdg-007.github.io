@@ -15,6 +15,10 @@ import {normalizeExpense,EXPENSE_CATEGORIES} from './trip-costs.js';
 import {readTripWorkbook} from './trip-workbook-import.js';
 import {ownedTravelItHooks} from './owned-keepit-hooks.js';
 import {prepareOfflineShell} from './offline-shell.js';
+/* Follow the suite's Appearance choice (Light, Dark or Automatic); other schemes read as Light. */
+const followAppearance=()=>{let v='light';try{v=localStorage.getItem('app_appearance_v2')||'light'}catch{}
+  document.documentElement.style.colorScheme=v==='auto'?'light dark':['dark','midnight','forest'].includes(v)?'dark':'light'};
+followAppearance();addEventListener('storage',e=>{if(e.key==='app_appearance_v2'||e.key===null)followAppearance()});addEventListener('app-appearance-refresh',followAppearance);
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

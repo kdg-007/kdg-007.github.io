@@ -1,7 +1,11 @@
 (() => {
   'use strict';
-  const storageKey = 'app_appearance_v1';
+  // v2: the clean look is the default; earlier choices made under v1 are not carried over.
+  const storageKey = 'app_appearance_v2';
   const schemes = [
+    ['light', 'Light', 'Clean paper white with deep teal'],
+    ['dark', 'Dark', 'Clean night colors, easy on the eyes'],
+    ['auto', 'Automatic', 'Light by day, dark when your device is in dark mode'],
     ['journal', 'Leather Journal', 'Warm leather, parchment and copper'],
     ['midnight', 'Midnight', 'Deep navy and cool teal'],
     ['linen', 'Linen', 'Soft cream and natural ink'],
@@ -9,7 +13,8 @@
     ['forest', 'Forest', 'Deep green and sage']
   ];
   const root = document.documentElement;
-  let selected = 'journal';
+  let selected = 'light';
+  const darkQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
   let button;
   let dialog;
   let select;
@@ -17,7 +22,7 @@
   function readPreference() {
     try {
       const saved = localStorage.getItem(storageKey);
-      return schemes.some(([id]) => id === saved) ? saved : 'journal';
+      return schemes.some(([id]) => id === saved) ? saved : 'light';
     } catch {
       return selected;
     }
@@ -25,12 +30,15 @@
 
   function applyScheme(scheme) {
     selected = scheme;
-    root.dataset.appScheme = scheme;
-    root.style.colorScheme = ['midnight', 'forest'].includes(scheme) ? 'dark' : 'light';
+    const shown = scheme === 'auto' ? (darkQuery?.matches ? 'dark' : 'light') : scheme;
+    root.dataset.appScheme = shown;
+    root.dataset.appSchemeChoice = scheme;
+    root.style.colorScheme = ['midnight', 'forest', 'dark'].includes(shown) ? 'dark' : 'light';
     if (select) select.value = scheme;
     if (button) button.title = 'Appearance · ' + schemes.find(([id]) => id === scheme)[1];
   }
   applyScheme(readPreference());
+  darkQuery?.addEventListener?.('change', () => { if (selected === 'auto') applyScheme('auto'); });
 
   function initialize() {
     const dismissMenus=target=>{
@@ -64,7 +72,7 @@
     dialog.setAttribute('aria-labelledby', 'app-appearance-title');
     const heading = document.createElement('h2');
     heading.id = 'app-appearance-title';
-    heading.textContent = 'Make it feel like yours';
+    heading.textContent = 'Appearance';
     const description = document.createElement('p');
     description.textContent = 'Choose one appearance for LiveIt, KeepIt, ThinkIt and TravelIt on this browser.';
     const label = document.createElement('label');
@@ -109,11 +117,12 @@
     applyScheme(selected);
 
     function placeButton() {
-      const target = (window.innerWidth<=600 && document.querySelector('#connected-apps-list')) || document.querySelector('.connected-shell-bar') ||
+      // In the connected suite, Appearance lives in the Apps menu, not on the app's header.
+      const target = document.querySelector('#connected-apps-list') || document.querySelector('.connected-shell-bar') ||
         document.querySelector('.library-top .top-actions') ||
         document.querySelector('.topbar');
       if (target && button.parentNode !== target) {
-        const apps = target.querySelector('#connected-apps-nav');
+        const apps = target.querySelector('#connected-apps-nav, #connected-onedrive-toggle');
         target.insertBefore(button, apps);
       }
     }

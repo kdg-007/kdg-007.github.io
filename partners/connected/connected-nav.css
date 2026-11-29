@@ -255,3 +255,64 @@ html[data-connected-app="travelit"] #connected-cloud-status[data-phase=connected
 html[data-connected-app="travelit"] .connected-shell-current{color:#d6ecea!important}
 html[data-connected-app="travelit"] .connected-shell-bar{background:#0d4f5a!important;border-color:#0a434d!important}
 @media(min-width:1100px){html[data-connected-app="travelit"] .connected-shell-bar{background:transparent!important}}
+
+
+/* v4 — clean suite frame (Nov 2026). One small control group in every app:
+   sync status (cloud with a colored dot) and Apps (app switcher, Appearance,
+   OneDrive, notes). Colors follow the chosen appearance; the current app's
+   name stays for screen readers only. */
+html[data-connected-app] .connected-shell-home{display:none!important}
+html[data-connected-app] .connected-shell-current{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+html[data-connected-app] [data-connected-ui="ready"] > .connected-shell-bar{
+  position:absolute;top:8px;right:max(10px,env(safe-area-inset-right));left:auto;width:auto;min-height:0;
+  padding:0;gap:6px;border:0;background:transparent;z-index:80;flex:none;
+}
+html[data-connected-app="keepit"] .library-main > .connected-shell-bar{position:absolute;top:8px}
+html[data-connected-app] :is(#connected-apps-toggle,#connected-cloud-status){
+  display:inline-flex!important;align-items:center;gap:6px;box-sizing:border-box;
+  min-height:38px!important;max-width:none!important;padding:0 11px!important;margin:0;
+  background:var(--app-raised,#fff)!important;color:var(--app-text,#18201f)!important;
+  border:1px solid var(--app-line,#ddd8cd)!important;border-radius:10px!important;box-shadow:0 1px 3px #0000000f!important;
+  font:600 13.5px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;white-space:nowrap;cursor:pointer;position:relative;
+}
+html[data-connected-app] :is(#connected-apps-toggle,#connected-cloud-status):hover{background:var(--app-soft,#dcebe8)!important}
+html[data-connected-app] .suite-icon{flex:none;display:block}
+html[data-connected-app] .suite-dot{position:absolute;left:24px;top:8px;width:8px;height:8px;border-radius:50%;background:#9aa5a3;box-shadow:0 0 0 2px var(--app-raised,#fff)}
+html[data-connected-app] #connected-cloud-status[data-phase=connected] .suite-dot{background:#2f9e68}
+html[data-connected-app] #connected-cloud-status:is([data-phase=connecting],[data-phase=waiting]) .suite-dot{background:#d99a1e}
+html[data-connected-app] #connected-cloud-status:is([data-phase=error],[data-phase=signin],[data-phase=choose-folder]) .suite-dot{background:#d1462f}
+html[data-connected-app] #connected-cloud-status:is([data-phase=error],[data-phase=signin]){border-color:#d1462f80!important}
+/* The Apps menu: a clean sheet in the current appearance. */
+html[data-connected-app] #connected-apps-list{
+  background:var(--app-raised,#fff)!important;color:var(--app-text,#18201f)!important;border:1px solid var(--app-line,#ddd8cd)!important;
+  border-radius:14px!important;box-shadow:0 16px 40px #0000002e!important;padding:6px!important;width:min(280px,calc(100vw - 20px))!important;
+}
+html[data-connected-app] #connected-apps-list a{color:var(--app-text,#18201f)!important;font-weight:650}
+html[data-connected-app] #connected-apps-list a:hover{background:var(--app-soft,#dcebe8)!important}
+html[data-connected-app] #connected-apps-list a[aria-current="page"]{background:var(--app-soft,#dcebe8)!important;color:var(--app-accent,#0d4f5a)!important}
+html[data-connected-app] #connected-apps-list small{color:var(--app-muted,#556361)!important}
+html[data-connected-app] #connected-apps-list :is(button,.app-appearance-button){
+  display:block;width:100%;text-align:left;padding:12px!important;min-height:44px;border:0!important;border-top:1px solid var(--app-line,#ddd8cd)!important;
+  border-radius:8px!important;background:transparent!important;color:var(--app-text,#18201f)!important;font:650 14px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;box-shadow:none!important;cursor:pointer
+}
+html[data-connected-app] #connected-apps-list :is(button,.app-appearance-button):hover{background:var(--app-soft,#dcebe8)!important}
+html[data-connected-app] #connected-apps-list .connected-apps-notice{border-top:1px solid var(--app-line,#ddd8cd)!important;color:var(--app-muted,#556361)!important;font-size:12px}
+/* Below tablet width the labels go; the icons and the colored dot carry the meaning. */
+@media(max-width:760px){
+  html[data-connected-app] :is(#connected-apps-toggle,#connected-cloud-status){width:40px;padding:0!important;justify-content:center}
+  html[data-connected-app] :is(#connected-apps-toggle,#connected-cloud-status) .suite-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  html[data-connected-app] .suite-dot{left:24px;top:9px}
+  html[data-connected-app] [data-connected-ui="ready"] #connected-apps-list{top:calc(100% + 6px)!important;bottom:auto!important}
+}
+/* TravelIt's teal header: the same two controls in light-on-teal. */
+html[data-connected-app="travelit"] :is(#connected-apps-toggle,#connected-cloud-status){background:#ffffff1a!important;color:#f2fbf9!important;border-color:#ffffff4d!important;box-shadow:none!important;border-radius:999px!important}
+html[data-connected-app="travelit"] .suite-dot{box-shadow:0 0 0 2px #0d4f5a}
+html[data-connected-app="travelit"] .connected-shell-bar{background:transparent!important}
+html[data-connected-app="keepit"] .library-main{position:relative}
+html[data-connected-app="keepit"] .library-top{padding-right:var(--connected-controls-width,200px)!important;top:0}
+/* Apps menu order: apps, then settings, then the one-line note. */
+html[data-connected-app] #connected-apps-list:not([hidden]){display:flex!important;flex-direction:column;gap:1px}
+html[data-connected-app] #connected-apps-list > a:last-of-type{margin-bottom:5px;position:relative}
+html[data-connected-app] #connected-apps-list > a:last-of-type::after{content:"";position:absolute;left:8px;right:8px;bottom:-4px;border-bottom:1px solid var(--app-line,#ddd8cd)}
+html[data-connected-app] #connected-apps-list > :is(button,.app-appearance-button){border-top:0!important;padding:11px 12px!important}
+html[data-connected-app] #connected-apps-list > .connected-apps-notice{order:99;margin:4px 0 0!important;padding:9px 12px 5px!important}

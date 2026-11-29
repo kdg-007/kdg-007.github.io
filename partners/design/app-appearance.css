@@ -1,4 +1,18 @@
 /* Shared visual preferences. Drawing objects and note contents keep their colors. */
+html[data-app-scheme="light"] {
+  --app-ground:#f5f3ee;--app-surface:#fffdf9;--app-raised:#ffffff;
+  --app-chrome:#eef1ee;--app-chrome-ink:#1d2827;--app-chrome-soft:#dfe6e3;
+  --app-text:#18201f;--app-muted:#556361;--app-line:#ddd8cd;
+  --app-accent:#0d4f5a;--app-accent-on:#ffffff;--app-soft:#dcebe8;
+  --app-focus:#0d7a6e;--app-shadow:0 4px 18px #18201f12;
+}
+html[data-app-scheme="dark"] {
+  --app-ground:#0c1a1d;--app-surface:#122428;--app-raised:#173035;
+  --app-chrome:#0f2023;--app-chrome-ink:#e9f0ee;--app-chrome-soft:#1d363b;
+  --app-text:#e9f0ee;--app-muted:#a3b6b2;--app-line:#2a4146;
+  --app-accent:#6cc9bb;--app-accent-on:#0c1a1d;--app-soft:#173a40;
+  --app-focus:#8adbcf;--app-shadow:0 4px 18px #0004;
+}
 html[data-app-scheme="journal"] {
   --app-ground:#e9dfcb;--app-surface:#fbf4e3;--app-raised:#fffaf0;
   --app-chrome:#4a3128;--app-chrome-ink:#f7ebd1;--app-chrome-soft:#664a3c;
@@ -201,11 +215,9 @@ html[data-app-scheme="journal"] :where(.connected-shell-bar,.library-sidebar,.si
 html[data-app-scheme][data-suite-app="thinkit"] #canvasWrap {background:#fbf8ee}
 html[data-app-scheme][data-appearance-embedded] .theme-toggle {display:none}
 html[data-appearance-embedded] .apps-menu-wrap{display:none}
-@media(min-width:1100px){
- html[data-app-scheme][data-connected-app] .connected-shell-bar{background:transparent}
- html[data-appearance-embedded] .topbar{padding-right:var(--connected-controls-width,310px)!important}
- html[data-appearance-embedded][data-suite-app="liveit"] .topbar{padding-right:var(--connected-controls-width,215px)!important}
-}
+html[data-app-scheme][data-connected-app] .connected-shell-bar{background:transparent}
+/* Every embedded app keeps the top-right corner free for the suite's sync and Apps controls. */
+html[data-appearance-embedded] .topbar{padding-right:var(--connected-controls-width,200px)!important}
 html[data-app-scheme] :is(#theme-toggle,.app-appearance-button) {flex-shrink:0}
 @media(min-width:1100px) and (max-width:1600px){
  html[data-appearance-embedded][data-suite-app="liveit"] .topbar{
@@ -260,11 +272,7 @@ html[data-appearance-embedded][data-suite-app="thinkit"] .document-title-wrap .s
  max-width:100%!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 
-/* Connected controls reserve only their measured width on shared desktop rows.
-   Compact screens use the separate shell row and retain the full app width. */
-@media(max-width:1099px){
- html[data-appearance-embedded] .topbar{padding-right:14px!important}
-}
+/* The suite's two controls sit in the top-right corner at every width; headers reserve their measured width (see above). */
 @media(min-width:1100px){
  html[data-appearance-embedded][data-suite-app="liveit"] .topbar{
   height:auto;min-height:64px;flex-wrap:wrap;gap:6px 10px;padding-block:8px;
@@ -290,3 +298,14 @@ html[data-suite-app="travelit"] .action-menu-items{box-sizing:border-box;max-wid
  html[data-appearance-embedded][data-suite-app="liveit"] .top-spacer{display:none}
  html[data-appearance-embedded][data-suite-app="liveit"] .header-search{flex:1 1 100px;min-width:100px;max-width:140px}
 }
+
+/* Phones: LiveIt's header keeps its logo, Work/Personal and search beside the suite controls. */
+@media(max-width:600px){
+ html[data-appearance-embedded][data-suite-app="liveit"] .topbar .brand > div{display:none}
+ html[data-appearance-embedded][data-suite-app="liveit"] .topbar{gap:6px}
+ html[data-appearance-embedded][data-suite-app="liveit"] .workspace-switch{min-width:0;flex-shrink:1}
+ html[data-appearance-embedded][data-suite-app="liveit"] .workspace-button{padding:6px 9px;font-size:13px}
+}
+/* ThinkIt's title gives way before the Save button does. */
+html[data-appearance-embedded] .topbar .document-title-wrap{min-width:0;overflow:hidden;flex:1 1 auto}
+html[data-appearance-embedded] .topbar .document-title-wrap *{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
