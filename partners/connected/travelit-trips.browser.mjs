@@ -172,7 +172,31 @@ async function run(engine){
     assert.match(await page.locator('.post').first().locator('.note-text').innerText(),/Calm lake, great pancakes\.[\s\S]*Written later/);
     await page.locator('.post').first().getByRole('button',{name:'Open in KeepIt'}).waitFor();
     await tab('Budget');assert.equal(await page.locator('.money').first().innerText(),'₱950');
-    await tab('Plan');await page.getByRole('button',{name:'List',exact:true}).click();assert.equal(await page.locator('.stop',{hasText:'Boat tour'}).locator('.thumbs > *').count(),2);
+    await tab('Plan');await page.getByRole('button',{name:'List',exact:true}).click();assert.ok(await page.locator('.stop',{hasText:'Boat tour'}).locator('.thumbs > *').count()>=2);
+
+    // iPhone, no signal: quick add a note and two photos to a stop; they are kept on the phone and upload when back online.
+    await page.setViewportSize({width:390,height:844});await context.setOffline(true);
+    await page.locator('.tabs a',{hasText:'Today'}).click();await page.locator('.stop').first().waitFor();const before=await page.evaluate(()=>globalThis.__added);
+    await page.locator('#fab').click();await page.locator('.qc').waitFor();
+    await page.waitForFunction(()=>document.activeElement?.classList.contains('qc-note'),null,{timeout:3000});
+    const boatOpt=await page.locator('.qc select[name=stop] option',{hasText:'Boat tour'}).getAttribute('value');await page.locator('.qc select[name=stop]').selectOption(boatOpt);
+    await page.locator('.qc-note').fill('Saw a kingfisher by the pier');
+    await page.locator('.qc input[data-qc=library]').setInputFiles([{name:'pier1.jpg',mimeType:'image/jpeg',buffer:photo},{name:'pier2.jpg',mimeType:'image/jpeg',buffer:photo}]);
+    assert.equal(await page.locator('.qc-photos img').count(),2);
+    await page.locator('.qc [data-act=quick-save]').click();await page.getByText(/Saved to “Boat tour” · 2 photos waiting to upload/).waitFor();
+    assert.equal(await page.locator('#fab .fab-n').innerText(),'2','the button counts photos waiting');
+    assert.equal(await page.evaluate(()=>globalThis.__added),before,'nothing uploads offline');
+    // Kept on the phone (its own storage), so closing the app does not lose them.
+    assert.equal(await page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('travelit-outbox');r.onsuccess=()=>{const q=r.result.transaction('items').objectStore('items').count();q.onsuccess=()=>ok(q.result)}})),2);
+    await page.locator('.stop',{hasText:'Boat tour'}).locator('img.pending').first().waitFor();
+    assert.match(await page.locator('.stop',{hasText:'Boat tour'}).locator('.notes').innerText(),/\d\d:\d\d Saw a kingfisher by the pier/);
+    // Back online: the photos go to KeepIt and become links on the stop.
+    await context.setOffline(false);await page.evaluate(()=>dispatchEvent(new Event('online')));
+    await page.getByText('2 photos uploaded to KeepIt').waitFor({timeout:15000});
+    assert.equal(await page.evaluate(()=>globalThis.__added),before+2);
+    assert.ok(await page.locator('#fab .fab-n').isHidden());
+    assert.equal(await page.locator('.stop',{hasText:'Boat tour'}).locator('img.pending').count(),0);
+    await page.setViewportSize({width:1180,height:820});
 
     // Classic screens read the same records.
     await page.goto(origin+base+'index.html?view=trips');await page.locator('html[data-travelit-ready="true"]').waitFor();

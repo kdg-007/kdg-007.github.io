@@ -55,7 +55,7 @@ const navUrl=(s,p)=>p?.navigationUrl||(hasPin(p)?`https://www.google.com/maps/se
 const wazeUrl=p=>hasPin(p)?`https://waze.com/ul?ll=${p.lat},${p.lng}&navigate=yes`:'';
 
 function toast(message,error=false){const t=$('#toast');t.textContent=message;t.classList.toggle('err',error);t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),error?4200:2000)}
-async function load(){const data=await allData(state.db);state.records=data.records;state.meta=await getWorkspaceMetadata(state.db);state.atlases=await listAtlasRegions(state.db).catch(()=>[])}
+async function load(){const data=await allData(state.db);state.records=data.records;state.meta=await getWorkspaceMetadata(state.db);state.atlases=await listAtlasRegions(state.db).catch(()=>[]);state.outbox=(await outAll()).sort((a,b)=>a.createdAt-b.createdAt)}
 // KeepIt (the host page) syncs the workspace to OneDrive; tell it right after each local change.
 const notifyHost=name=>{try{if(parent!==window)parent.document.dispatchEvent(new parent.Event(name))}catch{}};
 
@@ -78,6 +78,70 @@ const saveStop=(t,s)=>put('stop',normalizeStop(s,t));
 /* ---------- KeepIt bridge (provided by the KeepIt host when TravelIt opens inside it) ---------- */
 const bridge=()=>window.travelItKeepItLinks||null;
 const refOf=x=>({scope:x.scope,itemId:x.itemId,kind:x.kind,title:String(x.title||'Untitled').slice(0,256)});
+/* ---------- Quick add (made for the phone): a note and photos for a stop in a few taps, online or not ---------- */
+function defaultStop(t){const mo=moment(t),l=stopsOf(t),today=l.filter(s=>s.date===mo.date&&s.time);
+  return today.find(s=>mins(s.time)<=mo.m&&mo.m<endOf(s))||[...today].reverse().find(s=>mins(s.time)<=mo.m)||today[0]||l.find(s=>s.date>=mo.date)||l[0]}
+let quickFiles=[];
+function openQuick(t,stopId){
+  const l=stopsOf(t);if(!l.length)return toast('Add a stop to the plan first.',true);
+  const pick=stopId?l.find(s=>s.id===stopId):defaultStop(t),days=daysOf(t);quickFiles=[];
+  document.querySelector('.qc')?.remove();
+  document.body.insertAdjacentHTML('beforeend',`<div class="qc" role="dialog" aria-label="Add a note or photo"><form class="qc-card" data-form="quick">
+   <header class="row between"><b>Note or photo</b><button type="button" class="btn sm" data-act="quick-close">Cancel</button></header>
+   <label class="field">Stop<select name="stop">${days.map((d,i)=>`<optgroup label="Day ${i+1} · ${dayName(d)}">${l.filter(s=>s.date===d).map(s=>`<option value="${esc(s.id)}" ${s.id===pick?.id?'selected':''}>${esc((s.time?s.time+' · ':'')+s.title)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+   <textarea name="note" class="qc-note" placeholder="Note: what happened, a tip, a price…" aria-label="Note"></textarea>
+   <div class="qc-photos" aria-live="polite"></div>
+   <div class="row qc-pick"><label class="btn">Take photo<input type="file" accept="image/*" capture="environment" data-qc="camera" hidden></label><label class="btn">Choose photos<input type="file" accept="image/*" multiple data-qc="library" hidden></label></div>
+   <button class="btn primary qc-save" data-act="quick-save">Save</button>
+   <p class="small muted qc-status">${navigator.onLine===false?'Offline: saved on this phone and uploaded to KeepIt when you are back online.':'Notes save on this device and sync; photos go to KeepIt.'}</p>
+  </form></div>`);
+  setTimeout(()=>document.querySelector('.qc-note')?.focus(),60);
+}
+function quickPreview(){const box=document.querySelector('.qc-photos');if(!box)return;box.innerHTML=quickFiles.map((f,i)=>`<span class="qc-ph"><img src="${f.url}" alt=""><button type="button" class="qc-x" data-act="quick-drop" data-i="${i}" aria-label="Remove photo">×</button></span>`).join('')}
+async function saveQuick(t){
+  const form=document.querySelector('.qc-card');if(!form)return;const id=form.stop.value,text=form.note.value.trim(),s=of('stop').find(x=>x.id===id);
+  if(!s)return toast('Choose a stop.',true);if(!text&&!quickFiles.length)return toast('Write a note or add a photo.',true);
+  const btn=form.querySelector('.qc-save');btn.disabled=true;btn.textContent='Saving…';
+  try{
+    if(text){const stamp=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:t.timezone||'Asia/Manila'}).format(new Date());
+      await saveStop(t,{...s,notes:(s.notes?s.notes.replace(/\s+$/,'')+'\n':'')+stamp+' '+text})}
+    for(const f of quickFiles)await outPut({id:crypto.randomUUID(),tripId:t.id,stopId:id,name:f.file.name||'Photo.jpg',blob:f.file,createdAt:Date.now()});
+    quickFiles.forEach(f=>URL.revokeObjectURL(f.url));const n=quickFiles.length;quickFiles=[];
+    await load();notifyHost('travelit-workspace-change');document.querySelector('.qc')?.remove();render();
+    toast(`Saved to “${s.title}”${n?` · ${n} photo${n===1?'':'s'} ${navigator.onLine===false||!bridge()?.addFile?'waiting to upload':'uploading'}`:''}`);
+    flushOutbox();
+  }catch(e){btn.disabled=false;btn.textContent='Save';toast(e.message,true)}
+}
+function updateFab(){const r=route();let fab=$('#fab');
+  if(!fab){document.body.insertAdjacentHTML('beforeend','<button id="fab" class="fab" data-act="quick-add" aria-label="Quick add a note or photo"><span aria-hidden="true">+</span><i class="fab-n" hidden></i></button>');fab=$('#fab')}
+  fab.hidden=!r.trip||r.tab==='map'&&!!state.ui.mapFull;const n=(state.outbox||[]).filter(x=>x.tripId===r.trip?.id).length,b=fab.querySelector('.fab-n');
+  b.hidden=!n;b.textContent=n;fab.title=n?`${n} photo${n===1?'':'s'} waiting to upload`:'Quick add'}
+document.addEventListener('change',e=>{const k=e.target.dataset?.qc;if(!k)return;
+  for(const f of e.target.files||[])if(/^image\//.test(f.type)||/\.(jpe?g|png|heic|heif|webp)$/i.test(f.name))quickFiles.push({file:f,url:URL.createObjectURL(f)});
+  e.target.value='';quickPreview()});
+
+/* ---------- Quick add outbox: photos taken on the phone wait here (also offline) until KeepIt can store them ---------- */
+const outDb=new Promise(ok=>{try{const r=indexedDB.open('travelit-outbox',1);r.onupgradeneeded=()=>r.result.createObjectStore('items',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>ok(null)}catch{ok(null)}});
+const outTx=async(mode,fn)=>{const db=await outDb;if(!db)throw Error('This browser cannot keep photos offline.');return new Promise((ok,no)=>{const tx=db.transaction('items',mode),st=tx.objectStore('items');let out;Promise.resolve(fn(st)).then(v=>out=v);tx.oncomplete=()=>ok(out);tx.onerror=tx.onabort=()=>no(tx.error||Error('Could not save on this device.'))})};
+const outAll=()=>outTx('readonly',st=>new Promise(ok=>{const r=st.getAll();r.onsuccess=()=>ok(r.result||[])})).catch(()=>[]);
+const outPut=item=>outTx('readwrite',st=>{st.put(item)});
+const outDel=id=>outTx('readwrite',st=>{st.delete(id)});
+const outUrls=new Map();
+const pendingFor=id=>(state.outbox||[]).filter(x=>x.stopId===id).map(x=>{if(!outUrls.has(x.id))outUrls.set(x.id,URL.createObjectURL(x.blob));return{...x,url:outUrls.get(x.id)}});
+const pendingImg=(x,cls)=>`<img class="${cls} pending" src="${x.url}" alt="${esc(x.name)} (waiting to upload)" title="Saved on this device · uploads to KeepIt when online">`;
+let flushing=false;
+/** Uploads waiting photos to KeepIt and links each to its stop; anything that fails stays for the next try. */
+async function flushOutbox(){
+  if(flushing||!state.outbox?.length||navigator.onLine===false||!bridge()?.addFile)return;flushing=true;let done=0;
+  try{for(const x of [...state.outbox]){
+      try{const ref=refOf(await bridge().addFile(new File([x.blob],x.name,{type:x.blob.type||'image/jpeg',lastModified:x.createdAt}),{title:x.name}));
+        const s=of('stop').find(y=>y.id===x.stopId),t=s&&tripById(s.tripId);
+        if(s&&t){await saveStop(t,{...s,keepItDocuments:[...(s.keepItDocuments||[]),ref]});await load()}
+        await outDel(x.id);state.outbox=state.outbox.filter(y=>y.id!==x.id);if(outUrls.has(x.id)){URL.revokeObjectURL(outUrls.get(x.id));outUrls.delete(x.id)}done++}
+      catch(e){x.error=e.message;await outPut(x).catch(()=>{});break}}}
+  finally{flushing=false;if(done){notifyHost('travelit-workspace-change');render();toast(`${done} photo${done===1?'':'s'} uploaded to KeepIt`)}updateFab()}
+}
+
 const thumbDb=new Promise(ok=>{try{const r=indexedDB.open('travelit-thumbs',1);r.onupgradeneeded=()=>r.result.createObjectStore('thumbs');r.onsuccess=()=>ok(r.result);r.onerror=()=>ok(null)}catch{ok(null)}});
 const thumbUrls=new Map();
 async function thumbGet(id){const db=await thumbDb;if(!db)return undefined;return new Promise(ok=>{const q=db.transaction('thumbs').objectStore('thumbs').get(id);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(undefined)})}
@@ -132,6 +196,7 @@ function render(){
   if(r.tab==='map'){mountMap(r.trip);document.body.classList.toggle('map-open',!!state.ui.mapFull)}
   document.body.classList.toggle('dock-open',r.tab==='plan'&&planMode()==='canvas'&&!!view.querySelector('.dock'));document.documentElement.classList.toggle('snap-days',r.tab==='plan'&&planMode()==='canvas');document.body.classList.toggle('full-plan',r.tab==='plan'&&planMode()==='canvas');
   hydrateThumbs();document.documentElement.style.setProperty('--tabs-h',(tabs.hidden?0:tabs.getBoundingClientRect().height)+'px');
+  updateFab();
   if(r.tab==='plan'){mountCanvas();watchDays();if(planMode()==='canvas'&&!state.ui.scrollTo)scrollTo(0,0)}else{canvasObserver?.disconnect();canvasObserver=null}
   for(const n of view.querySelectorAll('.ed-notes')){n.style.height='auto';n.style.height=n.scrollHeight+'px'}
   if(state.ui.scrollTo&&r.tab==='plan'){const n=document.getElementById('stop-'+state.ui.scrollTo);state.ui.scrollTo=null;n?.scrollIntoView({block:'center'})}
@@ -185,8 +250,8 @@ function stopRow(t,s,{now=false}={}){
   return `<li class="stop${s.done?' done':''}${now?' now':''}"><div class="time">${esc(s.time||'—')}<small>${fmtDur(s.durationMinutes)}</small></div>
   <div class="what" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}"><span class="title">${esc(s.title)}</span>
    <span class="meta"><span class="dot" style="background:${TYPE_COLOR[ty]}"></span>${esc(TYPE_LABEL[ty])}${p?' · '+esc(p.name):''}${s.priority?` <span class="tag ${/option|weather/i.test(s.priority)?'opt':''}">${esc(s.priority)}</span>`:''}</span>
-   ${s.notes?`<span class="notes">${esc(s.notes)}</span>`:''}${docs.length?`<span class="thumbs">${docs.slice(0,4).map(d=>thumbHtml(d)).join('')}${docs.length>4?`<span class="thumb">+${docs.length-4}</span>`:''}</span>`:''}</div>
-  <div class="go row"><button class="btn sm" data-act="toggle-done" data-id="${esc(s.id)}" aria-pressed="${!!s.done}">${s.done?'Done ✓':'Done'}</button>${nav?`<a class="btn sm" href="${esc(nav)}" target="_blank" rel="noopener">Maps</a>`:''}${wz?`<a class="btn sm" href="${esc(wz)}" target="_blank" rel="noopener">Waze</a>`:''}</div></li>`;
+   ${s.notes?`<span class="notes">${esc(s.notes)}</span>`:''}${pendingFor(s.id).length?`<span class="thumbs">${pendingFor(s.id).slice(0,4).map(x=>pendingImg(x,'thumb')).join('')}</span>`:''}${docs.length?`<span class="thumbs">${docs.slice(0,4).map(d=>thumbHtml(d)).join('')}${docs.length>4?`<span class="thumb">+${docs.length-4}</span>`:''}</span>`:''}</div>
+  <div class="go row"><button class="btn sm" data-act="quick-add" data-id="${esc(s.id)}" aria-label="Add a note or photo to ${esc(s.title)}">+ Note / photo</button><button class="btn sm" data-act="toggle-done" data-id="${esc(s.id)}" aria-pressed="${!!s.done}">${s.done?'Done ✓':'Done'}</button>${nav?`<a class="btn sm" href="${esc(nav)}" target="_blank" rel="noopener">Maps</a>`:''}${wz?`<a class="btn sm" href="${esc(wz)}" target="_blank" rel="noopener">Waze</a>`:''}</div></li>`;
 }
 
 /* ---------- Today ---------- */
@@ -289,9 +354,10 @@ const noteBullets=text=>String(text||'').replace(URL_RE,'').split(/\n+|;\s+|\.\s
 /** Everything attached to a stop, for the spread: photos first, then sketches and notes, then web links. */
 function stopMedia(s){
   const docs=s.keepItDocuments||[],p=placeById(s.placeId),web=[...new Set([p?.sourceUrl,...String(s.notes||'').match(URL_RE)||[]].filter(Boolean))].slice(0,4);
-  return [...docs.filter(d=>d.kind!=='note').map(d=>({type:'img',ref:d})),...docs.filter(d=>d.kind==='note').map(d=>({type:'note',ref:d})),...web.map(u=>({type:'web',url:u}))];
+  return [...pendingFor(s.id).map(x=>({type:'pending',x})),...docs.filter(d=>d.kind!=='note').map(d=>({type:'img',ref:d})),...docs.filter(d=>d.kind==='note').map(d=>({type:'note',ref:d})),...web.map(u=>({type:'web',url:u}))];
 }
 function mediaTile(m,big){
+  if(m.type==='pending')return `<span class="m-tile m-pending${big?' big':''}">${pendingImg(m.x,'m-img')}<span class="m-wait">Waiting to upload</span></span>`;
   if(m.type==='web'){let u;try{u=new URL(m.url)}catch{return''}const host=u.hostname.replace(/^www\./,'');
     return `<a class="m-tile m-web" href="${esc(m.url)}" target="_blank" rel="noopener" title="${esc(m.url)}"><span class="m-globe" aria-hidden="true">${esc(host[0]?.toUpperCase()||'W')}</span><b>${esc(host)}</b><small>${esc(decodeURIComponent(u.pathname).replace(/^\/$/,'')||'Website')}</small></a>`}
   return `<button class="m-tile m-${m.type}${big?' big':''}" data-act="open-ref" data-ref="${esc(JSON.stringify(m.ref))}" aria-label="Open ${esc(m.ref.title)}">${thumbHtml(m.ref,'m-img')}${m.type==='note'?`<span class="m-cap">${esc(m.ref.title)}</span>`:''}</button>`;
@@ -315,7 +381,7 @@ function canvasBox(t,s,f={},mo){
     <b class="u-title">${esc(s.title)}</b>${p?`<span class="u-place">${esc(p.name)}</span>`:''}
     ${bul.length?`<ul class="u-notes">${bul.map(b=>`<li>${esc(b)}</li>`).join('')}</ul>`:''}
    </div>
-   ${media.length?`<div class="u-media">${shown.map((m,k)=>mediaTile(m,k===0)).join('')}${rest?`<button class="m-tile m-stack" data-act="gallery" data-id="${esc(s.id)}" aria-label="All ${media.length} items for ${esc(s.title)}">${media.filter(m=>m.type!=='web').slice(3,6).map(m=>thumbHtml(m.ref,'m-img')).join('')}<span class="m-count">+${rest}</span></button>`:''}</div>`:''}
+   ${media.length?`<div class="u-media">${shown.map((m,k)=>mediaTile(m,k===0)).join('')}${rest?`<button class="m-tile m-stack" data-act="gallery" data-id="${esc(s.id)}" aria-label="All ${media.length} items for ${esc(s.title)}">${media.filter(m=>m.type!=='web').slice(3,6).map(m=>m.type==='pending'?pendingImg(m.x,'m-img'):thumbHtml(m.ref,'m-img')).join('')}<span class="m-count">+${rest}</span></button>`:''}</div>`:''}
   </div>`;
 }
 function galleryHtml(s){
@@ -404,6 +470,7 @@ function stopCard(t,s,f={},mo){
   const now=mo.date===s.date&&s.time&&mins(s.time)<=mo.m&&mo.m<endOf(s),past=!now&&(s.date<mo.date||(s.date===mo.date&&s.time&&endOf(s)<=mo.m));
   return `<article class="tcard${s.done?' done':''}${now?' now':''}${past&&!s.done?' past':''}" id="stop-${esc(s.id)}" style="--c:${TYPE_COLOR[ty]}">
    ${f?.overlap?`<p class="flag clash">Overlaps “${esc(f.with.title)}” by ${fmtDur(f.overlap)}</p>`:f?.free?`<p class="flag">${fmtDur(f.free)} free before</p>`:''}
+   ${pendingFor(s.id).length?`<div class="tc-media many">${pendingFor(s.id).slice(0,3).map(x=>`<span class="tc-pic">${pendingImg(x,'tc-img')}</span>`).join('')}</div>`:''}
    ${pics.length?`<div class="tc-media${pics.length>1?' many':''}">${pics.slice(0,3).map((d,k)=>`<button class="tc-pic" data-act="open-ref" data-ref="${esc(JSON.stringify(d))}" aria-label="Open ${esc(d.title)}">${thumbHtml(d,'tc-img').replace('data-thumb=',`data-size="${k?320:640}" data-thumb=`)}</button>`).join('')}${pics.length>3?`<span class="more">+${pics.length-3}</span>`:''}</div>`:''}
    <div class="tc-body" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}">
     <span class="tc-time">${esc(s.time||'Any time')}${s.time&&s.durationMinutes?`–${hhmm(endOf(s))} · ${fmtDur(s.durationMinutes)}`:''}</span>
@@ -427,7 +494,7 @@ function editCard(t,s,f={}){
      <label class="field grow">Place<select data-ed="placeId"><option value="">No place</option>${opt(places.map(p=>[p.id,p.name+(hasPin(p)?'':' (no pin)')]),s.placeId)}</select></label></div>
     <label class="field">Notes<textarea class="ed-notes" data-ed="notes" placeholder="Tips, what to bring, what happened">${esc(s.notes)}</textarea></label>
    </div>
-   <div class="ed-media"><b class="small">Photos, notes and drawings</b><div class="ed-docs">${docs.map((d,k)=>`<div class="ed-doc">${thumbHtml(d,'ed-img')}<span>${esc(d.title)}</span><span class="row"><button class="btn sm" data-act="ed-open" data-i="${k}">Open</button><button class="btn sm danger" data-act="ed-remove" data-i="${k}">Remove</button></span></div>`).join('')||'<p class="small muted">Nothing linked yet.</p>'}</div>
+   <div class="ed-media"><b class="small">Photos, notes and drawings</b><div class="ed-docs">${pendingFor(s.id).map(x=>`<div class="ed-doc">${pendingImg(x,'ed-img')}<span>${esc(x.name)}</span><span class="small muted">Waiting to upload</span></div>`).join('')}${docs.map((d,k)=>`<div class="ed-doc">${thumbHtml(d,'ed-img')}<span>${esc(d.title)}</span><span class="row"><button class="btn sm" data-act="ed-open" data-i="${k}">Open</button><button class="btn sm danger" data-act="ed-remove" data-i="${k}">Remove</button></span></div>`).join('')||'<p class="small muted">Nothing linked yet.</p>'}</div>
     <div class="row"><button class="btn sm teal" data-act="ed-photo">Add photo</button><button class="btn sm" data-act="ed-sketch">Sketch</button><button class="btn sm" data-act="ed-pick">From KeepIt</button></div><div class="ed-picker"></div></div>
    <footer class="row"><label class="row"><input type="checkbox" data-ed="done" ${s.done?'checked':''}> Done</label><span class="grow"></span><button class="btn sm danger" data-act="ed-delete">Delete</button><button class="btn sm" data-act="ed-duplicate">Duplicate</button><button class="btn sm teal" data-act="ed-close">Close</button></footer>
   </form></article>`;
@@ -944,6 +1011,10 @@ document.addEventListener('click',async e=>{
   else if(a==='edit-expense')expenseEditor(t,expensesOf(t).find(x=>x.id===id));
   else if(a==='shop-all'){state.ui.shopAll=!state.ui.shopAll;keepUi();render()}
   else if(a==='open-ref')openRef(JSON.parse(el.dataset.ref));
+  else if(a==='quick-add')openQuick(t,el.dataset.id);
+  else if(a==='quick-close'){quickFiles.forEach(f=>URL.revokeObjectURL(f.url));quickFiles=[];document.querySelector('.qc')?.remove()}
+  else if(a==='quick-drop'){const [f]=quickFiles.splice(+el.dataset.i,1);if(f)URL.revokeObjectURL(f.url);quickPreview()}
+  else if(a==='quick-save')saveQuick(t);
   else if(a==='light'){const st=el.closest('.dayc-stage'),on=st.classList.contains('lit')&&st.querySelector('.unit.on')?.dataset.id===id;lightStop(st,on?null:id)}
   else if(a==='gallery'){const s=of('stop').find(x=>x.id===id);if(!s)return;document.querySelector('.gallery-view')?.remove();document.body.insertAdjacentHTML('beforeend',galleryHtml(s));const gv=document.querySelector('.gallery-view');hydrateThumbs(gv);gv.scrollTop=0;gv.querySelector('[data-act=gallery-close]').focus({preventScroll:true})}
   else if(a==='gallery-close')document.querySelector('.gallery-view')?.remove();
@@ -965,7 +1036,7 @@ document.addEventListener('click',async e=>{
   }
 });
 $('#sync').addEventListener('click',e=>toast(e.currentTarget.title||'Sync status',e.currentTarget.dataset.state==='warn'));
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.gallery-view')){document.querySelector('.gallery-view').remove();return}if(e.key==='Escape'&&state.ui.mapFull&&!sheet.open){toggleMapFull(false);return}if(e.key==='Escape'&&state.ui.editStop&&!sheet.open&&e.target.closest?.('form.ed')){$('form.ed [data-act=ed-close]')?.click();return}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.what[data-act],.tc-body[data-act]')){e.preventDefault();e.target.click()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.qc')){document.querySelector('[data-act=quick-close]')?.click();return}if(e.key==='Escape'&&document.querySelector('.gallery-view')){document.querySelector('.gallery-view').remove();return}if(e.key==='Escape'&&state.ui.mapFull&&!sheet.open){toggleMapFull(false);return}if(e.key==='Escape'&&state.ui.editStop&&!sheet.open&&e.target.closest?.('form.ed')){$('form.ed [data-act=ed-close]')?.click();return}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.what[data-act],.tc-body[data-act]')){e.preventDefault();e.target.click()}});
 document.addEventListener('change',e=>{
   const el=e.target,t=route().trip;if(!t||el.closest('#sheet'))return;
   if(el.dataset.act==='actual'){const x=expensesOf(t).find(v=>v.id===el.dataset.id);commit(()=>put('expense',normalizeExpense({...x,actualPhp:num(el.value),amountPending:x.plannedPhp===null&&num(el.value)===null},t)),'Actual saved')}
@@ -997,8 +1068,9 @@ document.addEventListener('submit',e=>{
 });
 addEventListener('hashchange',()=>{render();scrollTo(0,0)});
 const net=()=>{$('#net').hidden=navigator.onLine!==false};addEventListener('online',net);addEventListener('offline',net);
+addEventListener('online',()=>setTimeout(flushOutbox,1500));setInterval(flushOutbox,60000);setTimeout(flushOutbox,3000);
 // Another TravelIt tab (classic view) may have changed the same records.
-document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&!sheet.open){await load();render()}});
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&!sheet.open&&!document.querySelector('.qc')){await load();render();flushOutbox()}});
 
 async function captureWorkspace({opening=false}={}){
   if(!state.db)throw Error('TravelIt is still opening.');

@@ -146,3 +146,7 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 - Apple Pencil hover (or a pointer) over a stop, or a tap on its stretch of the time line, brings that stop, its pictures and its leader line forward and fades the rest.
 - Tapping a stop edits it in a panel docked on the right; phones use Cards or List.
 - The controls take one slim band: in Timeline the trip header folds away, the tabs are compact, and a single bar holds the day chips, the day in view (date, stops, Shift times, Add stop) and the view switch. Pictures are larger (about 170–260 px before fitting); website tiles are slimmer.
+
+## TravelIt quick add on the phone, offline (Dec 2026)
+- A round + button (bottom right, every trip tab) and "+ Note / photo" on each Today row open a one-hand sheet: pick the stop (defaults to the current or latest stop), type a note, take or choose photos, Save. Notes are added to the stop with the time (saved on the device and synced with the workspace when online).
+- Photos go to a device outbox (IndexedDB travelit-outbox) and show at once on the stop (Today, Cards, Timeline, editor) marked "Waiting to upload"; the + button counts them. When online and connected to KeepIt they upload one by one, link to their stop, and leave the outbox; failures stay for the next try (on reconnect, on return to the app, every minute).
