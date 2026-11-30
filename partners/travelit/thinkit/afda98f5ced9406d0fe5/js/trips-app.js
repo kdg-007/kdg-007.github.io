@@ -258,7 +258,7 @@ const planMode=()=>{const v=state.ui.planView||'canvas';return v==='canvas'&&!wi
 function viewPlan(t){
   const mode=planMode(),list=mode==='list',days=daysOf(t),st=stopsOf(t);
   const toggle=`<div class="row" role="group" aria-label="View">${wideScreen()?`<button class="chip" data-act="plan-view" data-v="canvas" aria-pressed="${mode==='canvas'}">Timeline</button>`:''}<button class="chip" data-act="plan-view" data-v="board" aria-pressed="${mode==='board'}">Cards</button><button class="chip" data-act="plan-view" data-v="list" aria-pressed="${list}">List</button></div>`;
-  if(mode==='canvas')return `<h1 class="sr-only">Plan</h1><div class="canvas-bar"><nav class="day-jump" aria-label="Days">${days.map((d,i)=>`<a href="#" data-act="jump-day" data-day="${d}">Day ${i+1} · ${dayName(d).split(',')[0]}</a>`).join('')}</nav>${toggle}</div>`+canvasHtml(t)+dockHtml(t);
+  if(mode==='canvas')return `<h1 class="sr-only">Plan</h1><div class="canvas-bar"><nav class="day-jump" aria-label="Days">${days.map((d,i)=>`<a href="#" data-act="jump-day" data-day="${d}">Day ${i+1} · ${dayName(d).split(',')[0]}</a>`).join('')}</nav><div class="cb-info" id="cb-info"></div>${toggle}</div>`+canvasHtml(t)+dockHtml(t);
   const head=`<div class="row between plan-head"><h1>Plan</h1><div class="row">${toggle}</div></div>
   <div class="row small muted">${TYPES.filter(x=>st.some(s=>typeOf(s)===x)).map(x=>`<span class="row" style="gap:5px"><span class="dot" style="background:${TYPE_COLOR[x]}"></span>${TYPE_LABEL[x]}</span>`).join('')}</div>
   <nav class="day-jump" aria-label="Days">${days.map((d,i)=>`<a href="#" data-act="jump-day" data-day="${d}">Day ${i+1} · ${dayName(d).split(',')[0]}</a>`).join('')}</nav>`;
@@ -300,7 +300,7 @@ function canvasHtml(t){
   const st=stopsOf(t),mo=moment(t);
   return `<div class="spreads" tabindex="0" aria-label="Days, side by side">`+daysOf(t).map((d,i)=>{const l=st.filter(s=>s.date===d),timed=l.filter(s=>s.time),flow=dayFlow(l),done=l.filter(s=>s.done).length;
     let t0=Math.floor(Math.min(...timed.map(s=>mins(s.time)),9*60)/60)*60,t1=Math.ceil(Math.max(...timed.map(s=>endOf(s)||mins(s.time)+15),17*60)/60)*60;if(t1-t0<6*60)t1=Math.min(24*60,t0+6*60);
-    return `<section class="spread" id="day-${d}"><header class="spread-head"><div><span class="kicker">Day ${i+1}${mo.date===d?' · Today':''}</span><h2>${longDay(d)}</h2><span class="small muted">${l.length} stop${l.length===1?'':'s'}${done?` · ${done} done`:''}${l.some(s=>!s.time)?` · any time: ${l.filter(s=>!s.time).map(s=>`<a href="#" data-act="edit-stop" data-id="${esc(s.id)}">${esc(s.title)}</a>`).join(', ')}`:''}</span></div>${dayTools(t,d,l)}</header>
+    return `<section class="spread" id="day-${d}" aria-label="Day ${i+1} · ${longDay(d)}"><h2 class="sr-only">Day ${i+1} · ${longDay(d)}</h2>${l.some(s=>!s.time)?`<p class="small muted anytime">Any time: ${l.filter(s=>!s.time).map(s=>`<a href="#" data-act="edit-stop" data-id="${esc(s.id)}">${esc(s.title)}</a>`).join(', ')}</p>`:''}
     ${state.ui.lateOpen===d?lateHtml(t,d,l.find(s=>!s.done&&s.time)?.id,true):''}
     <div class="dayc-stage" data-t0="${t0}" data-t1="${t1}" data-now="${mo.date===d?mo.m:''}"><svg class="dayc-lines" aria-hidden="true"></svg><div class="dayc-axis"></div>
     ${timed.map(s=>canvasBox(t,s,flow.get(s.id),mo)).join('')||'<p class="muted dayc-empty">Nothing planned yet. Add a stop to start the day.</p>'}</div></section>`}).join('')+'</div>';
@@ -337,7 +337,7 @@ function layoutCanvas(root=document){
     stage.style.minHeight='';const H=Math.max(480,Math.floor(innerHeight-(stage.getBoundingClientRect().top+scrollY)-10));stage.style.height=H+'px';const band=48,gap=14;
     let best=null;
     // Pictures beside the words in a column when there is height to spare, in a row when the day is busy.
-    for(const [sc,mode] of [[1.15,'col'],[1.05,'col'],[1,'row'],[0.94,'row'],[0.87,'row'],[0.8,'row'],[0.74,'row']]){
+    for(const [sc,mode] of [[1.15,'col'],[1.05,'col'],[1,'row'],[0.94,'row'],[0.87,'row'],[0.8,'row'],[0.74,'row'],[0.68,'row']]){
       stage.style.setProperty('--s',sc);stage.dataset.media=mode;
       const dims=units.map(u=>{u.style.left='0px';u.style.top='0px';u.style.width='';u.style.height='';return{u,w:u.offsetWidth,h:u.offsetHeight,a:x(+u.dataset.start)}});
       const placed=[[],[]],out=[];let prevSide=1;
@@ -383,7 +383,9 @@ document.addEventListener('pointerover',e=>{if(e.pointerType==='touch')return;co
 document.addEventListener('pointerleave',e=>{if(e.target.classList?.contains('dayc-stage'))lightStop(e.target,null)},true);
 /* Days sit side by side: swipe sideways between them; the chips follow and the day in view is remembered. */
 function showDay(day,smooth){const box=$('.spreads'),n=day&&document.getElementById('day-'+day);if(!box||!n)return;box.scrollTo({left:n.offsetLeft-box.offsetLeft,behavior:smooth?'smooth':'auto'});markDay(day)}
-function markDay(day){for(const a of document.querySelectorAll('.canvas-bar .day-jump a'))a.toggleAttribute('aria-current',a.dataset.day===day);
+function cbInfo(day){const t=route().trip,box=$('#cb-info');if(!t||!box||!day)return;const l=stopsOf(t).filter(s=>s.date===day),done=l.filter(s=>s.done).length,i=daysOf(t).indexOf(day);
+  box.innerHTML=`<b>${longDay(day)}</b><span class="muted">${moment(t).date===day?'Today · ':''}${l.length} stop${l.length===1?'':'s'}${done?` · ${done} done`:''}</span>${dayTools(t,day,l)}`;box.dataset.day=day}
+function markDay(day){cbInfo(day);for(const a of document.querySelectorAll('.canvas-bar .day-jump a'))a.toggleAttribute('aria-current',a.dataset.day===day);
   const chip=document.querySelector(`.canvas-bar .day-jump a[data-day="${day}"]`);chip?.scrollIntoView({block:'nearest',inline:'nearest'})}
 function watchDays(){const box=$('.spreads');if(!box)return;let timer;
   const days=[...box.querySelectorAll('.spread')];const want=state.ui.canvasDay&&days.find(d=>d.id==='day-'+state.ui.canvasDay)?state.ui.canvasDay:(days.find(d=>d.id==='day-'+moment(route().trip).date)?.id.slice(4)||days[0]?.id.slice(4));

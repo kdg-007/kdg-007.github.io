@@ -44,7 +44,7 @@ try{
   const [chooser]=await Promise.all([ipad.page.waitForEvent('filechooser'),ipad.frame.getByRole('button',{name:'Import spreadsheet'}).first().click()]);
   await chooser.setFiles(join(root,base,'tests/fixtures-sample-trip.xlsx'));
   await ipad.frame.locator('.unit',{hasText:'Boat tour'}).waitFor({timeout:30000});
-  await ipad.frame.locator('#sync[data-state=ok]').waitFor({timeout:60000});
+  await ipad.frame.locator('#sync[data-state=ok]').waitFor({state:'attached',timeout:60000});
   // A photo added from a stop is saved into KeepIt through the real host bridge and shows as a thumbnail.
   await ipad.frame.locator('.unit',{hasText:'Boat tour'}).locator('.u-text').click();await ipad.frame.locator('.dock .tcard.editing').waitFor();
   const [pick]=await Promise.all([ipad.page.waitForEvent('filechooser'),ipad.frame.locator('.dock [data-act=ed-photo]').click()]);
@@ -90,7 +90,7 @@ try{
   await phone.frame.locator('.stub').click();await tab(phone.frame,'Packing');
   assert.equal(await phone.frame.locator('.money').innerText(),'1/3');
   await phone.frame.locator('label',{hasText:'Swimwear'}).click();await phone.frame.locator('.money',{hasText:'2/3'}).waitFor();
-  await phone.frame.locator('#sync[data-state=ok]').waitFor({timeout:60000});
+  await phone.frame.locator('#sync[data-state=ok]').waitFor({state:'attached',timeout:60000});
   // The offline map saved on the iPad installs on the second device by itself.
   await phone.page.waitForFunction(async()=>(await document.querySelector('iframe[title="TravelIt trip planning workspace"]').contentWindow.keepItAppFiles.listMaps()).length>=1,null,{timeout:60000,polling:1000});
   await tab(phone.frame,'Map');await phone.frame.getByText('1/1 areas saved').waitFor({timeout:15000});

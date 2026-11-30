@@ -306,3 +306,28 @@ body.full-plan main{padding-bottom:0}
 .spread-head h2{font-size:clamp(20px,2vw,26px)}
 .dayc-stage{height:calc(100dvh - var(--tabs-h,48px) - 112px - env(safe-area-inset-bottom))}
 .gallery-view header{position:sticky;top:0;background:inherit;padding-bottom:8px;z-index:1}
+
+/* Timeline: the controls take one slim band; the trip header folds away and the tabs get compact. */
+body.full-plan .top{display:none}
+body.full-plan .tabs .wrap{padding-top:5px;padding-bottom:5px;padding-right:max(16px,var(--connected-controls-width,0px));max-width:none}
+body.full-plan .tabs a{min-height:32px;padding:5px 12px;font-size:14px}
+body.full-plan .canvas-bar{padding:5px 0;gap:8px}
+body.full-plan .canvas-bar .day-jump{flex:0 1 auto}
+body.full-plan .canvas-bar .day-jump a{padding:5px 11px;font-size:13px}
+body.full-plan .canvas-bar .chip{padding:5px 11px;font-size:13px;min-height:32px}
+.cb-info{flex:1;min-width:0;display:flex;align-items:center;gap:10px;white-space:nowrap;overflow:hidden}
+.cb-info b{font-size:16px;overflow:hidden;text-overflow:ellipsis}.cb-info>span.muted{font-size:13px}
+.cb-info .row{margin-left:auto;gap:6px}.cb-info .row>.muted{display:none}
+.cb-info .btn{min-height:32px;padding:4px 12px;font-size:13px}
+.spread .anytime{margin:2px 0 0}
+/* Larger pictures. */
+.u-media{grid-template-columns:repeat(2,calc(172px * var(--s)))}
+.unit.m1 .u-media{grid-template-columns:calc(260px * var(--s))}
+.unit.m2 .u-media{grid-template-columns:calc(200px * var(--s))}
+.dayc-stage[data-media=row] .u-media{grid-auto-columns:calc(170px * var(--s))}
+.dayc-stage[data-media=row] .unit.m1 .u-media{grid-auto-columns:calc(230px * var(--s))}
+.m-tile{border-radius:14px}
+.cb-info .row{flex-wrap:nowrap;flex:none}
+@media(max-width:980px){.cb-info>span.muted{display:none}.canvas-bar .day-jump a{padding:5px 9px}}
+/* A website is a link, not a picture: a slimmer tile. */
+.m-web{aspect-ratio:2/1}.m-web .m-globe{width:24px;height:24px;font-size:13px}
