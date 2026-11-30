@@ -30,7 +30,7 @@ async function run(engine){
         async createNote({title,blocks}){globalThis.__note={title,blocks};const it={scope,itemId:'55555555-5555-4555-8555-000000000001',kind:'note',title};items.push(it);return it},
         async readNote(r){return{title:r.title,blocks:[...globalThis.__note.blocks.filter(b=>b.type==='paragraph'),{type:'paragraph',text:'Written later in KeepIt.'}],images:[]}},
         async sketch({title}){const it={scope,itemId:'44444444-4444-4444-8444-000000000001',kind:'note',title};items.push(it);return it},
-        async addFile(file,{title}){globalThis.__added++;const it={scope,itemId:'33333333-3333-4333-8333-00000000000'+globalThis.__added,kind:'file',title};items.push(it);return it}};
+        async addFile(file,{title}){if(globalThis.__offline)throw Error('Network connection was lost.');globalThis.__added++;const it={scope,itemId:'33333333-3333-4333-8333-00000000000'+globalThis.__added,kind:'file',title};items.push(it);return it}};
     });
     const context2=context;const page=await context.newPage(),errors=[];
     const tab=async name=>{await page.locator('.tabs a',{hasText:name}).click();await page.locator('#view h1',{hasText:name}).waitFor()};page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
@@ -175,7 +175,8 @@ async function run(engine){
     await tab('Plan');await page.getByRole('button',{name:'List',exact:true}).click();assert.ok(await page.locator('.stop',{hasText:'Boat tour'}).locator('.thumbs > *').count()>=2);
 
     // iPhone, no signal: quick add a note and two photos to a stop; they are kept on the phone and upload when back online.
-    await page.setViewportSize({width:390,height:844});await context.setOffline(true);
+    // (WebKit's test browser keeps navigator.onLine true when the network is cut, so uploads are also made to fail, as a dead network would.)
+    await page.setViewportSize({width:390,height:844});await context.setOffline(true);await page.evaluate(()=>{globalThis.__offline=true});
     await page.locator('.tabs a',{hasText:'Today'}).click();await page.locator('.stop').first().waitFor();const before=await page.evaluate(()=>globalThis.__added);
     await page.locator('#fab').click();await page.locator('.qc').waitFor();
     await page.waitForFunction(()=>document.activeElement?.classList.contains('qc-note'),null,{timeout:3000});
@@ -183,7 +184,7 @@ async function run(engine){
     await page.locator('.qc-note').fill('Saw a kingfisher by the pier');
     await page.locator('.qc input[data-qc=library]').setInputFiles([{name:'pier1.jpg',mimeType:'image/jpeg',buffer:photo},{name:'pier2.jpg',mimeType:'image/jpeg',buffer:photo}]);
     assert.equal(await page.locator('.qc-photos img').count(),2);
-    await page.locator('.qc [data-act=quick-save]').click();await page.getByText(/Saved to “Boat tour” · 2 photos waiting to upload/).waitFor();
+    await page.locator('.qc [data-act=quick-save]').click();await page.getByText(/Saved to “Boat tour” · 2 photos (waiting to upload|uploading)/).waitFor();
     assert.equal(await page.locator('#fab .fab-n').innerText(),'2','the button counts photos waiting');
     assert.equal(await page.evaluate(()=>globalThis.__added),before,'nothing uploads offline');
     // Kept on the phone (its own storage), so closing the app does not lose them.
@@ -191,7 +192,7 @@ async function run(engine){
     await page.locator('.stop',{hasText:'Boat tour'}).locator('img.pending').first().waitFor();
     assert.match(await page.locator('.stop',{hasText:'Boat tour'}).locator('.notes').innerText(),/\d\d:\d\d Saw a kingfisher by the pier/);
     // Back online: the photos go to KeepIt and become links on the stop.
-    await context.setOffline(false);await page.evaluate(()=>dispatchEvent(new Event('online')));
+    await context.setOffline(false);await page.evaluate(()=>{globalThis.__offline=false;dispatchEvent(new Event('online'))});
     await page.getByText('2 photos uploaded to KeepIt').waitFor({timeout:15000});
     assert.equal(await page.evaluate(()=>globalThis.__added),before+2);
     assert.ok(await page.locator('#fab .fab-n').isHidden());
