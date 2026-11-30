@@ -130,9 +130,9 @@ function render(){
   tabs.firstElementChild.innerHTML=`<a href="#trips" class="all-trips">‹ All trips</a>`+TABS.map(([id,l])=>`<a href="${link(r.trip,id)}" ${id===r.tab?'aria-current="page"':''}>${l}</a>`).join('')+`<a href="#" data-act="edit-trip" style="margin-left:auto">Trip details</a>`;
   view.innerHTML=({today:viewToday,plan:viewPlan,map:viewMap,bookings:viewBookings,packing:viewPacking,budget:viewBudget,journal:viewJournal})[r.tab](r.trip);
   if(r.tab==='map'){mountMap(r.trip);document.body.classList.toggle('map-open',!!state.ui.mapFull)}
-  document.body.classList.toggle('dock-open',r.tab==='plan'&&planMode()==='canvas'&&!!view.querySelector('.dock'));document.documentElement.classList.toggle('snap-days',r.tab==='plan'&&planMode()==='canvas');
+  document.body.classList.toggle('dock-open',r.tab==='plan'&&planMode()==='canvas'&&!!view.querySelector('.dock'));document.documentElement.classList.toggle('snap-days',r.tab==='plan'&&planMode()==='canvas');document.body.classList.toggle('full-plan',r.tab==='plan'&&planMode()==='canvas');
   hydrateThumbs();document.documentElement.style.setProperty('--tabs-h',(tabs.hidden?0:tabs.getBoundingClientRect().height)+'px');
-  if(r.tab==='plan')mountCanvas();else{canvasObserver?.disconnect();canvasObserver=null}
+  if(r.tab==='plan'){mountCanvas();watchDays();if(planMode()==='canvas'&&!state.ui.scrollTo)scrollTo(0,0)}else{canvasObserver?.disconnect();canvasObserver=null}
   for(const n of view.querySelectorAll('.ed-notes')){n.style.height='auto';n.style.height=n.scrollHeight+'px'}
   if(state.ui.scrollTo&&r.tab==='plan'){const n=document.getElementById('stop-'+state.ui.scrollTo);state.ui.scrollTo=null;n?.scrollIntoView({block:'center'})}
 }
@@ -284,93 +284,112 @@ function boardHtml(t){
     <div class="cards-flow">${l.map(s=>state.ui.editStop===s.id?editCard(t,s,flow.get(s.id)):stopCard(t,s,flow.get(s.id),mo)).join('')||'<p class="muted">Nothing planned yet.</p>'}</div></section>`}).join('');
 }
 /* ---------- Timeline: one day per screen; boxes above and below a time line, joined by leader lines ---------- */
-const noteBullets=text=>String(text||'').split(/\n+|;\s+|\.\s+(?=[A-Z0-9])/).map(x=>x.trim().replace(/[.;]$/,'')).filter(Boolean).slice(0,6);
+const URL_RE=/https?:\/\/[^\s<>"')]+/g;
+const noteBullets=text=>String(text||'').replace(URL_RE,'').split(/\n+|;\s+|\.\s+(?=[A-Z0-9])/).map(x=>x.trim().replace(/[.;,:]$/,'')).filter(x=>x.length>1).slice(0,6);
+/** Everything attached to a stop, for the spread: photos first, then sketches and notes, then web links. */
+function stopMedia(s){
+  const docs=s.keepItDocuments||[],p=placeById(s.placeId),web=[...new Set([p?.sourceUrl,...String(s.notes||'').match(URL_RE)||[]].filter(Boolean))].slice(0,4);
+  return [...docs.filter(d=>d.kind!=='note').map(d=>({type:'img',ref:d})),...docs.filter(d=>d.kind==='note').map(d=>({type:'note',ref:d})),...web.map(u=>({type:'web',url:u}))];
+}
+function mediaTile(m,big){
+  if(m.type==='web'){let u;try{u=new URL(m.url)}catch{return''}const host=u.hostname.replace(/^www\./,'');
+    return `<a class="m-tile m-web" href="${esc(m.url)}" target="_blank" rel="noopener" title="${esc(m.url)}"><span class="m-globe" aria-hidden="true">${esc(host[0]?.toUpperCase()||'W')}</span><b>${esc(host)}</b><small>${esc(decodeURIComponent(u.pathname).replace(/^\/$/,'')||'Website')}</small></a>`}
+  return `<button class="m-tile m-${m.type}${big?' big':''}" data-act="open-ref" data-ref="${esc(JSON.stringify(m.ref))}" aria-label="Open ${esc(m.ref.title)}">${thumbHtml(m.ref,'m-img')}${m.type==='note'?`<span class="m-cap">${esc(m.ref.title)}</span>`:''}</button>`;
+}
 function canvasHtml(t){
   const st=stopsOf(t),mo=moment(t);
-  return daysOf(t).map((d,i)=>{const l=st.filter(s=>s.date===d),timed=l.filter(s=>s.time),flow=dayFlow(l),done=l.filter(s=>s.done).length;
+  return `<div class="spreads" tabindex="0" aria-label="Days, side by side">`+daysOf(t).map((d,i)=>{const l=st.filter(s=>s.date===d),timed=l.filter(s=>s.time),flow=dayFlow(l),done=l.filter(s=>s.done).length;
     let t0=Math.floor(Math.min(...timed.map(s=>mins(s.time)),9*60)/60)*60,t1=Math.ceil(Math.max(...timed.map(s=>endOf(s)||mins(s.time)+15),17*60)/60)*60;if(t1-t0<6*60)t1=Math.min(24*60,t0+6*60);
-    return `<section class="dayc" id="day-${d}"><header class="dayc-head"><div><span class="kicker">Day ${i+1}${mo.date===d?' · Today':''}</span> <b>${longDay(d)}</b> <span class="small muted">${l.length} stop${l.length===1?'':'s'}${done?` · ${done} done`:''}</span></div>${dayTools(t,d,l)}</header>
+    return `<section class="spread" id="day-${d}"><header class="spread-head"><div><span class="kicker">Day ${i+1}${mo.date===d?' · Today':''}</span><h2>${longDay(d)}</h2><span class="small muted">${l.length} stop${l.length===1?'':'s'}${done?` · ${done} done`:''}${l.some(s=>!s.time)?` · any time: ${l.filter(s=>!s.time).map(s=>`<a href="#" data-act="edit-stop" data-id="${esc(s.id)}">${esc(s.title)}</a>`).join(', ')}`:''}</span></div>${dayTools(t,d,l)}</header>
     ${state.ui.lateOpen===d?lateHtml(t,d,l.find(s=>!s.done&&s.time)?.id,true):''}
-    <div class="dayc-stage" data-t0="${t0}" data-t1="${t1}" data-now="${mo.date===d?mo.m:''}"><svg class="dayc-lines" aria-hidden="true"></svg><div class="dayc-axis" aria-hidden="true"></div>
-    ${timed.map(s=>canvasBox(t,s,flow.get(s.id),mo)).join('')||'<p class="muted dayc-empty">Nothing planned yet. Add a stop to start the day.</p>'}</div>
-    ${l.some(s=>!s.time)?`<p class="small muted">Any time: ${l.filter(s=>!s.time).map(s=>`<a href="#" data-act="edit-stop" data-id="${esc(s.id)}">${esc(s.title)}</a>`).join(' · ')}</p>`:''}</section>`}).join('');
+    <div class="dayc-stage" data-t0="${t0}" data-t1="${t1}" data-now="${mo.date===d?mo.m:''}"><svg class="dayc-lines" aria-hidden="true"></svg><div class="dayc-axis"></div>
+    ${timed.map(s=>canvasBox(t,s,flow.get(s.id),mo)).join('')||'<p class="muted dayc-empty">Nothing planned yet. Add a stop to start the day.</p>'}</div></section>`}).join('')+'</div>';
 }
 function canvasBox(t,s,f={},mo){
-  const p=placeById(s.placeId),docs=s.keepItDocuments||[],ty=typeOf(s),bul=noteBullets(s.notes);
-  const now=mo.date===s.date&&mins(s.time)<=mo.m&&mo.m<endOf(s);
-  return `<article class="cbox${s.done?' done':''}${now?' now':''}${f?.overlap?' clash':''}${state.ui.editStop===s.id?' editing':''}" id="stop-${esc(s.id)}" data-id="${esc(s.id)}" data-start="${mins(s.time)}" data-end="${endOf(s)||mins(s.time)+15}" style="--c:${TYPE_COLOR[ty]}">
-   <div class="cb-text" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}">
-    <span class="cb-time">${esc(s.time)}${s.durationMinutes?`–${hhmm(endOf(s))} · ${fmtDur(s.durationMinutes)}`:''}${s.done?' · ✓':''}${f?.overlap?` · overlaps ${fmtDur(f.overlap)}`:''}</span>
-    <b class="cb-title">${esc(s.title)}</b>
-    ${p?`<span class="cb-place">${esc(p.name)}</span>`:''}
-    ${bul.length?`<ul class="cb-notes">${bul.map(b=>`<li>${esc(b)}</li>`).join('')}</ul>`:''}
+  const p=placeById(s.placeId),ty=typeOf(s),bul=noteBullets(s.notes),media=stopMedia(s),now=mo.date===s.date&&mins(s.time)<=mo.m&&mo.m<endOf(s);
+  // Up to four things show; more become a collection that opens all of them.
+  const shown=media.length>4?media.slice(0,3):media,rest=media.length-shown.length;
+  return `<div class="unit${s.done?' done':''}${now?' now':''}${f?.overlap?' clash':''}${state.ui.editStop===s.id?' editing':''}${media.length?' has-media m'+Math.min(media.length,4):''}" id="stop-${esc(s.id)}" data-id="${esc(s.id)}" data-start="${mins(s.time)}" data-end="${endOf(s)||mins(s.time)+15}" style="--c:${TYPE_COLOR[ty]}">
+   <div class="u-text" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}">
+    <span class="u-time"><i class="u-dot"></i>${esc(s.time)}${s.durationMinutes?`–${hhmm(endOf(s))} · ${fmtDur(s.durationMinutes)}`:''}${s.done?' · done':''}${f?.overlap?` · overlaps ${fmtDur(f.overlap)}`:''}</span>
+    <b class="u-title">${esc(s.title)}</b>${p?`<span class="u-place">${esc(p.name)}</span>`:''}
+    ${bul.length?`<ul class="u-notes">${bul.map(b=>`<li>${esc(b)}</li>`).join('')}</ul>`:''}
    </div>
-   ${docs.length?`<div class="cb-thumbs">${docs.slice(0,4).map(x=>`<button class="cb-thumb${x.kind==='note'?' note':''}" data-act="open-ref" data-ref="${esc(JSON.stringify(x))}" aria-label="Open ${esc(x.title)}">${thumbHtml(x,'cb-img')}</button>`).join('')}${docs.length>4?`<span class="cb-more">+${docs.length-4}</span>`:''}</div>`:''}
-  </article>`;
+   ${media.length?`<div class="u-media">${shown.map((m,k)=>mediaTile(m,k===0)).join('')}${rest?`<button class="m-tile m-stack" data-act="gallery" data-id="${esc(s.id)}" aria-label="All ${media.length} items for ${esc(s.title)}">${media.filter(m=>m.type!=='web').slice(3,6).map(m=>thumbHtml(m.ref,'m-img')).join('')}<span class="m-count">+${rest}</span></button>`:''}</div>`:''}
+  </div>`;
+}
+function galleryHtml(s){
+  return `<div class="gallery-view" role="dialog" aria-label="${esc(s.title)}"><header class="row between"><div><span class="kicker">${esc(s.time||'')}</span><h2>${esc(s.title)}</h2></div><button class="btn" data-act="gallery-close">Close</button></header>
+   <div class="gv-grid">${stopMedia(s).map(m=>mediaTile(m,false)).join('')}</div></div>`;
 }
 function dockHtml(t){
   const s=state.ui.editStop&&of('stop').find(x=>x.id===state.ui.editStop&&x.tripId===t.id);if(!s)return'';
   return `<aside class="dock" aria-label="Edit ${esc(s.title)}">${editCard(t,s,dayFlow(stopsOf(t).filter(x=>x.date===s.date)).get(s.id))}</aside>`;
 }
 /** Places each day's boxes: alternate above/below, in rows that fit the screen, as wide as space allows. */
+/** Lays out each day across the whole screen: the time line floats where the day needs it, and each stop's words and pictures settle
+    as close to their time as they can without touching anything else. Sizes shrink together only when the day is busy. */
 function layoutCanvas(root=document){
   for(const stage of root.querySelectorAll('.dayc-stage')){
-    const W=stage.clientWidth,boxes=[...stage.querySelectorAll('.cbox')];if(!W)continue;
-    const t0=+stage.dataset.t0,t1=+stage.dataset.t1,pad=10,x=m=>pad+(Math.max(t0,Math.min(t1,m))-t0)/(t1-t0)*(W-2*pad);
-    const H=Math.max(520,stage.clientHeight),band=46,gap=10,half=(H-band)/2-gap;
-    // Axis: hour marks, a colored stretch per stop, and now.
-    const step=[1,2,3,4].find(h=>(W-2*pad)/((t1-t0)/60)*h>=56)||4;let axis='<div class="dca-line"></div>';
-    for(let m=t0;m<=t1;m+=step*60)axis+=`<span class="dca-tick${m===t0?' first':m+step*60>t1?' last':''}" style="left:${x(m)}px">${hhmm(m)}</span>`;
-    for(const b of boxes)axis+=`<button tabindex="-1" class="dca-seg${b.classList.contains('done')?' done':''}${b.classList.contains('clash')?' clash':''}" data-act="edit-stop" data-id="${b.dataset.id}" style="left:${x(+b.dataset.start)}px;width:${Math.max(4,x(+b.dataset.end)-x(+b.dataset.start)-2)}px;background:${b.style.getPropertyValue('--c')}"></button>`;
-    if(stage.dataset.now)axis+=`<i class="dca-now" style="left:${x(+stage.dataset.now)}px"></i>`;
-    const ax=stage.querySelector('.dayc-axis');ax.innerHTML=axis;ax.style.top=(H/2-band/2)+'px';
-    // Try the widest boxes first; fall back to narrower boxes and more rows.
-    const sides=[[],[]];boxes.forEach((b,k)=>sides[k%2].push(b));
-    let plan=null;
-    for(const w of [340,300,270,240,215,195,175,160]){
-      const maxRows=Math.max(1,Math.floor((half+gap)/(118+gap)));const out=[];let ok=true;
-      for(const [side,list] of sides.entries()){const rows=[];
-        for(const b of list){const a=x(+b.dataset.start);let placed=false;
-          for(let r=0;r<maxRows&&!placed;r++){const row=rows[r]||=[];const item={b,side,row:r,a,left:Math.max(pad,a-w*0.2)};
-            const last=row.at(-1);if(last&&item.left<last.left+w+gap)item.left=last.left+w+gap;
-            if(item.left-a>w*0.85)continue;
-            // At the right edge, slide earlier boxes in this row left while each stays near its time.
-            let over=item.left-(W-pad-w);
-            if(over>0){const moved=row.map(o=>o.left);let need=over;item.left-=over;
-              for(let k=row.length-1;k>=0&&need>0;k--){const limit=Math.max(pad,row[k].a-w*0.9),room=row[k].left-limit,maxLeft=(k===row.length-1?item.left:row[k+1].left)-w-gap;
-                const target=Math.min(row[k].left,maxLeft);if(target<limit-0.5){need=1;break}row[k].left=target;need=0;}
-              if(row.some((o,k)=>o.left<Math.max(pad,o.a-w*0.9)-0.5||(k&&o.left<row[k-1].left+w+gap-0.5))||(row.length&&item.left<row.at(-1).left+w+gap-0.5)){row.forEach((o,k)=>o.left=moved[k]);continue}}
-            row.push(item);out.push(item);placed=true}
-          if(!placed){ok=false;break}}
-        if(!ok)break;}
-      if(ok){const rows=Math.max(...out.map(o=>o.row))+1;(plan||=[]).push({w,out:out.map(o=>({...o})),maxRows,rows})}
+    const W=stage.clientWidth,units=[...stage.querySelectorAll('.unit')];if(!W)continue;
+    const t0=+stage.dataset.t0,t1=+stage.dataset.t1,pad=14,x=m=>pad+(Math.max(t0,Math.min(t1,m))-t0)/(t1-t0)*(W-2*pad);
+    // The day fills what is left of the screen below the headers.
+    stage.style.minHeight='';const H=Math.max(480,Math.floor(innerHeight-(stage.getBoundingClientRect().top+scrollY)-10));stage.style.height=H+'px';const band=48,gap=14;
+    let best=null;
+    // Pictures beside the words in a column when there is height to spare, in a row when the day is busy.
+    for(const [sc,mode] of [[1.15,'col'],[1.05,'col'],[1,'row'],[0.94,'row'],[0.87,'row'],[0.8,'row'],[0.74,'row']]){
+      stage.style.setProperty('--s',sc);stage.dataset.media=mode;
+      const dims=units.map(u=>{u.style.left='0px';u.style.top='0px';u.style.width='';u.style.height='';return{u,w:u.offsetWidth,h:u.offsetHeight,a:x(+u.dataset.start)}});
+      const placed=[[],[]],out=[];let prevSide=1;
+      for(const d of dims){let pick=null;
+        for(const side of [0,1]){const step=24,pref=Math.min(Math.max(pad,d.a-28),W-pad-d.w);
+          for(let k=0;k<=Math.ceil(d.w*0.9/step);k++)for(const dir of k?[1,-1]:[1]){const xx=Math.min(Math.max(pad,pref+dir*k*step),W-pad-d.w);
+            if(d.a<xx-d.w*0.15||d.a>xx+d.w)continue;
+            // Lowest distance from the time line where this fits.
+            let y=0;const hits=placed[side].filter(r=>r.x<xx+d.w+gap&&r.x+r.w+gap>xx).sort((p,q)=>p.y-q.y);
+            for(const r of hits)if(y+d.h+gap>r.y&&y<r.y+r.h+gap)y=r.y+r.h+gap;
+            const cost=y+Math.abs(xx-pref)*0.35+(side===prevSide?18:0);
+            if(!pick||cost<pick.cost)pick={side,x:xx,y,cost}}}
+        prevSide=pick.side;placed[pick.side].push({x:pick.x,y:pick.y,w:d.w,h:d.h});out.push({...d,...pick})}
+      const ext=[0,1].map(sd=>Math.max(0,...out.filter(o=>o.side===sd).map(o=>o.y+o.h)));
+      const need=ext[0]+ext[1]+band+2*gap+2*pad;
+      best={sc,mode,out,ext,need};if(need<=H)break;
     }
-    // Fewest rows first (shorter leader lines, taller boxes), then the widest boxes; very narrow boxes only when nothing else fits.
-    if(plan){const roomy=plan.filter(p=>p.w>=215);plan=(roomy.length?roomy:plan).sort((a,b)=>a.rows-b.rows||b.w-a.w)[0]}
-    if(!plan){// Too busy for the screen: keep order, add rows and let the day grow taller.
-      const w=160,out=[];for(const [side,list] of sides.entries()){const ends=[];for(const b of list){const a=x(+b.dataset.start);let r=0;
-        while(Math.min(Math.max(pad,a-w*0.2,(ends[r]??-1e9)+gap),W-pad-w)<(ends[r]??-1e9)+gap-0.5)r++;
-        const left=Math.min(Math.max(pad,a-w*0.2,(ends[r]??-1e9)+gap),W-pad-w);ends[r]=left+w;out.push({b,side,row:r,left,a})}}
-      plan={w,out,maxRows:Math.max(...out.map(o=>o.row))+1}}
-    const rowsUsed=[0,1].map(sd=>Math.max(0,...plan.out.filter(o=>o.side===sd).map(o=>o.row+1)));
-    const rowH=Math.min(330,Math.max(118,(half-gap*(Math.max(...rowsUsed,1)-1))/Math.max(...rowsUsed,1)));
-    const need=Math.max(...rowsUsed,1)*(rowH+gap)*2+band+gap;const HH=Math.max(H,need);
-    if(HH>H)stage.style.minHeight=HH+'px';
-    const mid=HH/2;ax.style.top=(mid-band/2)+'px';
+    stage.style.setProperty('--s',best.sc);stage.dataset.media=best.mode;
+    const HH=Math.max(H,best.need);if(HH>H)stage.style.minHeight=HH+'px';
+    // Centre the whole arrangement; the time line sits between the two halves.
+    const free=HH-best.need,mid=pad+free/2+best.ext[0]+gap+band/2;
+    const ax=stage.querySelector('.dayc-axis');ax.style.top=(mid-band/2)+'px';
+    const step=[1,2,3,4].find(h=>(W-2*pad)/((t1-t0)/60)*h>=60)||4;let axis='<div class="dca-line"></div>';
+    for(let m=t0;m<=t1;m+=step*60)axis+=`<span class="dca-tick${m===t0?' first':m+step*60>t1?' last':''}" style="left:${x(m)}px">${hhmm(m)}</span>`;
+    for(const u of units)axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${x(+u.dataset.start)}px;width:${Math.max(5,x(+u.dataset.end)-x(+u.dataset.start)-2)}px;background:${u.style.getPropertyValue('--c')}"></button>`;
+    if(stage.dataset.now)axis+=`<i class="dca-now" style="left:${x(+stage.dataset.now)}px"></i>`;
+    ax.innerHTML=axis;
     let lines='';
-    // A box grows into the rows beyond it when nothing sits there, so notes and photos get the room.
-    const rowsTotal=Math.floor((HH/2-band/2-gap+gap)/(rowH+gap));
-    for(const o of plan.out){let span=1;while(o.row+span<rowsTotal&&!plan.out.some(q=>q.side===o.side&&q.row===o.row+span&&q.left<o.left+plan.w+gap&&q.left+plan.w+gap>o.left))span++;o.span=span}
-    for(const o of plan.out){Object.assign(o.b.style,{width:plan.w+'px',height:'auto'});o.b.classList.toggle('wide',plan.w>=260);o.natural=o.b.offsetHeight+4}
-    for(const o of plan.out){const h=Math.min(o.span*rowH+(o.span-1)*gap,Math.max(Math.min(rowH,110),o.natural)),top=o.side?mid+band/2+gap+o.row*(rowH+gap):mid-band/2-gap-o.row*(rowH+gap)-h;
-      Object.assign(o.b.style,{left:o.left+'px',top:top+'px',width:plan.w+'px',height:h+'px'});const tx=o.b.querySelector('.cb-text');tx.classList.toggle('clipped',tx.scrollHeight>tx.clientHeight+2);
-      o.b.classList.toggle('wide',plan.w>=260);
-      const y0=o.side?mid+8:mid-8,edge=o.side?top:top+h,inside=o.a>=o.left+10&&o.a<=o.left+plan.w-10,c=o.b.style.getPropertyValue('--c');
-      const elbow=o.side?edge-6:edge+6,bx=Math.min(Math.max(o.a,o.left+14),o.left+plan.w-14);
-      lines+=`<path d="M${o.a} ${y0} V${inside?edge:elbow}${inside?'':` H${bx} V${edge}`}" stroke="${c}"/><circle cx="${o.a}" cy="${y0}" r="3" fill="${c}"/>`;
+    for(const o of best.out){const top=o.side?mid+band/2+gap+o.y:mid-band/2-gap-o.y-o.h;
+      Object.assign(o.u.style,{left:o.x+'px',top:top+'px'});o.u.dataset.side=o.side?'below':'above';
+      const c=o.u.style.getPropertyValue('--c'),y0=o.side?mid+band/2-6:mid-band/2+6,edge=o.side?top:top+o.h,inside=o.a>=o.x+6&&o.a<=o.x+Math.min(o.w,o.u.querySelector('.u-text').offsetWidth)-6;
+      const elbow=o.side?edge-8:edge+8,bx=o.x+14;
+      lines+=`<path data-id="${o.u.dataset.id}" d="M${o.a} ${y0} V${inside?edge:elbow}${inside?'':` H${bx} V${edge}`}" stroke="${c}"/><circle data-id="${o.u.dataset.id}" cx="${o.a}" cy="${y0}" r="3.5" fill="${c}"/>`;
     }
     const svg=stage.querySelector('.dayc-lines');svg.setAttribute('viewBox',`0 0 ${W} ${HH}`);svg.innerHTML=lines;
   }
+}
+/* Pencil hover (or a tap on the time line) lights one stop: its words, pictures, links and leader line; the rest fade back. */
+function lightStop(stage,id){if(!stage)return;stage.classList.toggle('lit',!!id);
+  for(const n of stage.querySelectorAll('.unit,[data-id].dca-seg,.dayc-lines [data-id]'))n.classList.toggle('on',!!id&&n.dataset.id===id)}
+document.addEventListener('pointerover',e=>{if(e.pointerType==='touch')return;const u=e.target.closest?.('.dayc-stage .unit,.dayc-stage .dca-seg');const st=e.target.closest?.('.dayc-stage');
+  if(st)lightStop(st,u?.dataset.id||null)});
+document.addEventListener('pointerleave',e=>{if(e.target.classList?.contains('dayc-stage'))lightStop(e.target,null)},true);
+/* Days sit side by side: swipe sideways between them; the chips follow and the day in view is remembered. */
+function showDay(day,smooth){const box=$('.spreads'),n=day&&document.getElementById('day-'+day);if(!box||!n)return;box.scrollTo({left:n.offsetLeft-box.offsetLeft,behavior:smooth?'smooth':'auto'});markDay(day)}
+function markDay(day){for(const a of document.querySelectorAll('.canvas-bar .day-jump a'))a.toggleAttribute('aria-current',a.dataset.day===day);
+  const chip=document.querySelector(`.canvas-bar .day-jump a[data-day="${day}"]`);chip?.scrollIntoView({block:'nearest',inline:'nearest'})}
+function watchDays(){const box=$('.spreads');if(!box)return;let timer;
+  const days=[...box.querySelectorAll('.spread')];const want=state.ui.canvasDay&&days.find(d=>d.id==='day-'+state.ui.canvasDay)?state.ui.canvasDay:(days.find(d=>d.id==='day-'+moment(route().trip).date)?.id.slice(4)||days[0]?.id.slice(4));
+  showDay(want,false);
+  box.addEventListener('scroll',()=>{clearTimeout(timer);timer=setTimeout(()=>{const i=Math.round(box.scrollLeft/box.clientWidth),d=days[i]?.id.slice(4);if(d&&d!==state.ui.canvasDay){state.ui.canvasDay=d;keepUi()}markDay(d)},120)},{passive:true});
+  box.addEventListener('keydown',e=>{if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft')return;const i=Math.round(box.scrollLeft/box.clientWidth)+(e.key==='ArrowRight'?1:-1);const d=days[Math.max(0,Math.min(days.length-1,i))];if(d){e.preventDefault();showDay(d.id.slice(4),true)}});
 }
 let canvasObserver=null;
 function mountCanvas(){canvasObserver?.disconnect();const view=$('#view'),stages=[...view.querySelectorAll('.dayc-stage')];if(!stages.length)return;
@@ -435,7 +454,7 @@ async function changeStop(t,id,patch,message){
   if(ok&&(patch.time!==undefined||patch.durationMinutes!==undefined||patch.date!==undefined)){state.ui.lastShift={trip:t.id,day:next.date,before};keepUi();render()}
 }
 function openStop(t,id,{focus=false}={}){
-  state.ui.editStop=id;if(planMode()==='list')state.ui.planView='board';keepUi();
+  state.ui.editStop=id;if(planMode()==='list')state.ui.planView='board';const st=of('stop').find(x=>x.id===id);if(st?.date)state.ui.canvasDay=st.date;keepUi();
   if(route().tab!=='plan'){state.ui.scrollTo=id;location.hash=link(t,'plan');return}
   render();const card=planMode()==='canvas'?$('.dock'):document.getElementById('stop-'+id);if(planMode()!=='canvas')card?.scrollIntoView({block:'nearest',behavior:'smooth'});
   if(focus){const i=card?.querySelector('.ed-title');i?.focus();i?.select()}
@@ -907,6 +926,7 @@ document.addEventListener('click',async e=>{
   else if(a==='new-stop')newStopInline(t,el.dataset.day);
   else if(a==='edit-stop'){if(state.ui.editStop&&state.ui.editStop!==id)await flushEdit();openStop(t,id)}
   else if(a.startsWith('ed-'))editAction(a,el,t);
+  else if(a==='jump-day'&&$('.spreads')){showDay(el.dataset.day,true)}
   else if(a==='jump-day'||a==='jump-stop'){const n=document.getElementById(a==='jump-day'?'day-'+el.dataset.day:'stop-'+id);n?.scrollIntoView({block:a==='jump-day'?'start':'center',behavior:'smooth'});if(a==='jump-stop'){n?.classList.add('flash');setTimeout(()=>n?.classList.remove('flash'),1200)}}
   else if(a==='toggle-done'){const s=of('stop').find(x=>x.id===id);commit(()=>saveStop(t,{...s,done:!s.done}),s.done?'Marked not done':'Marked done')}
   else if(a==='plan-view'){state.ui.planView=el.dataset.v;keepUi();render()}
@@ -922,6 +942,9 @@ document.addEventListener('click',async e=>{
   else if(a==='edit-expense')expenseEditor(t,expensesOf(t).find(x=>x.id===id));
   else if(a==='shop-all'){state.ui.shopAll=!state.ui.shopAll;keepUi();render()}
   else if(a==='open-ref')openRef(JSON.parse(el.dataset.ref));
+  else if(a==='light'){const st=el.closest('.dayc-stage'),on=st.classList.contains('lit')&&st.querySelector('.unit.on')?.dataset.id===id;lightStop(st,on?null:id)}
+  else if(a==='gallery'){const s=of('stop').find(x=>x.id===id);if(!s)return;document.querySelector('.gallery-view')?.remove();document.body.insertAdjacentHTML('beforeend',galleryHtml(s));const gv=document.querySelector('.gallery-view');hydrateThumbs(gv);gv.scrollTop=0;gv.querySelector('[data-act=gallery-close]').focus({preventScroll:true})}
+  else if(a==='gallery-close')document.querySelector('.gallery-view')?.remove();
   else if(a==='sim'){state.ui.sim={trip:t.id,date:$('#sim-day').value,time:$('#sim-time').value||'10:00'};keepUi();render()}
   else if(a==='sim-live'){state.ui.sim=null;keepUi();render()}
   else if(a==='journal-note')journalToNote(t,el.dataset.day);
@@ -940,7 +963,7 @@ document.addEventListener('click',async e=>{
   }
 });
 $('#sync').addEventListener('click',e=>toast(e.currentTarget.title||'Sync status',e.currentTarget.dataset.state==='warn'));
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.ui.mapFull&&!sheet.open){toggleMapFull(false);return}if(e.key==='Escape'&&state.ui.editStop&&!sheet.open&&e.target.closest?.('form.ed')){$('form.ed [data-act=ed-close]')?.click();return}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.what[data-act],.tc-body[data-act]')){e.preventDefault();e.target.click()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.gallery-view')){document.querySelector('.gallery-view').remove();return}if(e.key==='Escape'&&state.ui.mapFull&&!sheet.open){toggleMapFull(false);return}if(e.key==='Escape'&&state.ui.editStop&&!sheet.open&&e.target.closest?.('form.ed')){$('form.ed [data-act=ed-close]')?.click();return}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.what[data-act],.tc-body[data-act]')){e.preventDefault();e.target.click()}});
 document.addEventListener('change',e=>{
   const el=e.target,t=route().trip;if(!t||el.closest('#sheet'))return;
   if(el.dataset.act==='actual'){const x=expensesOf(t).find(v=>v.id===el.dataset.id);commit(()=>put('expense',normalizeExpense({...x,actualPhp:num(el.value),amountPending:x.plannedPhp===null&&num(el.value)===null},t)),'Actual saved')}

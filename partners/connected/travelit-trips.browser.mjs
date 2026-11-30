@@ -40,22 +40,41 @@ async function run(engine){
     // Import every sheet of the workbook.
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import spreadsheet'}).first().click()]);
     await chooser.setFiles(fixture);await page.waitForURL(/#trip\/.+\/plan$/);
-    // The timeline fits each day on one screen: boxes above and below the time line, none overlapping, each tied to its time.
-    await page.locator('.dayc-stage .cbox').first().waitFor();
-    assert.equal(await page.locator('.dayc').count(),2);assert.equal(await page.locator('.cbox').count(),6,'all stops imported');
+    // iPad timeline: each day is a full-screen spread; days sit side by side. Stops float above and below the time line,
+    // none overlapping, each tied to its time by a leader line, with nothing scrolling up or down.
+    await page.locator('.dayc-stage .unit').first().waitFor();
+    assert.equal(await page.locator('.spread').count(),2);assert.equal(await page.locator('.unit').count(),6,'all stops imported');
     const geo=await page.evaluate(()=>[...document.querySelectorAll('.dayc-stage')].map(st=>{const s=st.getBoundingClientRect(),axis=st.querySelector('.dayc-axis').getBoundingClientRect();
-      return{stage:[s.left,s.top,s.right,s.bottom],axis:[axis.top,axis.bottom],lines:st.querySelectorAll('.dayc-lines path').length,boxes:[...st.querySelectorAll('.cbox')].map(b=>{const r=b.getBoundingClientRect();return[r.left,r.top,r.right,r.bottom]})}}));
-    for(const d of geo){assert.equal(d.lines,d.boxes.length,'every box has a leader line');
-      for(const [i,b] of d.boxes.entries()){assert.ok(b[0]>=d.stage[0]-1&&b[2]<=d.stage[2]+1&&b[1]>=d.stage[1]-1&&b[3]<=d.stage[3]+1,'box inside the day');assert.ok(b[3]<=d.axis[0]+1||b[1]>=d.axis[1]-1,'box clear of the time line');
-        for(const c of d.boxes.slice(i+1))assert.ok(b[2]<=c[0]+1||c[2]<=b[0]+1||b[3]<=c[1]+1||c[3]<=b[1]+1,'boxes do not overlap')}}
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways scrolling');
-    assert.match(await page.locator('.cbox',{hasText:'Boat tour'}).innerText(),/09:30–11:30 · 2 h[\s\S]*Boat tour/);
-    // Tapping a box edits it in a panel beside the day; the day stays in view and updates.
-    await page.locator('.cbox',{hasText:'Boat tour'}).locator('.cb-text').click();await page.locator('.dock .tcard.editing').waitFor();
+      return{stage:[s.left,s.top,s.right,s.bottom],axis:[axis.top+20,axis.bottom-4],lines:st.querySelectorAll('.dayc-lines path').length,boxes:[...st.querySelectorAll('.unit')].map(b=>{const r=b.getBoundingClientRect();return[r.left,r.top,r.right,r.bottom]})}}));
+    for(const d of geo){assert.equal(d.lines,d.boxes.length,'every stop has a leader line');
+      for(const [i,b] of d.boxes.entries()){assert.ok(b[0]>=d.stage[0]-1&&b[2]<=d.stage[2]+1&&b[1]>=d.stage[1]-1&&b[3]<=d.stage[3]+1,'stop inside its day');assert.ok(b[3]<=d.axis[0]+1||b[1]>=d.axis[1]-1,'stop clear of the time line');
+        for(const c of d.boxes.slice(i+1))assert.ok(b[2]<=c[0]+1||c[2]<=b[0]+1||b[3]<=c[1]+1||c[3]<=b[1]+1,'stops do not overlap')}}
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),'the day fits the screen');
+    assert.match(await page.locator('.unit',{hasText:'Boat tour'}).innerText(),/09:30–11:30 · 2 h[\s\S]*Boat tour/);
+    // Swipe sideways to the next day; the day chips follow.
+    const strip=page.locator('.spreads');await strip.evaluate(el=>el.scrollTo({left:el.clientWidth}));
+    await page.locator('.canvas-bar .day-jump a[aria-current]',{hasText:'Day 2'}).waitFor();
+    await page.locator('.canvas-bar .day-jump a',{hasText:'Day 1'}).click();await page.waitForFunction(()=>document.querySelector('.spreads').scrollLeft<5);
+    // Hovering (Apple Pencil or a pointer) over a stop brings it and its pictures forward; the rest fade back.
+    await page.locator('.unit',{hasText:'Boat tour'}).locator('.u-title').hover();
+    await page.locator('.dayc-stage.lit .unit.on',{hasText:'Boat tour'}).waitFor();
+    assert.equal(await page.locator('.dayc-stage.lit .dca-seg.on').count(),1);
+    await page.mouse.move(2,2);
+    // Tapping a stop edits it in a panel beside the day; the day stays in view and updates.
+    await page.locator('.unit',{hasText:'Boat tour'}).locator('.u-text').click();await page.locator('.dock .tcard.editing').waitFor();
     assert.equal(await page.locator('#sheet[open]').count(),0);assert.ok(await page.locator('.dayc-stage').first().isVisible());
-    await page.locator('.dock').getByRole('button',{name:'15 minutes later'}).click();await page.locator('.cbox',{hasText:'Boat tour'}).getByText(/^09:45–11:45/).waitFor();
-    await page.locator('.dock').getByRole('button',{name:'15 minutes earlier'}).click();await page.locator('.cbox',{hasText:'Boat tour'}).getByText(/^09:30–11:30/).waitFor();
+    await page.locator('.dock').getByRole('button',{name:'15 minutes later'}).click();await page.locator('.unit',{hasText:'Boat tour'}).getByText(/09:45–11:45/).waitFor();
+    await page.locator('.dock').getByRole('button',{name:'15 minutes earlier'}).click();await page.locator('.unit',{hasText:'Boat tour'}).getByText(/09:30–11:30/).waitFor();
+    // Pictures show beside the stop; more than four become a collection that opens them all.
+    for(let k=0;k<5;k++){const [pick]=await Promise.all([page.waitForEvent('filechooser'),page.locator('.dock [data-act=ed-photo]').click()]);await pick.setFiles({name:'boat'+k+'.jpg',mimeType:'image/jpeg',buffer:photo});await page.locator('.dock .ed-doc',{hasText:'boat'+k+'.jpg'}).waitFor()}
     await page.locator('.dock [data-act=ed-close]').click();await page.locator('.dock').waitFor({state:'detached'});
+    const boat=page.locator('.unit',{hasText:'Boat tour'});await boat.locator('img.m-img').first().waitFor();
+    assert.equal(await boat.locator('.m-tile:not(.m-stack)').count(),3);
+    const tile=await boat.locator('.m-tile').first().boundingBox();assert.ok(tile.width>=100,'pictures are big enough to enjoy');
+    await boat.locator('.m-stack',{hasText:/^\+\d/}).click();await page.locator('.gallery-view .m-tile').nth(4).waitFor();await page.keyboard.press('Escape');await page.locator('.gallery-view').waitFor({state:'detached'});
+    for(let k=0;k<5;k++){await boat.locator('.u-text').click();await page.locator('.dock [data-act=ed-remove]').first().click();await page.waitForTimeout(150)}
+    await page.locator('.dock [data-act=ed-close]').click().catch(()=>{});await page.locator('.dock').waitFor({state:'detached'});
+    assert.equal(await boat.locator('.m-tile:not(.m-web)').count(),0);
     // Phones and anyone who prefers it get the cards; the rest of this test uses them.
     await page.getByRole('button',{name:'Cards'}).click();
     assert.equal(await page.locator('.tcard').count(),6);
