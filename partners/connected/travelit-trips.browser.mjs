@@ -40,7 +40,25 @@ async function run(engine){
     // Import every sheet of the workbook.
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import spreadsheet'}).first().click()]);
     await chooser.setFiles(fixture);await page.waitForURL(/#trip\/.+\/plan$/);
-    assert.equal(await page.locator('.tcard').count(),6,'all stops imported');
+    // The timeline fits each day on one screen: boxes above and below the time line, none overlapping, each tied to its time.
+    await page.locator('.dayc-stage .cbox').first().waitFor();
+    assert.equal(await page.locator('.dayc').count(),2);assert.equal(await page.locator('.cbox').count(),6,'all stops imported');
+    const geo=await page.evaluate(()=>[...document.querySelectorAll('.dayc-stage')].map(st=>{const s=st.getBoundingClientRect(),axis=st.querySelector('.dayc-axis').getBoundingClientRect();
+      return{stage:[s.left,s.top,s.right,s.bottom],axis:[axis.top,axis.bottom],lines:st.querySelectorAll('.dayc-lines path').length,boxes:[...st.querySelectorAll('.cbox')].map(b=>{const r=b.getBoundingClientRect();return[r.left,r.top,r.right,r.bottom]})}}));
+    for(const d of geo){assert.equal(d.lines,d.boxes.length,'every box has a leader line');
+      for(const [i,b] of d.boxes.entries()){assert.ok(b[0]>=d.stage[0]-1&&b[2]<=d.stage[2]+1&&b[1]>=d.stage[1]-1&&b[3]<=d.stage[3]+1,'box inside the day');assert.ok(b[3]<=d.axis[0]+1||b[1]>=d.axis[1]-1,'box clear of the time line');
+        for(const c of d.boxes.slice(i+1))assert.ok(b[2]<=c[0]+1||c[2]<=b[0]+1||b[3]<=c[1]+1||c[3]<=b[1]+1,'boxes do not overlap')}}
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways scrolling');
+    assert.match(await page.locator('.cbox',{hasText:'Boat tour'}).innerText(),/09:30–11:30 · 2 h[\s\S]*Boat tour/);
+    // Tapping a box edits it in a panel beside the day; the day stays in view and updates.
+    await page.locator('.cbox',{hasText:'Boat tour'}).locator('.cb-text').click();await page.locator('.dock .tcard.editing').waitFor();
+    assert.equal(await page.locator('#sheet[open]').count(),0);assert.ok(await page.locator('.dayc-stage').first().isVisible());
+    await page.locator('.dock').getByRole('button',{name:'15 minutes later'}).click();await page.locator('.cbox',{hasText:'Boat tour'}).getByText(/^09:45–11:45/).waitFor();
+    await page.locator('.dock').getByRole('button',{name:'15 minutes earlier'}).click();await page.locator('.cbox',{hasText:'Boat tour'}).getByText(/^09:30–11:30/).waitFor();
+    await page.locator('.dock [data-act=ed-close]').click();await page.locator('.dock').waitFor({state:'detached'});
+    // Phones and anyone who prefers it get the cards; the rest of this test uses them.
+    await page.getByRole('button',{name:'Cards'}).click();
+    assert.equal(await page.locator('.tcard').count(),6);
     assert.match(await page.locator('.tcard',{hasText:'Morning swim'}).innerText(),/Optional \/ weather/,'priority from Activity Links');
     // The plan reads as day pages: nothing scrolls sideways, and scrolling never moves a stop.
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways scrolling');

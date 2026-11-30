@@ -130,7 +130,9 @@ function render(){
   tabs.firstElementChild.innerHTML=`<a href="#trips" class="all-trips">‹ All trips</a>`+TABS.map(([id,l])=>`<a href="${link(r.trip,id)}" ${id===r.tab?'aria-current="page"':''}>${l}</a>`).join('')+`<a href="#" data-act="edit-trip" style="margin-left:auto">Trip details</a>`;
   view.innerHTML=({today:viewToday,plan:viewPlan,map:viewMap,bookings:viewBookings,packing:viewPacking,budget:viewBudget,journal:viewJournal})[r.tab](r.trip);
   if(r.tab==='map'){mountMap(r.trip);document.body.classList.toggle('map-open',!!state.ui.mapFull)}
+  document.body.classList.toggle('dock-open',r.tab==='plan'&&planMode()==='canvas'&&!!view.querySelector('.dock'));document.documentElement.classList.toggle('snap-days',r.tab==='plan'&&planMode()==='canvas');
   hydrateThumbs();document.documentElement.style.setProperty('--tabs-h',(tabs.hidden?0:tabs.getBoundingClientRect().height)+'px');
+  if(r.tab==='plan')mountCanvas();else{canvasObserver?.disconnect();canvasObserver=null}
   for(const n of view.querySelectorAll('.ed-notes')){n.style.height='auto';n.style.height=n.scrollHeight+'px'}
   if(state.ui.scrollTo&&r.tab==='plan'){const n=document.getElementById('stop-'+state.ui.scrollTo);state.ui.scrollTo=null;n?.scrollIntoView({block:'center'})}
 }
@@ -251,9 +253,13 @@ function dayFlow(list){
   }
   return out;
 }
+const wideScreen=()=>innerWidth>=760;
+const planMode=()=>{const v=state.ui.planView||'canvas';return v==='canvas'&&!wideScreen()?'board':v};
 function viewPlan(t){
-  const list=state.ui.planView==='list',days=daysOf(t),st=stopsOf(t);
-  const head=`<div class="row between plan-head"><h1>Plan</h1><div class="row"><div class="row" role="group" aria-label="View"><button class="chip" data-act="plan-view" data-v="board" aria-pressed="${!list}">Day pages</button><button class="chip" data-act="plan-view" data-v="list" aria-pressed="${list}">List</button></div></div></div>
+  const mode=planMode(),list=mode==='list',days=daysOf(t),st=stopsOf(t);
+  const toggle=`<div class="row" role="group" aria-label="View">${wideScreen()?`<button class="chip" data-act="plan-view" data-v="canvas" aria-pressed="${mode==='canvas'}">Timeline</button>`:''}<button class="chip" data-act="plan-view" data-v="board" aria-pressed="${mode==='board'}">Cards</button><button class="chip" data-act="plan-view" data-v="list" aria-pressed="${list}">List</button></div>`;
+  if(mode==='canvas')return `<h1 class="sr-only">Plan</h1><div class="canvas-bar"><nav class="day-jump" aria-label="Days">${days.map((d,i)=>`<a href="#" data-act="jump-day" data-day="${d}">Day ${i+1} · ${dayName(d).split(',')[0]}</a>`).join('')}</nav>${toggle}</div>`+canvasHtml(t)+dockHtml(t);
+  const head=`<div class="row between plan-head"><h1>Plan</h1><div class="row">${toggle}</div></div>
   <div class="row small muted">${TYPES.filter(x=>st.some(s=>typeOf(s)===x)).map(x=>`<span class="row" style="gap:5px"><span class="dot" style="background:${TYPE_COLOR[x]}"></span>${TYPE_LABEL[x]}</span>`).join('')}</div>
   <nav class="day-jump" aria-label="Days">${days.map((d,i)=>`<a href="#" data-act="jump-day" data-day="${d}">Day ${i+1} · ${dayName(d).split(',')[0]}</a>`).join('')}</nav>`;
   if(!list)return head+boardHtml(t);
@@ -277,6 +283,101 @@ function boardHtml(t){
     ${state.ui.lateOpen===d?lateHtml(t,d,l.find(s=>!s.done&&s.time)?.id,true):''}${strip}
     <div class="cards-flow">${l.map(s=>state.ui.editStop===s.id?editCard(t,s,flow.get(s.id)):stopCard(t,s,flow.get(s.id),mo)).join('')||'<p class="muted">Nothing planned yet.</p>'}</div></section>`}).join('');
 }
+/* ---------- Timeline: one day per screen; boxes above and below a time line, joined by leader lines ---------- */
+const noteBullets=text=>String(text||'').split(/\n+|;\s+|\.\s+(?=[A-Z0-9])/).map(x=>x.trim().replace(/[.;]$/,'')).filter(Boolean).slice(0,6);
+function canvasHtml(t){
+  const st=stopsOf(t),mo=moment(t);
+  return daysOf(t).map((d,i)=>{const l=st.filter(s=>s.date===d),timed=l.filter(s=>s.time),flow=dayFlow(l),done=l.filter(s=>s.done).length;
+    let t0=Math.floor(Math.min(...timed.map(s=>mins(s.time)),9*60)/60)*60,t1=Math.ceil(Math.max(...timed.map(s=>endOf(s)||mins(s.time)+15),17*60)/60)*60;if(t1-t0<6*60)t1=Math.min(24*60,t0+6*60);
+    return `<section class="dayc" id="day-${d}"><header class="dayc-head"><div><span class="kicker">Day ${i+1}${mo.date===d?' · Today':''}</span> <b>${longDay(d)}</b> <span class="small muted">${l.length} stop${l.length===1?'':'s'}${done?` · ${done} done`:''}</span></div>${dayTools(t,d,l)}</header>
+    ${state.ui.lateOpen===d?lateHtml(t,d,l.find(s=>!s.done&&s.time)?.id,true):''}
+    <div class="dayc-stage" data-t0="${t0}" data-t1="${t1}" data-now="${mo.date===d?mo.m:''}"><svg class="dayc-lines" aria-hidden="true"></svg><div class="dayc-axis" aria-hidden="true"></div>
+    ${timed.map(s=>canvasBox(t,s,flow.get(s.id),mo)).join('')||'<p class="muted dayc-empty">Nothing planned yet. Add a stop to start the day.</p>'}</div>
+    ${l.some(s=>!s.time)?`<p class="small muted">Any time: ${l.filter(s=>!s.time).map(s=>`<a href="#" data-act="edit-stop" data-id="${esc(s.id)}">${esc(s.title)}</a>`).join(' · ')}</p>`:''}</section>`}).join('');
+}
+function canvasBox(t,s,f={},mo){
+  const p=placeById(s.placeId),docs=s.keepItDocuments||[],ty=typeOf(s),bul=noteBullets(s.notes);
+  const now=mo.date===s.date&&mins(s.time)<=mo.m&&mo.m<endOf(s);
+  return `<article class="cbox${s.done?' done':''}${now?' now':''}${f?.overlap?' clash':''}${state.ui.editStop===s.id?' editing':''}" id="stop-${esc(s.id)}" data-id="${esc(s.id)}" data-start="${mins(s.time)}" data-end="${endOf(s)||mins(s.time)+15}" style="--c:${TYPE_COLOR[ty]}">
+   <div class="cb-text" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}">
+    <span class="cb-time">${esc(s.time)}${s.durationMinutes?`–${hhmm(endOf(s))} · ${fmtDur(s.durationMinutes)}`:''}${s.done?' · ✓':''}${f?.overlap?` · overlaps ${fmtDur(f.overlap)}`:''}</span>
+    <b class="cb-title">${esc(s.title)}</b>
+    ${p?`<span class="cb-place">${esc(p.name)}</span>`:''}
+    ${bul.length?`<ul class="cb-notes">${bul.map(b=>`<li>${esc(b)}</li>`).join('')}</ul>`:''}
+   </div>
+   ${docs.length?`<div class="cb-thumbs">${docs.slice(0,4).map(x=>`<button class="cb-thumb${x.kind==='note'?' note':''}" data-act="open-ref" data-ref="${esc(JSON.stringify(x))}" aria-label="Open ${esc(x.title)}">${thumbHtml(x,'cb-img')}</button>`).join('')}${docs.length>4?`<span class="cb-more">+${docs.length-4}</span>`:''}</div>`:''}
+  </article>`;
+}
+function dockHtml(t){
+  const s=state.ui.editStop&&of('stop').find(x=>x.id===state.ui.editStop&&x.tripId===t.id);if(!s)return'';
+  return `<aside class="dock" aria-label="Edit ${esc(s.title)}">${editCard(t,s,dayFlow(stopsOf(t).filter(x=>x.date===s.date)).get(s.id))}</aside>`;
+}
+/** Places each day's boxes: alternate above/below, in rows that fit the screen, as wide as space allows. */
+function layoutCanvas(root=document){
+  for(const stage of root.querySelectorAll('.dayc-stage')){
+    const W=stage.clientWidth,boxes=[...stage.querySelectorAll('.cbox')];if(!W)continue;
+    const t0=+stage.dataset.t0,t1=+stage.dataset.t1,pad=10,x=m=>pad+(Math.max(t0,Math.min(t1,m))-t0)/(t1-t0)*(W-2*pad);
+    const H=Math.max(520,stage.clientHeight),band=46,gap=10,half=(H-band)/2-gap;
+    // Axis: hour marks, a colored stretch per stop, and now.
+    const step=[1,2,3,4].find(h=>(W-2*pad)/((t1-t0)/60)*h>=56)||4;let axis='<div class="dca-line"></div>';
+    for(let m=t0;m<=t1;m+=step*60)axis+=`<span class="dca-tick${m===t0?' first':m+step*60>t1?' last':''}" style="left:${x(m)}px">${hhmm(m)}</span>`;
+    for(const b of boxes)axis+=`<button tabindex="-1" class="dca-seg${b.classList.contains('done')?' done':''}${b.classList.contains('clash')?' clash':''}" data-act="edit-stop" data-id="${b.dataset.id}" style="left:${x(+b.dataset.start)}px;width:${Math.max(4,x(+b.dataset.end)-x(+b.dataset.start)-2)}px;background:${b.style.getPropertyValue('--c')}"></button>`;
+    if(stage.dataset.now)axis+=`<i class="dca-now" style="left:${x(+stage.dataset.now)}px"></i>`;
+    const ax=stage.querySelector('.dayc-axis');ax.innerHTML=axis;ax.style.top=(H/2-band/2)+'px';
+    // Try the widest boxes first; fall back to narrower boxes and more rows.
+    const sides=[[],[]];boxes.forEach((b,k)=>sides[k%2].push(b));
+    let plan=null;
+    for(const w of [340,300,270,240,215,195,175,160]){
+      const maxRows=Math.max(1,Math.floor((half+gap)/(118+gap)));const out=[];let ok=true;
+      for(const [side,list] of sides.entries()){const rows=[];
+        for(const b of list){const a=x(+b.dataset.start);let placed=false;
+          for(let r=0;r<maxRows&&!placed;r++){const row=rows[r]||=[];const item={b,side,row:r,a,left:Math.max(pad,a-w*0.2)};
+            const last=row.at(-1);if(last&&item.left<last.left+w+gap)item.left=last.left+w+gap;
+            if(item.left-a>w*0.85)continue;
+            // At the right edge, slide earlier boxes in this row left while each stays near its time.
+            let over=item.left-(W-pad-w);
+            if(over>0){const moved=row.map(o=>o.left);let need=over;item.left-=over;
+              for(let k=row.length-1;k>=0&&need>0;k--){const limit=Math.max(pad,row[k].a-w*0.9),room=row[k].left-limit,maxLeft=(k===row.length-1?item.left:row[k+1].left)-w-gap;
+                const target=Math.min(row[k].left,maxLeft);if(target<limit-0.5){need=1;break}row[k].left=target;need=0;}
+              if(row.some((o,k)=>o.left<Math.max(pad,o.a-w*0.9)-0.5||(k&&o.left<row[k-1].left+w+gap-0.5))||(row.length&&item.left<row.at(-1).left+w+gap-0.5)){row.forEach((o,k)=>o.left=moved[k]);continue}}
+            row.push(item);out.push(item);placed=true}
+          if(!placed){ok=false;break}}
+        if(!ok)break;}
+      if(ok){const rows=Math.max(...out.map(o=>o.row))+1;(plan||=[]).push({w,out:out.map(o=>({...o})),maxRows,rows})}
+    }
+    // Fewest rows first (shorter leader lines, taller boxes), then the widest boxes; very narrow boxes only when nothing else fits.
+    if(plan){const roomy=plan.filter(p=>p.w>=215);plan=(roomy.length?roomy:plan).sort((a,b)=>a.rows-b.rows||b.w-a.w)[0]}
+    if(!plan){// Too busy for the screen: keep order, add rows and let the day grow taller.
+      const w=160,out=[];for(const [side,list] of sides.entries()){const ends=[];for(const b of list){const a=x(+b.dataset.start);let r=0;
+        while(Math.min(Math.max(pad,a-w*0.2,(ends[r]??-1e9)+gap),W-pad-w)<(ends[r]??-1e9)+gap-0.5)r++;
+        const left=Math.min(Math.max(pad,a-w*0.2,(ends[r]??-1e9)+gap),W-pad-w);ends[r]=left+w;out.push({b,side,row:r,left,a})}}
+      plan={w,out,maxRows:Math.max(...out.map(o=>o.row))+1}}
+    const rowsUsed=[0,1].map(sd=>Math.max(0,...plan.out.filter(o=>o.side===sd).map(o=>o.row+1)));
+    const rowH=Math.min(330,Math.max(118,(half-gap*(Math.max(...rowsUsed,1)-1))/Math.max(...rowsUsed,1)));
+    const need=Math.max(...rowsUsed,1)*(rowH+gap)*2+band+gap;const HH=Math.max(H,need);
+    if(HH>H)stage.style.minHeight=HH+'px';
+    const mid=HH/2;ax.style.top=(mid-band/2)+'px';
+    let lines='';
+    // A box grows into the rows beyond it when nothing sits there, so notes and photos get the room.
+    const rowsTotal=Math.floor((HH/2-band/2-gap+gap)/(rowH+gap));
+    for(const o of plan.out){let span=1;while(o.row+span<rowsTotal&&!plan.out.some(q=>q.side===o.side&&q.row===o.row+span&&q.left<o.left+plan.w+gap&&q.left+plan.w+gap>o.left))span++;o.span=span}
+    for(const o of plan.out){Object.assign(o.b.style,{width:plan.w+'px',height:'auto'});o.b.classList.toggle('wide',plan.w>=260);o.natural=o.b.offsetHeight+4}
+    for(const o of plan.out){const h=Math.min(o.span*rowH+(o.span-1)*gap,Math.max(Math.min(rowH,110),o.natural)),top=o.side?mid+band/2+gap+o.row*(rowH+gap):mid-band/2-gap-o.row*(rowH+gap)-h;
+      Object.assign(o.b.style,{left:o.left+'px',top:top+'px',width:plan.w+'px',height:h+'px'});const tx=o.b.querySelector('.cb-text');tx.classList.toggle('clipped',tx.scrollHeight>tx.clientHeight+2);
+      o.b.classList.toggle('wide',plan.w>=260);
+      const y0=o.side?mid+8:mid-8,edge=o.side?top:top+h,inside=o.a>=o.left+10&&o.a<=o.left+plan.w-10,c=o.b.style.getPropertyValue('--c');
+      const elbow=o.side?edge-6:edge+6,bx=Math.min(Math.max(o.a,o.left+14),o.left+plan.w-14);
+      lines+=`<path d="M${o.a} ${y0} V${inside?edge:elbow}${inside?'':` H${bx} V${edge}`}" stroke="${c}"/><circle cx="${o.a}" cy="${y0}" r="3" fill="${c}"/>`;
+    }
+    const svg=stage.querySelector('.dayc-lines');svg.setAttribute('viewBox',`0 0 ${W} ${HH}`);svg.innerHTML=lines;
+  }
+}
+let canvasObserver=null;
+function mountCanvas(){canvasObserver?.disconnect();const view=$('#view'),stages=[...view.querySelectorAll('.dayc-stage')];if(!stages.length)return;
+  layoutCanvas(view);const seen=new Map(stages.map(st=>[st,st.clientWidth+'x'+innerHeight]));
+  canvasObserver=new ResizeObserver(entries=>{for(const e of entries){const st=e.target,key=st.clientWidth+'x'+innerHeight;if(seen.get(st)!==key){seen.set(st,key);st.style.minHeight='';layoutCanvas({querySelectorAll:()=>[st]})}}});
+  stages.forEach(st=>canvasObserver.observe(st))}
+
 function stopCard(t,s,f={},mo){
   const p=placeById(s.placeId),docs=s.keepItDocuments||[],pics=docs.filter(d=>d.kind!=='note'),notes=docs.filter(d=>d.kind==='note'),ty=typeOf(s),nav=navUrl(s,p);
   const now=mo.date===s.date&&s.time&&mins(s.time)<=mo.m&&mo.m<endOf(s),past=!now&&(s.date<mo.date||(s.date===mo.date&&s.time&&endOf(s)<=mo.m));
@@ -334,9 +435,9 @@ async function changeStop(t,id,patch,message){
   if(ok&&(patch.time!==undefined||patch.durationMinutes!==undefined||patch.date!==undefined)){state.ui.lastShift={trip:t.id,day:next.date,before};keepUi();render()}
 }
 function openStop(t,id,{focus=false}={}){
-  state.ui.editStop=id;state.ui.planView='board';keepUi();
+  state.ui.editStop=id;if(planMode()==='list')state.ui.planView='board';keepUi();
   if(route().tab!=='plan'){state.ui.scrollTo=id;location.hash=link(t,'plan');return}
-  render();const card=document.getElementById('stop-'+id);card?.scrollIntoView({block:'nearest',behavior:'smooth'});
+  render();const card=planMode()==='canvas'?$('.dock'):document.getElementById('stop-'+id);if(planMode()!=='canvas')card?.scrollIntoView({block:'nearest',behavior:'smooth'});
   if(focus){const i=card?.querySelector('.ed-title');i?.focus();i?.select()}
 }
 async function newStopInline(t,day){
@@ -912,3 +1013,5 @@ window.travelItOwnedHooks=ownedTravelItHooks({ready:storageReady,getDB:()=>state
   try{state.db=await openDatabase(()=>location.reload());markReady();await load();net();render();document.documentElement.dataset.travelitTrips='ready'}
   catch(e){$('#view').innerHTML=`<div class="empty">TravelIt storage could not open: ${esc(e.message)}. Reload the page.</div>`}
 })();
+
+let wasWide=wideScreen();addEventListener('resize',()=>{if(wideScreen()!==wasWide){wasWide=wideScreen();if(route().tab==='plan')render()}});
