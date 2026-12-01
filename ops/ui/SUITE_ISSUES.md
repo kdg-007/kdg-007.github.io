@@ -159,3 +159,10 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 - Each event can carry free-text Notes (paragraphs) as well as Points; both always show in full. Busy pages shrink a little, then grow taller and scroll rather than hide anything. A Notes column in a pasted table fills them.
 - Print A3 prints one landscape A3 sheet per era (or the whole timeline when there are no eras), at a larger size than on screen, with a page footer "01–05 of 30 events".
 - TravelIt released as trips-11 for the shared layout engine.
+
+## ThinkIt Timeline: large spreadsheets and dates before the common era (Dec 2026)
+- Dates BCE/BC and CE/AD are read and ordered correctly ("10000–8000 BCE", "6th century BCE", "200 BCE–600 CE", "30–20 BCE", "70–80 CE", "AD 79"); the time line labels them (e.g. 4000 BCE … 1 CE … 2000 CE). Mixed spans such as "1580s–17th century", "1633–1640s" and "1830s–1860s" are read whole.
+- Paste table also takes a list of eras (Era · Period · Scope) and a source key (Key · Reference · URL); event rows naming an era that does not exist yet create it.
+- Long eras continue over several pages ("Part 2 of 5", "continued") so every event keeps its notes; how many fit is measured from the events themselves. With eras and more than 24 events, the All page shows the eras (range, scope, number of milestones; tap to open).
+- Print A3 continues long eras on further sheets the same way.
+

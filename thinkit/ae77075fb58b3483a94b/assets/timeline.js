@@ -3,7 +3,7 @@
    the line (the same layout engine as TravelIt's day spread) and print one A3 landscape sheet per era.
    The page model lives in the ThinkIt project (page.timelineData) and is edited here through the host. */
 import {placeSpread, leaderPaths, lightItem} from '/partners/design/spread-layout.js?v=1';
-import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-2';
+import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-3';
 
 const CHANNEL = 'thinkit-timeline-v1', MAX = 8 * 1024 * 1024;
 const PALETTE = ['#2f5fb3', '#2e8a5b', '#c0661c', '#7a4fb0', '#c2413b', '#13838a', '#8a6d1d', '#566573'];
@@ -47,26 +47,74 @@ function eraOf(e, eras) {
 }
 function pages() {
   const all = model.events.map(withWhen).sort(byWhen), out = [];
-  const span = list => { const ok = list.filter(e => e.when.ok); if (!ok.length) return '';
-    const a = ok[0].whenText.replace(/\*$/, ''), b = ok.at(-1).whenText.replace(/\*$/, ''); return a === b ? a : `${a} – ${b}`; };
+  const span = spanOf;
   out.push({id: 'all', title: model.title || 'Timeline', subtitle: model.subtitle, range: span(all), events: all, overview: true});
   for (const era of model.eras) { const ev = all.filter(e => eraOf(e, model.eras) === era.id);
     out.push({id: era.id, era, title: era.title || 'Era', subtitle: era.subtitle, range: era.range || span(ev), events: ev}); }
   return out;
 }
 
+/* ---------- Long pages: split into parts that fit, in date order ---------- */
+// Each event's size at full scale is measured once (cached by its content), then a page whose events
+// need more room than its stage offers becomes "1 of 3", "2 of 3"… On the All page with eras, the
+// overview shows the eras themselves (tap one to open it) and the events with their notes stay on the era pages.
+const sizes = new Map();
+function measure(events) {
+  const key = e => JSON.stringify([e.id, e.title, e.text, e.bullets, e.whenText, e.sources]), todo = events.filter(e => !sizes.has(key(e)));
+  if (todo.length) {
+    const box = document.createElement('div');box.className = 'stage';box.style.cssText = 'position:absolute;left:-99999px;top:0;width:4000px;visibility:hidden;--s:1';
+    box.innerHTML = todo.map(unitHtml).join('');$('#spreads').append(box);
+    [...box.children].forEach((u, i) => sizes.set(key(todo[i]), [u.offsetWidth, u.offsetHeight]));box.remove();
+    if (sizes.size > 4000) sizes.clear();
+  }
+  return events.map(e => sizes.get(key(e)) || [250, 120]);
+}
+function splitPage(p, {W, H, scale = 1, fill = 0.5}) {
+  if (p.events.length < 4) return [p];
+  const area = measure(p.events).map(([w, h]) => (w + 14) * (h + 14) * scale * scale), total = area.reduce((a, b) => a + b, 0);
+  const room = W * Math.max(200, H - 50) * fill, k = Math.min(Math.ceil(total / room), Math.ceil(p.events.length / 2));
+  if (k <= 1) return [p];
+  const parts = [], target = total / k;let chunk = [], acc = 0;
+  p.events.forEach((e, i) => { chunk.push(e);acc += area[i];
+    const left = p.events.length - i - 1, still = k - parts.length - 1;
+    if (still > 0 && left >= still && (acc >= target || left === still)) { parts.push(chunk);chunk = [];acc = 0; } });
+  if (chunk.length) parts.push(chunk);
+  return parts.map((events, i) => ({...p, id: i ? `${p.id}~${i + 1}` : p.id, base: p.id, part: i + 1, parts: parts.length, events, range: spanOf(events) || p.range}));
+}
+function spanOf(list) { const ok = list.filter(e => e.when.ok); if (!ok.length) return '';
+  const a = ok[0].whenText.replace(/\*$/, ''), b = ok.at(-1).whenText.replace(/\*$/, '');return a === b ? a : `${a} – ${b}`; }
+/** The All page when it is too long to read whole and eras exist: one entry per era. */
+function eraOverview(p) {
+  const events = model.eras.map(era => { const ev = p.events.filter(e => eraOf(e, model.eras) === era.id), ok = ev.filter(e => e.when.ok);if (!ev.length) return null;
+    const start = Math.min(...ok.map(e => e.when.start)), end = Math.max(...ok.map(e => e.when.end));
+    return {id: 'era:' + era.id, eraLink: era.id, title: era.title, text: era.subtitle || '', bullets: [`${ev.length} milestone${ev.length === 1 ? '' : 's'} · tap to open`], sources: '', category: '',
+      when: {ok: ok.length > 0, start, end, label: era.range || spanOf(ev), approx: false, uncertain: false}, whenText: era.range || spanOf(ev), order: 0}; }).filter(Boolean);
+  return {...p, events, erasView: true};
+}
+// How tightly each page is packed starts hopeful and loosens only for pages that turned out too tall.
+const FILLS = [0.85, 0.7, 0.58, 0.48, 0.4, 0.32], packing = new Map();
+function shownPages(geom) {
+  return pages().flatMap(p => { const g = {...geom, fill: FILLS[packing.get(p.id) || 0]};
+    // With eras, a long master timeline shows the eras; a short one keeps all its events on one page.
+    if (p.overview && model.eras.length > 1) return p.events.length > 24 && splitPage(p, g).length > 1 ? [eraOverview(p)] : [p];
+    return splitPage(p, g); });
+}
+const screenGeom = () => ({W: Math.max(320, $('#spreads').clientWidth - 36), H: Math.max(360, innerHeight - 48 - 150)});
+let shown = [];
+const baseOf = id => String(id).split('~')[0];
+
 /* ---------- Drawing a page ---------- */
 const scaleNote = () => ({even: 'Chronological · not to scale', true: 'To scale', compressed: 'To scale · ⫽ marks shortened gaps'}[model.scale]);
 function spreadHtml(p, {print = false, index = 0, total = 1, from = 0, to = 0, count = 0} = {}) {
-  const used = new Set(p.events.map(e => cat(e.category)?.id)), cats = model.categories.filter(c => used.has(c.id));
-  const keys = new Set(p.events.flatMap(e => e.sources.split(/[\/,;\s]+/).filter(Boolean)));
+  const used = new Set(p.erasView ? [] : p.events.map(e => cat(e.category)?.id)), cats = model.categories.filter(c => used.has(c.id));
+  const keys = new Set(p.events.flatMap(e => (e.sources || '').split(/[\/,;\s]+/).filter(Boolean)));
   const srcs = model.sources.filter(s => keys.has(s.key));
   const notes = [p.era?.notes, ...p.events.filter(e => e.when.uncertain && e.note).map(e => `${e.whenText.replace(/\*$/, '')}*: ${e.note}`)].filter(Boolean);
-  const foot = p.era && (p.era.why || p.era.recall || notes.length || srcs.length);
+  const foot = p.era && (!p.parts || p.part === p.parts) && (p.era.why || p.era.recall || notes.length || srcs.length);
   return `<section class="spread${print ? ' sheet' : ''}" data-page="${esc(p.id)}">
-   <header class="sh"><div class="sh-main">${model.series ? `<span class="series">${esc(model.series)}</span>` : ''}<h1>${esc(p.title)}</h1>${p.subtitle ? `<p class="sub">${esc(p.subtitle)}</p>` : ''}</div>
-    <div class="sh-side">${print && total > 1 ? `<span class="series">${String(index + 1).padStart(2, '0')} of ${String(total).padStart(2, '0')}</span>` : ''}<b class="range">${esc(p.range)}</b></div></header>
-   <div class="legend">${cats.map(c => `<span><i style="background:${c.color}"></i>${esc(c.name)}</span>`).join('')}<span class="grow"></span><span class="scale-note">${scaleNote()}</span></div>
+   <header class="sh"><div class="sh-main">${model.series ? `<span class="series">${esc(model.series)}</span>` : ''}<h1>${esc(p.title)}${p.part > 1 ? ' <span class="cont">continued</span>' : ''}</h1>${p.subtitle ? `<p class="sub">${esc(p.subtitle)}</p>` : ''}</div>
+    <div class="sh-side">${print && total > 1 ? `<span class="series">${String(index + 1).padStart(2, '0')} of ${String(total).padStart(2, '0')}</span>` : !print && p.parts > 1 ? `<span class="series">Part ${p.part} of ${p.parts}</span>` : ''}<b class="range">${esc(p.range)}</b></div></header>
+   <div class="legend">${cats.map(c => `<span><i style="background:${c.color}"></i>${esc(c.name)}</span>`).join('')}${p.erasView ? `<span>${p.events.length} eras · tap one to read its milestones and notes</span>` : ''}<span class="grow"></span><span class="scale-note">${scaleNote()}</span></div>
    <div class="stage" data-page="${esc(p.id)}"><svg class="lines" aria-hidden="true"></svg><div class="axis"></div>
     ${p.events.map(unitHtml).join('') || `<p class="empty">${p.overview ? 'No events yet. Tap “+ Event”, or paste a table of dates and titles.' : 'No events fall in this era yet. Check its From and To dates in “Eras & key”.'}</p>`}</div>
    ${foot ? `<footer class="ef"><div class="ef-why">${p.era.why ? `<h3>Why this era matters</h3><p>${esc(p.era.why)}</p>` : ''}</div>
@@ -76,9 +124,10 @@ function spreadHtml(p, {print = false, index = 0, total = 1, from = 0, to = 0, c
   </section>`;
 }
 function unitHtml(e) {
-  const c = cat(e.category), bullets = e.bullets.filter(Boolean);
-  return `<div class="unit${e.when.ok ? '' : ' undated'}" data-id="${esc(e.id)}" style="--c:${c.color}">
-   <div class="u-text" data-act="edit" data-id="${esc(e.id)}" role="button" tabindex="0" aria-label="Edit ${esc(e.title || 'event')}">
+  const c = e.eraLink ? {color: 'var(--ink)'} : cat(e.category), bullets = e.bullets.filter(Boolean);
+  const act = e.eraLink ? `data-act="page" data-page="${esc(e.eraLink)}" aria-label="Open ${esc(e.title)}"` : `data-act="edit" data-id="${esc(e.id)}" aria-label="Edit ${esc(e.title || 'event')}"`;
+  return `<div class="unit${e.when.ok ? '' : ' undated'}${e.eraLink ? ' era-unit' : ''}" data-id="${esc(e.id)}" style="--c:${c.color}">
+   <div class="u-text${(e.text || '').length + bullets.join('').length > 240 ? ' long' : ''}" ${act} role="button" tabindex="0">
     <span class="u-time">${esc(e.when.label || 'No date')}${e.when.uncertain ? '*' : ''}</span>
     <b class="u-title">${esc(e.title || 'Untitled event')}</b>
     ${e.text ? `<div class="u-para">${esc(e.text).split(/\n{2,}/).map(t => `<p>${t.replace(/\n/g, '<br>')}</p>`).join('')}</div>` : ''}
@@ -102,7 +151,7 @@ function layoutStage(stage, p, height) {
   if (plan.HH > H) stage.style.minHeight = plan.HH + 'px';
   const axis = stage.querySelector('.axis');axis.style.top = (plan.mid - band / 2) + 'px';
   let html = `<div class="ax-line"></div><i class="ax-arrow"></i>`;
-  if (p.overview && model.eras.length && model.scale !== 'even') for (const era of model.eras) {
+  if (p.overview && !p.erasView && model.eras.length && model.scale !== 'even') for (const era of model.eras) {
     const ev = p.events.filter(e => eraOf(e, model.eras) === era.id && e.when.ok);if (!ev.length) continue;
     const a = Math.min(...ev.map(sc.x)) - 10, b = Math.max(...ev.map(e => sc.xEnd(e))) + 10;
     html += `<span class="ax-era" style="left:${a}px;width:${Math.max(30, b - a)}px">${esc(era.title)}</span>`;
@@ -111,7 +160,7 @@ function layoutStage(stage, p, height) {
   for (const x of sc.breaks) html += `<span class="ax-break" style="left:${x}px" title="Shortened gap">⫽</span>`;
   for (const e of p.events) { if (!e.when.ok) continue; const x = sc.x(e), x2 = sc.xEnd(e), c = cat(e.category).color;
     if (x2 - x > 8) html += `<i class="ax-range" data-id="${esc(e.id)}" style="left:${x}px;width:${x2 - x}px;background:${c}"></i>`;
-    html += `<button tabindex="-1" class="ax-mark${e.when.uncertain || e.when.approx ? ' soft' : ''}" data-act="light" data-id="${esc(e.id)}" style="left:${x}px;--c:${c}" aria-label="${esc(e.title)}"></button>`; }
+    html += `<button tabindex="-1" class="ax-mark${e.when.uncertain || e.when.approx ? ' soft' : ''}" data-act="light" data-id="${esc(e.id)}" style="left:${x}px;--c:${c}" aria-label="${esc(e.eraLink ? `${e.title} era` : e.title)}"></button>`; }
   axis.innerHTML = html;
   const svg = stage.querySelector('.lines');svg.setAttribute('viewBox', `0 0 ${W} ${plan.HH}`);
   svg.innerHTML = leaderPaths(plan, {textWidth: u => u.querySelector('.u-text').offsetWidth, dot: 0});
@@ -121,31 +170,36 @@ function layoutStage(stage, p, height) {
 /* ---------- Screen ---------- */
 function renderBar() {
   const list = pages();
-  $('#pages').innerHTML = list.length > 1 ? list.map(p => `<button data-act="page" data-page="${esc(p.id)}" aria-pressed="${ui.page === p.id}">${esc(p.overview ? 'All' : p.title)}</button>`).join('') : `<b class="doc-title">${esc(model.title || 'Timeline')}</b>`;
+  $('#pages').innerHTML = list.length > 1 ? list.map(p => `<button data-act="page" data-page="${esc(p.id)}" aria-pressed="${baseOf(ui.page) === p.id}">${esc(p.overview ? 'All' : p.title)}</button>`).join('') : `<b class="doc-title">${esc(model.title || 'Timeline')}</b>`;
   for (const b of document.querySelectorAll('[data-act=scale]')) b.setAttribute('aria-pressed', String(b.dataset.v === model.scale));
   $('#squeezeBox').hidden = model.scale !== 'compressed';$('#squeeze').value = model.squeeze;
 }
 function render() {
-  const list = pages();if (!list.some(p => p.id === ui.page)) ui.page = 'all';
+  const list = shown = shownPages(screenGeom());if (!list.some(p => p.id === ui.page)) ui.page = list.some(p => p.id === baseOf(ui.page)) ? baseOf(ui.page) : 'all';
   renderBar();
   $('#spreads').innerHTML = list.map(p => spreadHtml(p)).join('');
-  layoutAll();
+  const tight = layoutAll();
+  if (tight.length && (render.depth || 0) < 5) { for (const id of tight) packing.set(id, (packing.get(id) || 0) + 1);
+    render.depth = (render.depth || 0) + 1;try { return render(); } finally { render.depth--; } }
   showPage(ui.page, false);
   renderDock();
 }
 function layoutAll() {
-  const list = pages();
-  for (const stage of document.querySelectorAll('#spreads .stage')) layoutStage(stage, list.find(p => p.id === stage.dataset.page));
+  const list = shown, tight = new Set();
+  for (const stage of document.querySelectorAll('#spreads .stage')) { const p = list.find(x => x.id === stage.dataset.page), plan = layoutStage(stage, p);
+    const id = baseOf(p.id);
+    if (plan && !p.overview && p.events.length >= 4 && plan.HH > parseFloat(stage.style.height) + 24 && (packing.get(id) || 0) < FILLS.length - 1) tight.add(id); }
+  return [...tight];
 }
 function relayout() { clearTimeout(layoutTimer);layoutTimer = setTimeout(() => { const keep = $('#spreads').scrollLeft;render();$('#spreads').scrollLeft = keep; }, 120); }
 function showPage(id, smooth) {
   const box = $('#spreads'), n = box.querySelector(`.spread[data-page="${CSS.escape(id)}"]`);if (!n) return;
   box.scrollTo({left: n.offsetLeft - box.offsetLeft, behavior: smooth ? 'smooth' : 'auto'});ui.page = id;
-  for (const b of document.querySelectorAll('[data-act=page]')) b.setAttribute('aria-pressed', String(b.dataset.page === id));
+  for (const b of document.querySelectorAll('[data-act=page]')) b.setAttribute('aria-pressed', String(b.dataset.page === baseOf(id)));
 }
 $('#spreads').addEventListener('scroll', () => { clearTimeout(showPage.t);showPage.t = setTimeout(() => {
   const box = $('#spreads'), i = Math.round(box.scrollLeft / box.clientWidth), n = box.querySelectorAll('.spread')[i];
-  if (n && n.dataset.page !== ui.page) { ui.page = n.dataset.page;for (const b of document.querySelectorAll('[data-act=page]')) b.setAttribute('aria-pressed', String(b.dataset.page === ui.page)); } }, 120); }, {passive: true});
+  if (n && n.dataset.page !== ui.page) { ui.page = n.dataset.page;for (const b of document.querySelectorAll('[data-act=page]')) b.setAttribute('aria-pressed', String(b.dataset.page === baseOf(ui.page))); } }, 120); }, {passive: true});
 
 /* ---------- Editing beside the page (a docked panel, not a dialog) ---------- */
 const opts = (list, value) => list.map(([v, t]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(t)}</option>`).join('');
@@ -179,9 +233,9 @@ function renderDock() {
        <label>Notes<textarea name="era-notes" rows="2">${esc(x.notes)}</textarea></label><button type="button" class="danger" data-act="era-del" data-i="${i}">Remove era</button></details>`).join('')}<button type="button" data-act="era-add">+ Era</button></fieldset></form>`;
   } else if (d.kind === 'paste') {
     dock.innerHTML = `<form class="dk" data-kind="paste"><header><b>Paste a table</b><button type="button" data-act="close">Cancel</button></header>
-     <p class="hint">Copy rows from a spreadsheet or type one event per line. Columns: <b>Date · Title · Points · Category · Source</b>. Separate points with “;”. Add a <b>Notes</b> column (named in a first row) for free-text notes shown in full.</p>
+     <p class="hint">Copy rows from a spreadsheet or type one event per line. Columns: <b>Date · Title · Points · Category · Source</b>. Separate points with “;”. With a first row naming the columns you can add <b>Notes</b> (free text) and <b>Era</b> (eras are created by name). You can also paste a list of eras (<b>Era · Period · Scope</b>) or a source key (<b>Key · Reference · URL</b>).</p>
      <textarea name="table" rows="12" placeholder="1902&#9;Plumbing trade recognized&#9;Government recognizes the trade; Manila is the model&#9;Institutions&#9;N"></textarea>
-     <p class="hint" id="pasteHint"></p><footer><button type="button" class="primary" data-act="paste-add">Add events</button></footer></form>`;
+     <p class="hint" id="pasteHint"></p><footer><button type="button" class="primary" data-act="paste-add">Add</button></footer></form>`;
   }
 }
 function setEvent(id, patch) { const e = model.events.find(x => x.id === id);if (!e) return;Object.assign(e, patch);changed(); }
@@ -199,13 +253,46 @@ document.addEventListener('input', ev => {
     else if (n === 'cat-name' || n === 'cat-color') { model.categories[+row.dataset.cat][n === 'cat-name' ? 'name' : 'color'] = v;changed(); }
     else if (n === 'src-key' || n === 'src-text') { model.sources[+row.dataset.src][n === 'src-key' ? 'key' : 'text'] = v;changed(); }
     else if (n.startsWith('era-')) { model.eras[+row.dataset.era][n.slice(4)] = v;changed(); }
-  } else if (f.dataset.kind === 'paste') { $('#pasteHint').textContent = (() => { const r = readTable(v);return r.length ? `${r.length} event${r.length === 1 ? '' : 's'} found · ${r.filter(x => !parseWhen(x.when).ok).length || 'all'} ${r.filter(x => !parseWhen(x.when).ok).length ? 'without a readable date' : 'with readable dates'}` : ''; })(); }
+  } else if (f.dataset.kind === 'paste') { $('#pasteHint').textContent = pasteSummary(readPaste(v)); }
 });
 document.addEventListener('change', ev => { if (ev.target.closest('form.dk') && ev.target.tagName === 'SELECT') ev.target.dispatchEvent(new Event('input', {bubbles: true})); });
 
 /* ---------- Pasting a table ---------- */
+const splitRows = text => String(text || '').split(/\r?\n/).filter(l => l.trim()).map(l => l.includes('\t') ? l.split('\t') : l.includes('|') ? l.split('|') : csv(l)).map(r => r.map(c => c.trim()));
+/** What a pasted table holds: events, a list of eras (Era · Period · Scope) or a source key (Key · Reference · URL). */
+function readPaste(text) {
+  const rows = splitRows(text), head = (rows[0] || []).map(c => c.toLowerCase()), col = re => head.findIndex(c => re.test(c));
+  const at = (r, i) => i >= 0 ? (r[i] || '') : '';
+  if (col(/^key$/) >= 0 && col(/^(reference|source|name|text)/) >= 0) {
+    const k = col(/^key$/), t = col(/^(reference|source|name|text)/), u = col(/^(url|link)/);
+    return {kind: 'sources', rows: rows.slice(1).map(r => ({key: at(r, k), text: [at(r, t), at(r, u)].filter(Boolean).join(' — ')})).filter(r => r.key && r.text)};
+  }
+  if (col(/^(era|period name)$/) >= 0 && col(/^(title|event|date|when)$/) < 0) {
+    const e = col(/^(era|period name)$/), when = col(/(period|range|dates?|years?)/), scope = col(/^(scope|subtitle|summary|description)/),
+      why = col(/^why/), recall = col(/^(remember|recall)/), notes = col(/^notes?$/);
+    return {kind: 'eras', rows: rows.slice(1).map(r => { const range = at(r, when), [from = '', to = ''] = range.split(/\s*[–—]\s*|\s+-\s+|(?<=\d)-(?=\d)/);
+      return {title: at(r, e), range, from: parseWhen(from).ok ? from : '', to: parseWhen(to).ok ? to : '', subtitle: at(r, scope), why: at(r, why), recall: at(r, recall), notes: at(r, notes)}; }).filter(r => r.title)};
+  }
+  return {kind: 'events', rows: readTable(text)};
+}
+function pasteSummary({kind, rows}) {
+  if (!rows.length) return '';
+  if (kind === 'sources') return `Source key: ${rows.length} source${rows.length === 1 ? '' : 's'} found (${rows.map(r => r.key).join(', ')})`;
+  if (kind === 'eras') return `Eras: ${rows.length} found · ${rows.filter(r => r.from).length} with readable periods`;
+  const bad = rows.filter(x => !parseWhen(x.when).ok).length, eras = new Set(rows.map(r => r.era).filter(Boolean));
+  return `${rows.length} event${rows.length === 1 ? '' : 's'} found · ${bad ? `${bad} without a readable date` : 'all with readable dates'}${eras.size ? ` · ${eras.size} era${eras.size === 1 ? '' : 's'}` : ''}`;
+}
+function addPaste({kind, rows}) {
+  if (kind === 'sources') { for (const r of rows) { const old = model.sources.find(x => x.key.toLowerCase() === r.key.toLowerCase());
+    if (old) old.text = clip(r.text, 600);else model.sources.push({key: clip(r.key, 12), text: clip(r.text, 600)}); } changed();return `${rows.length} source${rows.length === 1 ? '' : 's'} in the key`; }
+  if (kind === 'eras') { for (const r of rows) { let era = model.eras.find(x => x.title.toLowerCase() === r.title.toLowerCase());
+    if (!era) { era = {id: uid(), title: clip(r.title, 200), subtitle: '', from: '', to: '', range: '', why: '', recall: '', notes: ''};model.eras.push(era); }
+    for (const k of ['subtitle', 'from', 'to', 'range', 'why', 'recall', 'notes']) if (r[k]) era[k] = clip(r[k], {why: 4000, recall: 1500, notes: 3000, subtitle: 300}[k] || 80); }
+    changed();return `${rows.length} era${rows.length === 1 ? '' : 's'} set`; }
+  addRows(rows);return `Added ${rows.length} event${rows.length === 1 ? '' : 's'}`;
+}
 function readTable(text) {
-  const rows = String(text || '').split(/\r?\n/).filter(l => l.trim()).map(l => l.includes('\t') ? l.split('\t') : l.includes('|') ? l.split('|') : csv(l)).map(r => r.map(c => c.trim()));
+  const rows = splitRows(text);
   if (!rows.length) return [];
   const names = {when: /^(date|when|year|time)/i, title: /^(title|event|milestone|what)/i, bullets: /^(points|bullets|details|key points)/i, text: /^(notes?|description|text|summary|comment)/i, category: /^(category|type|theme)/i, sources: /^(source|ref)/i, era: /^(era|period)/i};
   let cols = {when: 0, title: 1, bullets: 2, category: 3, sources: 4, era: -1, text: -1};
@@ -220,7 +307,8 @@ function addRows(rows) {
   for (const r of rows) {
     let c = model.categories.find(x => x.name.toLowerCase() === r.category.toLowerCase());
     if (!c && r.category) { c = {id: uid(), name: clip(r.category, 80), color: PALETTE[model.categories.length % PALETTE.length]};model.categories.push(c); }
-    const era = model.eras.find(x => x.title.toLowerCase() === r.era.toLowerCase());
+    let era = r.era && model.eras.find(x => x.title.toLowerCase() === r.era.toLowerCase());
+    if (r.era && !era) { era = {id: uid(), title: clip(r.era, 200), subtitle: '', from: '', to: '', range: '', why: '', recall: '', notes: ''};model.eras.push(era); }
     model.events.push({id: uid(), when: clip(r.when, 80), note: '', title: clip(r.title, 200), text: clip(r.text, 3000), bullets: r.bullets.slice(0, 12).map(b => clip(b, 400)), category: (c || model.categories[0]).id, sources: clip(r.sources, 40), era: era?.id || '', order: model.events.length});
   }
   changed();
@@ -234,7 +322,7 @@ document.addEventListener('click', async ev => {
   else if (a === 'page') showPage(el.dataset.page, true);
   else if (a === 'edit') { ui.dock = {kind: 'event', id};render();setTimeout(() => $('#dock [name=title]')?.focus({preventScroll: true}), 30); }
   else if (a === 'light') { const st = el.closest('.stage'), on = st.classList.contains('lit') && st.querySelector('.unit.on')?.dataset.id === id;lightItem(st, on ? null : id, '.unit,.axis [data-id],.lines [data-id]'); }
-  else if (a === 'add') { const last = pages().find(p => p.id === ui.page)?.era;const e = {id: uid(), when: '', note: '', title: '', bullets: [], category: model.categories[0].id, sources: '', era: last?.id || '', order: model.events.length};
+  else if (a === 'add') { const last = pages().find(p => p.id === baseOf(ui.page))?.era;const e = {id: uid(), when: '', note: '', title: '', bullets: [], category: model.categories[0].id, sources: '', era: last?.id || '', order: model.events.length};
     model.events.push(e);ui.dock = {kind: 'event', id: e.id};changed(false);render();setTimeout(() => $('#dock [name=when]')?.focus(), 30); }
   else if (a === 'settings') { ui.dock = {kind: 'settings'};render(); }
   else if (a === 'paste') { ui.dock = {kind: 'paste'};render();setTimeout(() => $('#dock textarea')?.focus(), 30); }
@@ -247,8 +335,8 @@ document.addEventListener('click', async ev => {
   else if (a === 'src-del') { model.sources.splice(+el.dataset.i, 1);ui.dock.key = Math.random();changed(false);render(); }
   else if (a === 'era-add') { model.eras.push({id: uid(), title: 'New era', subtitle: '', from: '', to: '', range: '', why: '', recall: '', notes: ''});ui.dock.open = model.eras.length - 1;ui.dock.key = Math.random();changed(false);render(); }
   else if (a === 'era-del') { const [x] = model.eras.splice(+el.dataset.i, 1);for (const e of model.events) if (e.era === x.id) e.era = '';ui.dock.key = Math.random();changed(false);render(); }
-  else if (a === 'paste-add') { const rows = readTable($('#dock textarea').value);if (!rows.length) return notice('Nothing to add yet: paste rows with a date and a title.', true);
-    addRows(rows);ui.dock = null;render();notice(`Added ${rows.length} event${rows.length === 1 ? '' : 's'}`); }
+  else if (a === 'paste-add') { const got = readPaste($('#dock textarea').value);if (!got.rows.length) return notice('Nothing to add yet: paste rows with a date and a title.', true);
+    const done = addPaste(got);ui.dock = null;render();notice(done); }
   else if (a === 'print') requestPrint();
 });
 document.addEventListener('keydown', ev => {
@@ -266,14 +354,19 @@ addEventListener('resize', () => { if (Math.abs(innerWidth - lastW) > 2 || Math.
 
 /* ---------- Print: one A3 landscape sheet per era (or one sheet when there are no eras) ---------- */
 async function requestPrint() {
-  const list = pages(), sheets = list.length > 1 ? list.filter(p => !p.overview) : list, root = $('#printRoot');
-  const count = list[0].events.length;let from = 1;
-  root.innerHTML = sheets.map((p, i) => { const html = spreadHtml(p, {print: true, index: i, total: sheets.length, from, to: from + p.events.length - 1, count});from += p.events.length;return html; }).join('');
-  await document.fonts?.ready;
-  const crowded = [];
-  for (const sheet of root.querySelectorAll('.sheet')) { const stage = sheet.querySelector('.stage'), p = sheets.find(x => x.id === stage.dataset.page);
-    const plan = layoutStage(stage, p, stage.clientHeight);if (plan && plan.HH > stage.clientHeight + 2) crowded.push(p.title); }
-  if (crowded.length) return notice(`Too many events for one A3 page in: ${crowded.join(', ')}. Split it into two eras, or shorten the points.`, true);
+  const list = pages(), root = $('#printRoot'), count = list[0].events.length;
+  // Long eras continue on further A3 sheets; if a sheet still overflows, split more finely and try again.
+  let crowded = [], sheets = [];
+  for (const fill of [0.9, 0.75, 0.62, 0.5, 0.4, 0.3, 0.22]) {
+    const logical = list.length > 1 ? list.filter(p => !p.overview) : list;
+    sheets = logical.flatMap(p => splitPage(p, {W: 1491, H: 730, scale: 1.12, fill}));let from = 1;
+    root.innerHTML = sheets.map((p, i) => { const html = spreadHtml(p, {print: true, index: i, total: sheets.length, from, to: from + p.events.length - 1, count});from += p.events.length;return html; }).join('');
+    await document.fonts?.ready;crowded = [];
+    for (const sheet of root.querySelectorAll('.sheet')) { const stage = sheet.querySelector('.stage'), p = sheets.find(x => x.id === stage.dataset.page);
+      const plan = layoutStage(stage, p, stage.clientHeight);if (plan && plan.HH > stage.clientHeight + 2) crowded.push(p.title); }
+    if (!crowded.length) break;
+  }
+  if (crowded.length) return notice(`Some events are too long for an A3 page in: ${[...new Set(crowded)].join(', ')}. Shorten their notes.`, true);
   save(true);window.focus();window.print();
 }
 

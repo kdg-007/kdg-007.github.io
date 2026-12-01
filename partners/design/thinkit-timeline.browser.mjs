@@ -59,8 +59,13 @@ async function checkWorkspace(browser){
   await tl.getByRole('button',{name:'Paste table'}).click();
   await tl.locator('#dock textarea').fill(TABLE);
   await tl.locator('#pasteHint').getByText('10 events found · all with readable dates').waitFor();
-  await tl.getByRole('button',{name:'Add events'}).click();
+  await tl.getByRole('button',{name:'Add',exact:true}).click();
   await tl.locator('#status').getByText('Added 10 events').waitFor();
+  // A source key pasted as its own table fills the key used in the era footers.
+  await tl.getByRole('button',{name:'Paste table'}).click();
+  await tl.locator('#dock textarea').fill('Key\tReference\tURL\nA\tA history of bicycles\thttps://example.org/a');
+  await tl.locator('#pasteHint').getByText('Source key: 1 source found (A)').waitFor();
+  await tl.getByRole('button',{name:'Add',exact:true}).click();
   assert.equal(await tl.locator('.spread .unit').count(),10);
   assert.match(await tl.locator('.unit',{hasText:'Pedal velocipede'}).first().textContent(),/Early 1860s\*[\s\S]*Pedal velocipede[\s\S]*Cranks on the front wheel/);
   // Eras become their own pages, side by side.
@@ -101,7 +106,8 @@ async function checkWorkspace(browser){
   await rover.locator('.u-para p').nth(1).getByText('It set the shape bicycles still have.').waitFor();
   assert.ok(await rover.locator('.u-para').isVisible()&&await rover.locator('.u-notes').isVisible(),'free-text notes and points both show in full');
   await tl.getByRole('button',{name:'Done'}).click();await tl.locator('#status').getByText('Saved in the project').waitFor();
-  assert.match(await tl.locator('.spread').nth(1).locator('.ef').innerText(),/c\. 1885\*: Several makers claim the first/);
+  assert.match(await tl.locator('.spread .ef').first().innerText(),/c\. 1885\*: Several makers claim the first/);
+  assert.match(await tl.locator('.spread .ef').first().innerText(),/A history of bicycles — https:\/\/example\.org\/a/);
   // Saved in the project: export, save and reopen.
   const exported=page.waitForEvent('download');
   await shell.locator('#diMenuTabs [data-tab=File]').click();await shell.locator('#diMenuPopup [data-dcmd="file.saveCopy"]').click();

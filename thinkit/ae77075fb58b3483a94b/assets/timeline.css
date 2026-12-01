@@ -87,3 +87,6 @@ body.dock-open .spreads{margin-right:min(400px,44vw)}
  .sheet{width:420mm;height:297mm;page-break-after:always;break-after:page;zoom:.9999}
 }
 .u-para{margin:calc(3px * var(--s)) 0 0;font-size:calc(13.5px * var(--s));line-height:1.42;color:var(--ink)}.u-para p{margin:0 0 calc(4px * var(--s))}.u-para p:last-child{margin:0}
+.cont{font-size:.55em;font-weight:600;color:var(--muted);letter-spacing:0}
+.era-unit .u-title{font-size:calc(19px * var(--s))}.era-unit .u-notes{list-style:none;padding:0;color:var(--muted);font-weight:600}
+.u-text.long{width:calc(318px * var(--s))}
