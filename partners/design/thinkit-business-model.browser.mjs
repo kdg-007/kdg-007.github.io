@@ -44,7 +44,8 @@ async function checkWorkspace(browser,index){
    console.error('ThinkIt startup',page.url(),errors,await page.locator('#connected-startup').allTextContents());
    throw error;
   });
-  assert.deepEqual(await shell.locator('[data-project-mode]').evaluateAll(nodes=>nodes.map(node=>node.dataset.projectMode)),['flow','org','mind','bubble','bmc']);
+  // The connected ThinkIt also offers Timeline pages.
+  assert.deepEqual(await shell.locator('[data-project-mode]').evaluateAll(nodes=>nodes.map(node=>node.dataset.projectMode)),index?['flow','org','mind','bubble','bmc','timeline']:['flow','org','mind','bubble','bmc']);
   await shell.locator('[data-project-mode=bmc]').click();
   await shell.getByRole('button',{name:'Create blank project',exact:true}).click();
   const bmc=shell.frameLocator('#bmcFrame'),value=bmc.getByRole('textbox',{name:'Value Propositions',exact:true});
