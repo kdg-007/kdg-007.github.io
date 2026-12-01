@@ -96,6 +96,10 @@ async function checkWorkspace(browser){
   await tl.locator('#dock [name=note]').fill('Several makers claim the first.');
   await tl.locator('#dock [name=title]').fill('Safety bicycle (Rover)');
   await tl.locator('.spread').first().locator('.unit',{hasText:'Safety bicycle (Rover)'}).getByText('c. 1885*').waitFor();
+  await tl.locator('#dock [name=text]').fill('Starley’s Rover made cycling safe for everyone.\n\nIt set the shape bicycles still have.');
+  const rover=tl.locator('.spread').first().locator('.unit',{hasText:'Safety bicycle (Rover)'});
+  await rover.locator('.u-para p').nth(1).getByText('It set the shape bicycles still have.').waitFor();
+  assert.ok(await rover.locator('.u-para').isVisible()&&await rover.locator('.u-notes').isVisible(),'free-text notes and points both show in full');
   await tl.getByRole('button',{name:'Done'}).click();
   assert.match(await tl.locator('.spread').nth(1).locator('.ef').innerText(),/c\. 1885\*: Several makers claim the first/);
   // Saved in the project: export, save and reopen.
@@ -104,7 +108,7 @@ async function checkWorkspace(browser){
   const project=JSON.parse(await readFile(await (await exported).path(),'utf8'));
   const data=project.pages.find(p=>p.mode==='timeline').timelineData;
   assert.equal(data.events.length,10);assert.equal(data.eras.length,2);assert.equal(data.scale,'compressed');
-  assert.ok(data.events.some(e=>e.when==='c. 1885*'&&e.note==='Several makers claim the first.'));
+  assert.ok(data.events.some(e=>e.when==='c. 1885*'&&e.note==='Several makers claim the first.'&&/still have\.$/.test(e.text)));
   await shell.locator('#btnSave').click();await shell.locator('#saveStatus[data-state=saved]').waitFor();
   await page.reload();await shell.locator('#diStartResume').click();
   await tl.locator('.unit',{hasText:'Safety bicycle (Rover)'}).first().waitFor();

@@ -86,9 +86,4 @@ body.dock-open .spreads{margin-right:min(400px,44vw)}
  .print-root{position:static;width:auto}
  .sheet{width:420mm;height:297mm;page-break-after:always;break-after:page;zoom:.9999}
 }
-
-/* Busy pages: points fold away (hover or tap an event to read them in full). */
-.stage[data-detail=brief] .u-notes,.stage[data-detail=brief] .u-src{display:none}
-.stage[data-detail=brief] .u-text{width:calc(190px * var(--s))}
-.stage[data-detail=brief] .unit.on .u-notes{display:block;position:absolute;left:0;right:0;top:100%;background:var(--bg);padding:4px 8px 8px 22px;border-radius:0 0 12px 12px;box-shadow:0 10px 24px #0000001f}
-.stage[data-detail=brief] .unit[data-side=above].on .u-notes{top:auto;bottom:100%;border-radius:12px 12px 0 0}
+.u-para{margin:calc(3px * var(--s)) 0 0;font-size:calc(13.5px * var(--s));line-height:1.42;color:var(--ink)}.u-para p{margin:0 0 calc(4px * var(--s))}.u-para p:last-child{margin:0}

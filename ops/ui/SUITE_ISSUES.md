@@ -156,6 +156,6 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 - Dates are typed the way notes write them ("17th century", "Early 1900s*", "After 1935; by 1948*", "1913–21", "18 Jun 1955", "c. 1880") and ordered by what they mean. Three scales: Even (one step per event), To scale, and Compressed (long empty stretches cut and marked ⫽, with a Gaps slider).
 - Eras split the timeline into pages (chips across the top: All plus one per era); each era page carries Why this era matters, Remember, Date notes (from * events) and Sources. Categories give each event its colour and the legend.
 - Paste table takes rows copied from a spreadsheet (date, title, points, category, sources, era); categories are created as needed. Tap an event to edit it in a docked panel.
-- Busy pages fold the points away first (hover or tap shows them) and only then shrink.
+- Each event can carry free-text Notes (paragraphs) as well as Points; both always show in full. Busy pages shrink a little, then grow taller and scroll rather than hide anything. A Notes column in a pasted table fills them.
 - Print A3 prints one landscape A3 sheet per era (or the whole timeline when there are no eras), at a larger size than on screen, with a page footer "01–05 of 30 events".
 - TravelIt released as trips-11 for the shared layout engine.

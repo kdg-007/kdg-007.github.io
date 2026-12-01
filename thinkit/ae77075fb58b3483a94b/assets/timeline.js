@@ -30,7 +30,7 @@ export function normalize(input) {
     sources: (Array.isArray(m.sources) ? m.sources : []).slice(0, 60).map(s => ({key: clip(s.key, 12), text: clip(s.text, 600)})),
     eras: (Array.isArray(m.eras) ? m.eras : []).slice(0, 40).map(e => ({id: clip(e.id || uid(), 64), title: clip(e.title, 200), subtitle: clip(e.subtitle, 300), from: clip(e.from, 80), to: clip(e.to, 80),
       range: clip(e.range, 80), why: clip(e.why, 4000), recall: clip(e.recall, 1500), notes: clip(e.notes, 3000)})),
-    events: (Array.isArray(m.events) ? m.events : []).slice(0, 600).map((e, i) => ({id: clip(e.id || uid(), 64), when: clip(e.when, 80), note: clip(e.note, 600), title: clip(e.title, 200),
+    events: (Array.isArray(m.events) ? m.events : []).slice(0, 600).map((e, i) => ({id: clip(e.id || uid(), 64), when: clip(e.when, 80), note: clip(e.note, 600), title: clip(e.title, 200), text: clip(e.text, 3000),
       bullets: (Array.isArray(e.bullets) ? e.bullets : []).slice(0, 12).map(b => clip(b, 400)), category: clip(e.category, 64), sources: clip(e.sources, 40), era: clip(e.era, 64), order: Number.isFinite(+e.order) ? +e.order : i}))};
   if (!out.categories.length) out.categories = blank().categories;
   return out;
@@ -81,6 +81,7 @@ function unitHtml(e) {
    <div class="u-text" data-act="edit" data-id="${esc(e.id)}" role="button" tabindex="0" aria-label="Edit ${esc(e.title || 'event')}">
     <span class="u-time">${esc(e.when.label || 'No date')}${e.when.uncertain ? '*' : ''}</span>
     <b class="u-title">${esc(e.title || 'Untitled event')}</b>
+    ${e.text ? `<div class="u-para">${esc(e.text).split(/\n{2,}/).map(t => `<p>${t.replace(/\n/g, '<br>')}</p>`).join('')}</div>` : ''}
     ${bullets.length ? `<ul class="u-notes">${bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
     ${e.sources ? `<span class="u-src">${esc(e.sources)}</span>` : ''}
    </div></div>`;
@@ -95,8 +96,8 @@ function layoutStage(stage, p, height) {
   const sc = timeScale(p.events, model.scale, pad + 12, W - pad - 22, model.squeeze);
   const anchor = u => { const e = byId.get(u.dataset.id); return e?.when.ok ? sc.x(e) : pad + 12; };
   const plan = placeSpread({W, H, units, anchor, pad, band, gap: 14,
-    // Crowded pages give up the points first (titles and dates stay), then shrink together.
-    steps: [...(height ? [[1.7, 'full'], [1.55, 'full'], [1.4, 'full'], [1.28, 'full']] : []), [1.15, 'full'], [1.05, 'full'], [1, 'full'], [0.93, 'full'], [0.86, 'full'], [0.92, 'brief'], [0.84, 'brief'], [0.76, 'brief'], [0.68, 'brief'], [0.6, 'brief']],
+    // Notes always stay. Busy pages shrink a little, then the page grows taller and scrolls rather than hiding anything.
+    steps: [...(height ? [[1.7, 'full'], [1.55, 'full'], [1.4, 'full'], [1.28, 'full']] : []), [1.15, 'full'], [1.05, 'full'], [1, 'full'], [0.93, 'full'], [0.88, 'full'], ...(height ? [[0.82, 'full'], [0.76, 'full']] : [])],
     apply: (s, mode) => { stage.style.setProperty('--s', s);stage.dataset.detail = mode; }});
   if (plan.HH > H) stage.style.minHeight = plan.HH + 'px';
   const axis = stage.querySelector('.axis');axis.style.top = (plan.mid - band / 2) + 'px';
@@ -157,6 +158,7 @@ function renderDock() {
     dock.innerHTML = `<form class="dk" data-kind="event" data-id="${esc(e.id)}"><header><b>Event</b><button type="button" data-act="close">Done</button></header>
      <label>When<input name="when" value="${esc(e.when)}" placeholder="18 Jun 1955 · 1913–1921 · 17th century · Early 1900s*" autocomplete="off"></label><small class="hint" id="whenHint">${esc(describeWhen(parseWhen(e.when)))}</small>
      <label>Title<input name="title" value="${esc(e.title)}" placeholder="What happened"></label>
+     <label>Notes <small>(free text, shown in full)</small><textarea name="text" rows="5" placeholder="What happened, why it matters, who was involved">${esc(e.text || '')}</textarea></label>
      <label>Points <small>(one per line)</small><textarea name="bullets" rows="4">${esc(e.bullets.join('\n'))}</textarea></label>
      <div class="two"><label>Category<select name="category">${opts(model.categories.map(c => [c.id, c.name]), e.category || model.categories[0].id)}</select></label>
       <label>Sources<input name="sources" value="${esc(e.sources)}" placeholder="N/H"></label></div>
@@ -177,7 +179,7 @@ function renderDock() {
        <label>Notes<textarea name="era-notes" rows="2">${esc(x.notes)}</textarea></label><button type="button" class="danger" data-act="era-del" data-i="${i}">Remove era</button></details>`).join('')}<button type="button" data-act="era-add">+ Era</button></fieldset></form>`;
   } else if (d.kind === 'paste') {
     dock.innerHTML = `<form class="dk" data-kind="paste"><header><b>Paste a table</b><button type="button" data-act="close">Cancel</button></header>
-     <p class="hint">Copy rows from a spreadsheet or type one event per line. Columns: <b>Date · Title · Points · Category · Source</b>. Separate points with “;”. A first row naming the columns is fine.</p>
+     <p class="hint">Copy rows from a spreadsheet or type one event per line. Columns: <b>Date · Title · Points · Category · Source</b>. Separate points with “;”. Add a <b>Notes</b> column (named in a first row) for free-text notes shown in full.</p>
      <textarea name="table" rows="12" placeholder="1902&#9;Plumbing trade recognized&#9;Government recognizes the trade; Manila is the model&#9;Institutions&#9;N"></textarea>
      <p class="hint" id="pasteHint"></p><footer><button type="button" class="primary" data-act="paste-add">Add events</button></footer></form>`;
   }
@@ -190,7 +192,7 @@ document.addEventListener('input', ev => {
   if (f.dataset.kind === 'event') {
     if (n === 'when') $('#whenHint').textContent = describeWhen(parseWhen(v));
     if (n === 'bullets') setEvent(f.dataset.id, {bullets: v.split('\n').map(s => s.replace(/^\s*[•\-–*]\s*/, '').trimEnd()).slice(0, 12)});
-    else if (['when', 'title', 'sources', 'note', 'category', 'era'].includes(n)) setEvent(f.dataset.id, {[n]: v});
+    else if (['when', 'title', 'text', 'sources', 'note', 'category', 'era'].includes(n)) setEvent(f.dataset.id, {[n]: v});
   } else if (f.dataset.kind === 'settings') {
     const row = ev.target.closest('[data-cat],[data-src],[data-era]');
     if (['title', 'subtitle', 'series', 'footer'].includes(n)) { model[n] = v;changed(); }
@@ -205,13 +207,13 @@ document.addEventListener('change', ev => { if (ev.target.closest('form.dk') && 
 function readTable(text) {
   const rows = String(text || '').split(/\r?\n/).filter(l => l.trim()).map(l => l.includes('\t') ? l.split('\t') : l.includes('|') ? l.split('|') : csv(l)).map(r => r.map(c => c.trim()));
   if (!rows.length) return [];
-  const names = {when: /^(date|when|year|time)/i, title: /^(title|event|milestone|what)/i, bullets: /^(points|bullets|details|notes|description)/i, category: /^(category|type|theme)/i, sources: /^(source|ref)/i, era: /^(era|period)/i};
-  let cols = {when: 0, title: 1, bullets: 2, category: 3, sources: 4, era: -1};
+  const names = {when: /^(date|when|year|time)/i, title: /^(title|event|milestone|what)/i, bullets: /^(points|bullets|details|key points)/i, text: /^(notes?|description|text|summary|comment)/i, category: /^(category|type|theme)/i, sources: /^(source|ref)/i, era: /^(era|period)/i};
+  let cols = {when: 0, title: 1, bullets: 2, category: 3, sources: 4, era: -1, text: -1};
   if (rows[0].some(c => names.when.test(c)) && rows[0].some(c => names.title.test(c))) {
     cols = Object.fromEntries(Object.entries(names).map(([k, re]) => [k, rows[0].findIndex(c => re.test(c))]));rows.shift();
   }
   const at = (r, k) => cols[k] >= 0 ? (r[cols[k]] || '') : '';
-  return rows.map(r => ({when: at(r, 'when'), title: at(r, 'title'), bullets: at(r, 'bullets').split(/\s*[;•]\s*/).filter(Boolean), category: at(r, 'category'), sources: at(r, 'sources'), era: at(r, 'era')})).filter(r => r.when || r.title).slice(0, 600);
+  return rows.map(r => ({when: at(r, 'when'), title: at(r, 'title'), text: at(r, 'text'), bullets: at(r, 'bullets').split(/\s*[;•]\s*/).filter(Boolean), category: at(r, 'category'), sources: at(r, 'sources'), era: at(r, 'era')})).filter(r => r.when || r.title).slice(0, 600);
 }
 function csv(line) { const out = [];let cur = '', q = false;for (const ch of line) { if (ch === '"') q = !q;else if (ch === ',' && !q) { out.push(cur);cur = ''; } else cur += ch; }out.push(cur);return out; }
 function addRows(rows) {
@@ -219,7 +221,7 @@ function addRows(rows) {
     let c = model.categories.find(x => x.name.toLowerCase() === r.category.toLowerCase());
     if (!c && r.category) { c = {id: uid(), name: clip(r.category, 80), color: PALETTE[model.categories.length % PALETTE.length]};model.categories.push(c); }
     const era = model.eras.find(x => x.title.toLowerCase() === r.era.toLowerCase());
-    model.events.push({id: uid(), when: clip(r.when, 80), note: '', title: clip(r.title, 200), bullets: r.bullets.slice(0, 12).map(b => clip(b, 400)), category: (c || model.categories[0]).id, sources: clip(r.sources, 40), era: era?.id || '', order: model.events.length});
+    model.events.push({id: uid(), when: clip(r.when, 80), note: '', title: clip(r.title, 200), text: clip(r.text, 3000), bullets: r.bullets.slice(0, 12).map(b => clip(b, 400)), category: (c || model.categories[0]).id, sources: clip(r.sources, 40), era: era?.id || '', order: model.events.length});
   }
   changed();
 }
