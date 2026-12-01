@@ -167,3 +167,8 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 - Long eras continue over several pages ("Part 2 of 5", "continued") so every event keeps its notes; how many fit is measured from the events themselves. With eras and more than 24 events, the All page shows the eras (range, scope, number of milestones; tap to open).
 - Print A3 continues long eras on further sheets the same way.
 
+## ThinkIt Timeline: Fit spacing and a slimmer frame (Dec 2026)
+- "Even" is now "Fit": events stay in date order on two tiers above and below the line, packed as close as their notes allow; the line's spacing is not uniform, and spare room is shared out evenly. Pages hold as many events as fit across (about six of the architecture workbook's on an iPad) and continue as parts. To scale and Compressed are unchanged.
+- On Timeline pages ThinkIt's empty ribbon band is hidden, and the page chips became one pager (‹ era menu part ›), leaving the bar room for its controls.
+- A swipe always settles on a whole page; the era menu jumps straight to a far page.
+

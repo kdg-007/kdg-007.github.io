@@ -76,7 +76,8 @@ async function checkWorkspace(browser){
   }
   await tl.locator('#dock [name=era-why]').last().fill('Racing and new materials made the bicycle lighter and more varied.');
   await tl.getByRole('button',{name:'Done'}).click();
-  await tl.getByRole('button',{name:'Invention',exact:true}).waitFor();
+  await tl.locator('#pageSel option',{hasText:'Invention'}).waitFor({state:'attached'});
+  for(let i=0;i<40&&await tl.locator('.spread').count()!==3;i++)await page.waitForTimeout(100);
   assert.equal(await tl.locator('.spread').count(),3);
   assert.equal(await tl.locator('.spread[data-page] .stage').nth(1).locator('.unit').count(),5);
   // Each page fits: events clear of each other and of the line; every event has a marker and a leader line.
@@ -89,7 +90,12 @@ async function checkWorkspace(browser){
   await check();
   // Time scale: even spacing, to scale, compressed (with marked breaks).
   const xs=async()=>tl.locator('.spread').first().locator('.ax-mark').evaluateAll(m=>m.map(n=>parseFloat(n.style.left)).sort((a,b)=>a-b));
-  const even=await xs(),gaps=even.slice(1).map((x,i)=>x-even[i]);assert.ok(Math.max(...gaps)-Math.min(...gaps)<1.5,'even spacing');
+  // Fit: in date order, spaced by the notes (the All page keeps all ten, so it stacks like the other scales).
+  const fit=await tl.locator('.spread').nth(1).locator('.ax-mark').evaluateAll(m=>m.map(n=>parseFloat(n.style.left)));
+  assert.ok(fit.every((x,i)=>!i||x>fit[i-1]+20),'Fit keeps date order with room between markers');
+  assert.match(await tl.locator('.spread').nth(1).locator('.scale-note').textContent(),/spaced to fit the notes/);
+  const units=await tl.locator('.spread').nth(1).locator('.unit').evaluateAll(u=>u.map(n=>n.dataset.side));
+  assert.deepEqual(units.slice(0,4),['above','below','above','below'],'Fit alternates above and below the line');
   await tl.getByRole('button',{name:'To scale'}).click();await tl.locator('.spread').first().locator('.ax-tick').first().waitFor();
   const real=await xs();assert.ok(real[1]-real[0]>real[4]-real[3],'1817→1860s is longer than 1885→1888 when to scale');await check();
   await tl.getByRole('button',{name:'Compressed'}).click();await tl.locator('.spread').first().locator('.ax-break').first().waitFor();await check();
@@ -118,7 +124,7 @@ async function checkWorkspace(browser){
   await shell.locator('#btnSave').click();await shell.locator('#saveStatus[data-state=saved]').waitFor();
   await page.reload();await shell.locator('#diStartResume').click();
   await tl.locator('.unit',{hasText:'Safety bicycle (Rover)'}).first().waitFor();
-  assert.equal(await tl.locator('.spread').count(),3);
+  console.log('DBG',await tl.locator('.spread .sh').allInnerTexts(),await tl.locator('#spreads').evaluate(b=>[b.clientWidth,innerWidth,innerHeight]));assert.equal(await tl.locator('.spread').count(),3);
   assert.deepEqual(errors,[]);
   return project;
  }finally{await context.close();}
@@ -163,7 +169,7 @@ async function checkImport(browser){
   assert.match(await plan.innerText(),/Milestones · 5 milestones[\s\S]*Eras · 2 eras[\s\S]*Source key · 2 sources[\s\S]*Skipped: Import instructions/);
   await plan.getByRole('button',{name:'Import',exact:true}).click();
   await page.locator('#status').getByText('Imported 5 milestones in 2 eras').waitFor();
-  assert.deepEqual(await page.locator('#pages button').allTextContents(),['All','Ancient','Modern']);
+  assert.deepEqual(await page.locator('#pageSel option').allTextContents(),['All','Ancient','Modern']);
   const ancient=page.locator('.spread[data-page]').nth(1);
   assert.deepEqual(await ancient.locator('.u-title').allTextContents(),['Great Pyramid','Parthenon','Pantheon']);
   assert.match(await ancient.innerText(),/Stone and concrete\.[\s\S]*3000 BCE–500 CE/);
