@@ -12,7 +12,10 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var
 /* One slim band of controls. */
 .bar{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--bg);flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;height:48px}
 .bar::-webkit-scrollbar{display:none}
-.pages{display:flex;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:none}.pages button{white-space:nowrap;border-radius:999px;font-size:13.5px}
+.pager{display:flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto}
+.pager>button{flex:none;min-width:34px;padding:4px 0;font-size:20px;line-height:1}.pager>button:disabled{opacity:.35;cursor:default}
+.pager select{min-width:0;max-width:min(34vw,340px);height:34px;border:1px solid var(--line);border-radius:10px;background:var(--paper);font-weight:700;font-size:14px;padding:0 8px;text-overflow:ellipsis}
+.part-of{font-size:12.5px;font-weight:700;color:var(--muted);white-space:nowrap}.part-of:empty{display:none}
 .doc-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:30vw}
 .seg{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;flex:none}.seg button{border:0;border-radius:0;font-size:13.5px}
 .squeeze{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);flex:none}.squeeze[hidden]{display:none}.squeeze input{width:90px}

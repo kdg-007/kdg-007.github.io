@@ -3,7 +3,7 @@
    the line (the same layout engine as TravelIt's day spread) and print one A3 landscape sheet per era.
    The page model lives in the ThinkIt project (page.timelineData) and is edited here through the host. */
 import {placeSpread, leaderPaths, lightItem} from '/partners/design/spread-layout.js?v=1';
-import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-4';
+import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-5';
 
 const CHANNEL = 'thinkit-timeline-v1', MAX = 8 * 1024 * 1024;
 const PALETTE = ['#2f5fb3', '#2e8a5b', '#c0661c', '#7a4fb0', '#c2413b', '#13838a', '#8a6d1d', '#566573'];
@@ -69,7 +69,28 @@ function measure(events) {
   }
   return events.map(e => sizes.get(key(e)) || [250, 120]);
 }
+/* "Fit" spacing (the Even button): events keep their order but sit as close as their words allow, on two
+   tiers above and below the line; the line's spacing is not uniform. Spare room is shared out evenly. */
+const FIT = {gap: 16, step: 24, mark: 14};
+function packRow(sizes) {
+  const right = [-Infinity, -Infinity], out = [];let prev = -Infinity;
+  for (const [w, h] of sizes) { const side = right[0] <= right[1] ? 0 : 1;
+    const left = Math.max(right[side] + FIT.gap, prev + FIT.step - FIT.mark, 0);
+    right[side] = left + w;prev = left + FIT.mark;out.push({side, left, w, h, x: left + FIT.mark}); }
+  return {out, width: Math.max(0, ...right.filter(Number.isFinite))};
+}
+function splitFit(p, W, s) {
+  const sizes = measure(p.events).map(([w, h]) => [w * s, h * s]), room = W - 42, parts = [];let start = 0;
+  for (let i = 1; i <= p.events.length; i++) {
+    if (i === p.events.length || packRow(sizes.slice(start, i + 1)).width > room) { parts.push(p.events.slice(start, i));start = i; }
+  }
+  return parts;
+}
 function splitPage(p, {W, H, scale = 1, fill = 0.5}) {
+  if (model.scale === 'even' && !p.erasView) {
+    const parts = p.events.length > 1 ? splitFit(p, W, scale) : [p.events];
+    return parts.length <= 1 ? [p] : parts.map((events, i) => ({...p, id: i ? `${p.id}~${i + 1}` : p.id, base: p.id, part: i + 1, parts: parts.length, events, range: spanOf(events) || p.range}));
+  }
   if (p.events.length < 4) return [p];
   const area = measure(p.events).map(([w, h]) => (w + 14) * (h + 14) * scale * scale), total = area.reduce((a, b) => a + b, 0);
   const room = W * Math.max(200, H - 50) * fill, k = Math.min(Math.ceil(total / room), Math.ceil(p.events.length / 2));
@@ -99,12 +120,12 @@ function shownPages(geom) {
     if (p.overview && model.eras.length > 1) return p.events.length > 24 && splitPage(p, g).length > 1 ? [eraOverview(p)] : [p];
     return splitPage(p, g); });
 }
-const screenGeom = () => ({W: Math.max(320, $('#spreads').clientWidth - 36), H: Math.max(360, innerHeight - 48 - 150)});
+const screenGeom = () => ({W: Math.max(320, $('#spreads').clientWidth - 36), H: Math.max(360, innerHeight - 48 - 150), scale: model.scale === 'even' ? 0.94 : 1});
 let shown = [];
 const baseOf = id => String(id).split('~')[0];
 
 /* ---------- Drawing a page ---------- */
-const scaleNote = () => ({even: 'Chronological · not to scale', true: 'To scale', compressed: 'To scale · ⫽ marks shortened gaps'}[model.scale]);
+const scaleNote = () => ({even: 'In order · spaced to fit the notes, not to scale', true: 'To scale', compressed: 'To scale · ⫽ marks shortened gaps'}[model.scale]);
 function spreadHtml(p, {print = false, index = 0, total = 1, from = 0, to = 0, count = 0} = {}) {
   const used = new Set(p.erasView ? [] : p.events.map(e => cat(e.category)?.id)), cats = model.categories.filter(c => used.has(c.id));
   const keys = new Set(p.events.flatMap(e => (e.sources || '').split(/[\/,;\s]+/).filter(Boolean)));
@@ -141,6 +162,7 @@ function layoutStage(stage, p, height) {
   const H = height || Math.max(360, Math.floor(innerHeight - stage.getBoundingClientRect().top - (stage.parentElement.querySelector('.ef')?.offsetHeight || 0) - 18));
   if (!height) stage.style.height = H + 'px';
   stage.style.minHeight = '';
+  if (model.scale === 'even' && !p.erasView) { const fit = layoutFit(stage, p, W, H, !!height);if (fit) return fit; }
   const pad = 16, band = 50, units = [...stage.querySelectorAll('.unit')], byId = new Map(p.events.map(e => [e.id, e]));
   const sc = timeScale(p.events, model.scale, pad + 12, W - pad - 22, model.squeeze);
   const anchor = u => { const e = byId.get(u.dataset.id); return e?.when.ok ? sc.x(e) : pad + 12; };
@@ -167,10 +189,40 @@ function layoutStage(stage, p, height) {
   return plan;
 }
 
+function layoutFit(stage, p, W, H, print) {
+  const pad = 14, band = 44, gap = 10, units = [...stage.querySelectorAll(".unit")], room = W - 2 * pad - 10;
+  let best = null, wide = null;  // the largest size that fits across and down; else the smallest that fits across (the page then scrolls)
+  for (const s of print ? [1.4, 1.3, 1.2, 1.1, 1.02, 0.95, 0.88, 0.82, 0.76] : [1.08, 1, 0.94, 0.88]) {
+    stage.style.setProperty('--s', s);for (const u of units) { u.style.left = '0px';u.style.top = '0px'; }
+    const pk = packRow(units.map(u => [u.offsetWidth, u.offsetHeight]));
+    const up = Math.max(0, ...pk.out.filter(o => !o.side).map(o => o.h)), dn = Math.max(0, ...pk.out.filter(o => o.side).map(o => o.h));
+    best = {s, pk, up, dn, need: 2 * pad + up + dn + band + 2 * gap};
+    if (pk.width <= room) { wide = best;if (best.need <= H) break; }
+  }
+  if (wide && best !== wide) best = wide;
+  // Too many for two tiers across this page (an All page kept whole): stack them as the other scales do.
+  if (best.pk.width > room) return null;
+  stage.style.setProperty('--s', best.s);stage.dataset.detail = 'full';
+  const n = units.length, extra = Math.max(0, room - best.pk.width), shift = i => n > 1 ? extra * i / (n - 1) : extra / 2;
+  const HH = Math.max(H, best.need), axisTop = (HH - best.need) / 2 + pad + best.up + gap, mid = axisTop + band / 2;
+  const out = units.map((u, i) => { const o = best.pk.out[i], x = pad + o.left + shift(i), top = o.side ? axisTop + band + gap : axisTop - gap - o.h;
+    u.style.left = x + 'px';u.style.top = top + 'px';u.dataset.side = o.side ? 'below' : 'above';
+    return {u, w: o.w, h: o.h, side: o.side, x, top, a: x + FIT.mark}; });
+  if (HH > H) stage.style.minHeight = HH + 'px';
+  const axis = stage.querySelector('.axis');axis.style.top = axisTop + 'px';
+  const byId = new Map(p.events.map(e => [e.id, e]));
+  axis.innerHTML = `<div class="ax-line"></div><i class="ax-arrow"></i>` + out.map(o => { const e = byId.get(o.u.dataset.id), c = cat(e?.category).color;
+    return `<button tabindex="-1" class="ax-mark${e?.when.uncertain || e?.when.approx ? ' soft' : ''}" data-act="light" data-id="${esc(o.u.dataset.id)}" style="left:${o.a}px;--c:${c}" aria-label="${esc(e?.title || '')}"></button>`; }).join('');
+  const svg = stage.querySelector('.lines');svg.setAttribute('viewBox', `0 0 ${W} ${HH}`);
+  svg.innerHTML = leaderPaths({mid, band, out}, {textWidth: u => u.querySelector('.u-text').offsetWidth, dot: 0});
+  return {HH, mid, band, out, sc: best.s};
+}
+
 /* ---------- Screen ---------- */
 function renderBar() {
   const list = pages();
-  $('#pages').innerHTML = list.length > 1 ? list.map(p => `<button data-act="page" data-page="${esc(p.id)}" aria-pressed="${baseOf(ui.page) === p.id}">${esc(p.overview ? 'All' : p.title)}</button>`).join('') : `<b class="doc-title">${esc(model.title || 'Timeline')}</b>`;
+  $('#pageSel').innerHTML = list.map(p => `<option value="${esc(p.id)}">${esc(p.overview ? (list.length > 1 ? 'All' : model.title || 'Timeline') : p.title)}</option>`).join('');
+  markPage();
   for (const b of document.querySelectorAll('[data-act=scale]')) b.setAttribute('aria-pressed', String(b.dataset.v === model.scale));
   $('#squeezeBox').hidden = model.scale !== 'compressed';$('#squeeze').value = model.squeeze;
 }
@@ -188,18 +240,29 @@ function layoutAll() {
   const list = shown, tight = new Set();
   for (const stage of document.querySelectorAll('#spreads .stage')) { const p = list.find(x => x.id === stage.dataset.page), plan = layoutStage(stage, p);
     const id = baseOf(p.id);
-    if (plan && !p.overview && p.events.length >= 4 && plan.HH > parseFloat(stage.style.height) + 24 && (packing.get(id) || 0) < FILLS.length - 1) tight.add(id); }
+    if (plan && !p.overview && model.scale !== 'even' && p.events.length >= 4 && plan.HH > parseFloat(stage.style.height) + 24 && (packing.get(id) || 0) < FILLS.length - 1) tight.add(id); }
   return [...tight];
 }
 function relayout() { clearTimeout(layoutTimer);layoutTimer = setTimeout(() => { const keep = $('#spreads').scrollLeft;render();$('#spreads').scrollLeft = keep; }, 120); }
+/** The pager shows which page (All or an era) is open and, for a long era, which part of it. */
+function markPage() {
+  const sel = $('#pageSel');if (sel.value !== baseOf(ui.page)) sel.value = baseOf(ui.page);
+  const p = shown.find(x => x.id === ui.page), i = shown.indexOf(p);
+  $('#partOf').textContent = p?.parts > 1 ? `${p.part}/${p.parts}` : '';
+  document.querySelector('[data-act=prev]').disabled = i <= 0;document.querySelector('[data-act=next]').disabled = i < 0 || i >= shown.length - 1;
+}
 function showPage(id, smooth) {
   const box = $('#spreads'), n = box.querySelector(`.spread[data-page="${CSS.escape(id)}"]`);if (!n) return;
-  box.scrollTo({left: n.offsetLeft - box.offsetLeft, behavior: smooth ? 'smooth' : 'auto'});ui.page = id;
-  for (const b of document.querySelectorAll('[data-act=page]')) b.setAttribute('aria-pressed', String(b.dataset.page === baseOf(id)));
+  // Glide to a neighbouring page; jump straight to a far one.
+  const far = Math.abs(n.offsetLeft - box.offsetLeft - box.scrollLeft) > box.clientWidth * 1.5;
+  box.scrollTo({left: n.offsetLeft - box.offsetLeft, behavior: smooth && !far ? 'smooth' : 'auto'});ui.page = id;markPage();
 }
+// After a swipe, settle on the nearest whole page (never half of two).
 $('#spreads').addEventListener('scroll', () => { clearTimeout(showPage.t);showPage.t = setTimeout(() => {
-  const box = $('#spreads'), i = Math.round(box.scrollLeft / box.clientWidth), n = box.querySelectorAll('.spread')[i];
-  if (n && n.dataset.page !== ui.page) { ui.page = n.dataset.page;for (const b of document.querySelectorAll('[data-act=page]')) b.setAttribute('aria-pressed', String(b.dataset.page === baseOf(ui.page))); } }, 120); }, {passive: true});
+  const box = $('#spreads'), i = Math.round(box.scrollLeft / box.clientWidth), n = box.querySelectorAll('.spread')[i];if (!n) return;
+  ui.page = n.dataset.page;markPage();
+  if (Math.abs(n.offsetLeft - box.offsetLeft - box.scrollLeft) > 2) box.scrollTo({left: n.offsetLeft - box.offsetLeft, behavior: 'smooth'}); }, 140); }, {passive: true});
+$('#pageSel').addEventListener('change', ev => showPage(ev.target.value, true));
 
 /* ---------- Editing beside the page (a docked panel, not a dialog) ---------- */
 const opts = (list, value) => list.map(([v, t]) => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(t)}</option>`).join('');
@@ -381,6 +444,7 @@ document.addEventListener('click', async ev => {
   if (el.tagName === 'BUTTON') ev.preventDefault();
   if (a === 'scale') { model.scale = el.dataset.v;changed(); }
   else if (a === 'page') showPage(el.dataset.page, true);
+  else if (a === 'prev' || a === 'next') { const i = shown.findIndex(x => x.id === ui.page) + (a === 'next' ? 1 : -1);if (shown[i]) showPage(shown[i].id, true); }
   else if (a === 'edit') { ui.dock = {kind: 'event', id};render();setTimeout(() => $('#dock [name=title]')?.focus({preventScroll: true}), 30); }
   else if (a === 'light') { const st = el.closest('.stage'), on = st.classList.contains('lit') && st.querySelector('.unit.on')?.dataset.id === id;lightItem(st, on ? null : id, '.unit,.axis [data-id],.lines [data-id]'); }
   else if (a === 'add') { const last = pages().find(p => p.id === baseOf(ui.page))?.era;const e = {id: uid(), when: '', note: '', title: '', bullets: [], category: model.categories[0].id, sources: '', era: last?.id || '', order: model.events.length};
@@ -421,7 +485,7 @@ async function requestPrint() {
   let crowded = [], sheets = [];
   for (const fill of [0.9, 0.75, 0.62, 0.5, 0.4, 0.3, 0.22]) {
     const logical = list.length > 1 ? list.filter(p => !p.overview) : list;
-    sheets = logical.flatMap(p => splitPage(p, {W: 1491, H: 730, scale: 1.12, fill}));let from = 1;
+    sheets = logical.flatMap(p => splitPage(p, {W: 1491, H: 730, scale: model.scale === 'even' ? 0.45 + fill * 0.8 : 1.12, fill}));let from = 1;
     root.innerHTML = sheets.map((p, i) => { const html = spreadHtml(p, {print: true, index: i, total: sheets.length, from, to: from + p.events.length - 1, count});from += p.events.length;return html; }).join('');
     await document.fonts?.ready;crowded = [];
     for (const sheet of root.querySelectorAll('.sheet')) { const stage = sheet.querySelector('.stage'), p = sheets.find(x => x.id === stage.dataset.page);

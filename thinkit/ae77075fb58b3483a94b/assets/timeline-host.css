@@ -12,3 +12,6 @@ body.tl-active #tlFrame { display: block; }
 body.tl-active:not(.di-no-tabs) :is(.canvas-wrap, .statusbar, .editor-toolbar, .left-sidebar, .inspector,
   #t22ViewBar, #t22OutlinePanel, #diMobilePanelBackdrop, #mobileMenu, #btnCommand, #btnUndo, #btnRedo, #diInspectorToggle) { display: none !important; }
 body.tl-active .page-tabs { flex-shrink: 0; }
+
+/* A Timeline page has no ribbon tools: give that band to the timeline. */
+body.tl-active:not(.di-no-tabs) #diRibbon { display: none !important; }
