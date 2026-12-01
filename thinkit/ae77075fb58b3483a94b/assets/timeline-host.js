@@ -12,7 +12,7 @@ function mountThinkItTimeline({getDocument,getPage,makeSession,markDirty}){
  function activate(){
   const page=getPage();
   if(page?.mode!=='timeline'||!document.body.classList.contains('tl-active'))return;
-  if(!frame.getAttribute('src')){frame.src='/thinkit/ae77075fb58b3483a94b/timeline.html?v=tl-3';return;}
+  if(!frame.getAttribute('src')){frame.src='/thinkit/ae77075fb58b3483a94b/timeline.html?v=tl-4';return;}
   // ThinkIt may swap in a fresh copy of the same project (after saving or a file switch); only a different
   // project starts a new editor session, so edits made meanwhile are not refused or lost.
   const doc=getDocument();if(projectId!==(doc?.id||doc)){projectId=doc?.id||doc;session=makeSession();pageId=null;}

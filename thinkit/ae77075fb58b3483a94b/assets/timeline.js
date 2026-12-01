@@ -3,7 +3,7 @@
    the line (the same layout engine as TravelIt's day spread) and print one A3 landscape sheet per era.
    The page model lives in the ThinkIt project (page.timelineData) and is edited here through the host. */
 import {placeSpread, leaderPaths, lightItem} from '/partners/design/spread-layout.js?v=1';
-import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-3';
+import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-4';
 
 const CHANNEL = 'thinkit-timeline-v1', MAX = 8 * 1024 * 1024;
 const PALETTE = ['#2f5fb3', '#2e8a5b', '#c0661c', '#7a4fb0', '#c2413b', '#13838a', '#8a6d1d', '#566573'];
@@ -116,7 +116,7 @@ function spreadHtml(p, {print = false, index = 0, total = 1, from = 0, to = 0, c
     <div class="sh-side">${print && total > 1 ? `<span class="series">${String(index + 1).padStart(2, '0')} of ${String(total).padStart(2, '0')}</span>` : !print && p.parts > 1 ? `<span class="series">Part ${p.part} of ${p.parts}</span>` : ''}<b class="range">${esc(p.range)}</b></div></header>
    <div class="legend">${cats.map(c => `<span><i style="background:${c.color}"></i>${esc(c.name)}</span>`).join('')}${p.erasView ? `<span>${p.events.length} eras · tap one to read its milestones and notes</span>` : ''}<span class="grow"></span><span class="scale-note">${scaleNote()}</span></div>
    <div class="stage" data-page="${esc(p.id)}"><svg class="lines" aria-hidden="true"></svg><div class="axis"></div>
-    ${p.events.map(unitHtml).join('') || `<p class="empty">${p.overview ? 'No events yet. Tap “+ Event”, or paste a table of dates and titles.' : 'No events fall in this era yet. Check its From and To dates in “Eras & key”.'}</p>`}</div>
+    ${p.events.map(unitHtml).join('') || `<p class="empty">${p.overview ? 'No events yet. Tap “Import” to bring in a spreadsheet, or “+ Event” to add one.' : 'No events fall in this era yet. Check its From and To dates in “Eras & key”.'}</p>`}</div>
    ${foot ? `<footer class="ef"><div class="ef-why">${p.era.why ? `<h3>Why this era matters</h3><p>${esc(p.era.why)}</p>` : ''}</div>
      ${p.era.recall ? `<div class="ef-recall"><h3>Remember</h3><p>${esc(p.era.recall)}</p></div>` : ''}
      ${notes.length || srcs.length ? `<div class="ef-notes">${notes.length ? `<h3>Date notes</h3>${notes.map(n => `<p>${esc(n)}</p>`).join('')}` : ''}${srcs.length ? `<h3>Sources</h3><p>${srcs.map(s => `<b>${esc(s.key)}</b> ${esc(s.text)}`).join(' · ')}</p>` : ''}</div>` : ''}</footer>` : ''}
@@ -232,10 +232,15 @@ function renderDock() {
        <label>Why this era matters<textarea name="era-why" rows="4">${esc(x.why)}</textarea></label><label>Remember <small>(a short recall box)</small><textarea name="era-recall" rows="2">${esc(x.recall)}</textarea></label>
        <label>Notes<textarea name="era-notes" rows="2">${esc(x.notes)}</textarea></label><button type="button" class="danger" data-act="era-del" data-i="${i}">Remove era</button></details>`).join('')}<button type="button" data-act="era-add">+ Era</button></fieldset></form>`;
   } else if (d.kind === 'paste') {
-    dock.innerHTML = `<form class="dk" data-kind="paste"><header><b>Paste a table</b><button type="button" data-act="close">Cancel</button></header>
+    dock.innerHTML = `<form class="dk" data-kind="paste"><header><b>Import</b><button type="button" data-act="close">Cancel</button></header>
+     <label class="pick">Choose a spreadsheet…<input type="file" id="importFile" accept=".xlsx,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden></label>
+     <p class="hint">Excel (.xlsx) or CSV. Every sheet is read by its first row: <b>Date · Title</b> (milestones, with Notes, Points, Category, Source, Era), <b>Era · Period</b> (eras) and <b>Key · Reference</b> (sources). Other sheets are skipped.</p>
+     <div id="importPlan"></div>
+     <h4 class="or">Or paste rows</h4>
      <p class="hint">Copy rows from a spreadsheet or type one event per line. Columns: <b>Date · Title · Points · Category · Source</b>. Separate points with “;”. With a first row naming the columns you can add <b>Notes</b> (free text) and <b>Era</b> (eras are created by name). You can also paste a list of eras (<b>Era · Period · Scope</b>) or a source key (<b>Key · Reference · URL</b>).</p>
      <textarea name="table" rows="12" placeholder="1902&#9;Plumbing trade recognized&#9;Government recognizes the trade; Manila is the model&#9;Institutions&#9;N"></textarea>
      <p class="hint" id="pasteHint"></p><footer><button type="button" class="primary" data-act="paste-add">Add</button></footer></form>`;
+    renderImportPlan();
   }
 }
 function setEvent(id, patch) { const e = model.events.find(x => x.id === id);if (!e) return;Object.assign(e, patch);changed(); }
@@ -255,13 +260,67 @@ document.addEventListener('input', ev => {
     else if (n.startsWith('era-')) { model.eras[+row.dataset.era][n.slice(4)] = v;changed(); }
   } else if (f.dataset.kind === 'paste') { $('#pasteHint').textContent = pasteSummary(readPaste(v)); }
 });
+/* ---------- Importing a whole spreadsheet file ---------- */
+// The workbook reader is TravelIt's: local, size-bounded, no formulas, macros or network.
+const EXCEL_READER = '/partners/travelit/thinkit/afda98f5ced9406d0fe5/js/excel-reader.js';
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function cellText(c, date1904) {
+  if (!c || c.value === null || c.value === undefined) return '';
+  if (typeof c.value === 'number' && /[dmy]/i.test(c.format || '') && !/^\[?h/i.test(c.format)) {
+    const d = new Date(Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : 30) + Math.round(c.value * 864e5));
+    return `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  }
+  return String(c.value).trim();
+}
+const colIndex = letters => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+async function readWorkbookFile(file) {
+  const name = file.name.replace(/\.[^.]+$/, '');
+  if (!/\.xlsx$/i.test(file.name)) return {name, sheets: [{name, ...readPaste(await file.text())}]};
+  const {readExcelWorkbook} = await import(EXCEL_READER);
+  const book = readExcelWorkbook(new Uint8Array(await file.arrayBuffer()));
+  return {name, sheets: book.sheets.map(sh => {
+    const rows = sh.rows.map(r => { const out = [];for (const [col, c] of Object.entries(r.cells)) out[colIndex(col)] = cellText(c, book.date1904);return Array.from(out, v => v || ''); })
+      .filter(r => r.some(Boolean));
+    return {name: sh.name, ...readPaste(rows, {strict: true})};
+  })};
+}
+let pendingImport = null;
+function renderImportPlan() {
+  const box = $('#importPlan');if (!box) return;const imp = pendingImport;if (!imp) { box.innerHTML = '';return; }
+  const what = {events: n => `${n} milestone${n === 1 ? '' : 's'}`, eras: n => `${n} era${n === 1 ? '' : 's'}`, sources: n => `${n} source${n === 1 ? '' : 's'}`};
+  const used = imp.sheets.filter(s => s.kind !== 'other' && s.rows.length), skipped = imp.sheets.filter(s => !used.includes(s));
+  const bad = used.filter(s => s.kind === 'events').flatMap(s => s.rows).filter(r => !parseWhen(r.when).ok).length;
+  box.innerHTML = `<div class="plan"><b>${esc(imp.name)}</b><ul>${used.map(s => `<li><b>${esc(s.name)}</b> · ${what[s.kind](s.rows.length)}</li>`).join('')}</ul>
+   ${skipped.length ? `<p class="hint">Skipped: ${skipped.map(s => esc(s.name)).join(', ')}</p>` : ''}${bad ? `<p class="hint warn">${bad} milestone${bad === 1 ? ' has a date' : 's have dates'} I can’t place; they will show as “No date” until edited.</p>` : ''}
+   ${!used.length ? '<p class="hint warn">No sheet here starts with Date and Title columns.</p>' : model.events.length
+     ? `<footer><button type="button" class="primary" data-act="import-replace">Replace this timeline</button><button type="button" data-act="import-add">Add to it</button></footer>`
+     : `<footer><button type="button" class="primary" data-act="import-add">Import</button></footer>`}</div>`;
+}
+function applyImport(replace) {
+  const imp = pendingImport;if (!imp) return;pendingImport = null;
+  if (replace) { model.events = [];model.eras = [];model.sources = []; }
+  if (!model.events.length) model.categories = [];  // a fresh timeline takes the spreadsheet's own categories
+  const order = {eras: 0, sources: 1, events: 2}, used = imp.sheets.filter(s => s.kind in order && s.rows.length).sort((a, b) => order[a.kind] - order[b.kind]);
+  let added = 0;
+  for (const sh of used) { if (sh.kind === 'events' && !model.categories.length && !sh.rows.some(r => r.category)) model.categories.push({id: uid(), name: 'General', color: PALETTE[0]});
+    if (sh.kind === 'events') added += sh.rows.length;addPaste(sh); }
+  if (!model.categories.length) model.categories.push({id: uid(), name: 'General', color: PALETTE[0]});
+  if (replace || !model.title || /^(timeline|untitled)( \d+)?$/i.test(model.title)) model.title = imp.name.replace(/[_]+/g, ' ').replace(/^thinkit\s+/i, '').trim().slice(0, 200) || model.title;
+  changed(false);ui.dock = null;ui.page = 'all';render();
+  notice(`Imported ${added} milestone${added === 1 ? '' : 's'}${model.eras.length ? ` in ${model.eras.length} eras` : ''}`);
+}
+document.addEventListener('change', async ev => {
+  if (ev.target.id !== 'importFile' || !ev.target.files?.[0]) return;const file = ev.target.files[0];ev.target.value = '';
+  try { notice('Reading ' + file.name + '…');pendingImport = await readWorkbookFile(file);renderImportPlan();notice('Check what will be imported'); }
+  catch (err) { pendingImport = null;renderImportPlan();notice(err.message || 'This file could not be read.', true); }
+});
 document.addEventListener('change', ev => { if (ev.target.closest('form.dk') && ev.target.tagName === 'SELECT') ev.target.dispatchEvent(new Event('input', {bubbles: true})); });
 
 /* ---------- Pasting a table ---------- */
 const splitRows = text => String(text || '').split(/\r?\n/).filter(l => l.trim()).map(l => l.includes('\t') ? l.split('\t') : l.includes('|') ? l.split('|') : csv(l)).map(r => r.map(c => c.trim()));
 /** What a pasted table holds: events, a list of eras (Era · Period · Scope) or a source key (Key · Reference · URL). */
-function readPaste(text) {
-  const rows = splitRows(text), head = (rows[0] || []).map(c => c.toLowerCase()), col = re => head.findIndex(c => re.test(c));
+function readPaste(input, {strict = false} = {}) {
+  const rows = Array.isArray(input) ? input : splitRows(input), head = (rows[0] || []).map(c => c.toLowerCase()), col = re => head.findIndex(c => re.test(c));
   const at = (r, i) => i >= 0 ? (r[i] || '') : '';
   if (col(/^key$/) >= 0 && col(/^(reference|source|name|text)/) >= 0) {
     const k = col(/^key$/), t = col(/^(reference|source|name|text)/), u = col(/^(url|link)/);
@@ -273,7 +332,9 @@ function readPaste(text) {
     return {kind: 'eras', rows: rows.slice(1).map(r => { const range = at(r, when), [from = '', to = ''] = range.split(/\s*[–—]\s*|\s+-\s+|(?<=\d)-(?=\d)/);
       return {title: at(r, e), range, from: parseWhen(from).ok ? from : '', to: parseWhen(to).ok ? to : '', subtitle: at(r, scope), why: at(r, why), recall: at(r, recall), notes: at(r, notes)}; }).filter(r => r.title)};
   }
-  return {kind: 'events', rows: readTable(text)};
+  // A whole workbook is read sheet by sheet: a sheet only counts as events when its first row names a date and a title.
+  if (strict && !(col(/^(date|when|year)/) >= 0 && col(/^(title|event|milestone|what)/) >= 0)) return {kind: 'other', rows: []};
+  return {kind: 'events', rows: readTable(rows)};
 }
 function pasteSummary({kind, rows}) {
   if (!rows.length) return '';
@@ -291,8 +352,8 @@ function addPaste({kind, rows}) {
     changed();return `${rows.length} era${rows.length === 1 ? '' : 's'} set`; }
   addRows(rows);return `Added ${rows.length} event${rows.length === 1 ? '' : 's'}`;
 }
-function readTable(text) {
-  const rows = splitRows(text);
+function readTable(input) {
+  const rows = Array.isArray(input) ? input.slice() : splitRows(input);
   if (!rows.length) return [];
   const names = {when: /^(date|when|year|time)/i, title: /^(title|event|milestone|what)/i, bullets: /^(points|bullets|details|key points)/i, text: /^(notes?|description|text|summary|comment)/i, category: /^(category|type|theme)/i, sources: /^(source|ref)/i, era: /^(era|period)/i};
   let cols = {when: 0, title: 1, bullets: 2, category: 3, sources: 4, era: -1, text: -1};
@@ -325,7 +386,7 @@ document.addEventListener('click', async ev => {
   else if (a === 'add') { const last = pages().find(p => p.id === baseOf(ui.page))?.era;const e = {id: uid(), when: '', note: '', title: '', bullets: [], category: model.categories[0].id, sources: '', era: last?.id || '', order: model.events.length};
     model.events.push(e);ui.dock = {kind: 'event', id: e.id};changed(false);render();setTimeout(() => $('#dock [name=when]')?.focus(), 30); }
   else if (a === 'settings') { ui.dock = {kind: 'settings'};render(); }
-  else if (a === 'paste') { ui.dock = {kind: 'paste'};render();setTimeout(() => $('#dock textarea')?.focus(), 30); }
+  else if (a === 'paste') { ui.dock = {kind: 'paste'};render(); }
   else if (a === 'close') { ui.dock = null;save(true);render(); }
   else if (a === 'delete') { const e = model.events.find(x => x.id === ui.dock?.id);if (e && confirm(`Delete “${e.title || 'this event'}”?`)) { model.events = model.events.filter(x => x !== e);ui.dock = null;changed(false);render(); } }
   else if (a === 'duplicate') { const e = model.events.find(x => x.id === ui.dock?.id);if (e) { const c = {...structuredClone(e), id: uid(), order: model.events.length};model.events.push(c);ui.dock = {kind: 'event', id: c.id};changed(false);render(); } }
@@ -335,6 +396,7 @@ document.addEventListener('click', async ev => {
   else if (a === 'src-del') { model.sources.splice(+el.dataset.i, 1);ui.dock.key = Math.random();changed(false);render(); }
   else if (a === 'era-add') { model.eras.push({id: uid(), title: 'New era', subtitle: '', from: '', to: '', range: '', why: '', recall: '', notes: ''});ui.dock.open = model.eras.length - 1;ui.dock.key = Math.random();changed(false);render(); }
   else if (a === 'era-del') { const [x] = model.eras.splice(+el.dataset.i, 1);for (const e of model.events) if (e.era === x.id) e.era = '';ui.dock.key = Math.random();changed(false);render(); }
+  else if (a === 'import-add' || a === 'import-replace') applyImport(a === 'import-replace');
   else if (a === 'paste-add') { const got = readPaste($('#dock textarea').value);if (!got.rows.length) return notice('Nothing to add yet: paste rows with a date and a title.', true);
     const done = addPaste(got);ui.dock = null;render();notice(done); }
   else if (a === 'print') requestPrint();
