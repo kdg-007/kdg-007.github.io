@@ -176,7 +176,8 @@ async function run(engine){
 
     // iPhone, no signal: quick add a note and two photos to a stop; they are kept on the phone and upload when back online.
     // (WebKit's test browser keeps navigator.onLine true when the network is cut, so uploads are also made to fail, as a dead network would.)
-    await page.setViewportSize({width:390,height:844});await context.setOffline(true);await page.evaluate(()=>{globalThis.__offline=true});
+    // Photos are picked first: WebKit's test browser cannot read local files once its network is cut (a real phone can).
+    await page.setViewportSize({width:390,height:844});
     await page.locator('.tabs a',{hasText:'Today'}).click();await page.locator('.stop').first().waitFor();const before=await page.evaluate(()=>globalThis.__added);
     await page.locator('#fab').click();await page.locator('.qc').waitFor();
     await page.waitForFunction(()=>document.activeElement?.classList.contains('qc-note'),null,{timeout:3000});
@@ -185,6 +186,7 @@ async function run(engine){
     await page.locator('.qc input[data-qc=library]').setInputFiles([{name:'pier1.jpg',mimeType:'image/jpeg',buffer:photo},{name:'pier2.jpg',mimeType:'image/jpeg',buffer:photo}]);
     page.on('console',m=>{if(/photo/i.test(m.text()))console.log('PAGE_CONSOLE',m.type(),m.text())});
     await page.locator('.qc-photos img').nth(1).waitFor({state:'attached'}).catch(async e=>{console.log('QUICK_PICK_STATE',await page.locator('#toast').innerText().catch(()=>'-'),'|',await page.locator('.qc-photos').innerHTML().catch(()=>'-'),'|',JSON.stringify(errors));throw e});assert.equal(await page.locator('.qc-photos img').count(),2);
+    await context.setOffline(true);await page.evaluate(()=>{globalThis.__offline=true});
     await page.locator('.qc [data-act=quick-save]').click();await page.getByText(/Saved to “Boat tour” · 2 photos (waiting to upload|uploading)/).waitFor().catch(async e=>{console.log('QUICK_SAVE_STATE',await page.locator('#toast').innerText().catch(()=>'-'),'|',await page.locator('.qc-status').innerText().catch(()=>'-'),'|',JSON.stringify(errors));throw e});
     assert.equal(await page.locator('#fab .fab-n').innerText(),'2','the button counts photos waiting');
     assert.equal(await page.evaluate(()=>globalThis.__added),before,'nothing uploads offline');

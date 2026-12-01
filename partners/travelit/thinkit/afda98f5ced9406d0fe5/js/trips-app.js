@@ -105,7 +105,7 @@ async function saveQuick(t){
   try{
     if(text){const stamp=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:t.timezone||'Asia/Manila'}).format(new Date());
       await saveStop(t,{...s,notes:(s.notes?s.notes.replace(/\s+$/,'')+'\n':'')+stamp+' '+text})}
-    for(const f of quickFiles)await outPut({id:crypto.randomUUID(),tripId:t.id,stopId:id,name:f.file.name,blob:f.blob,type:f.file.type,createdAt:Date.now()});
+    for(const f of quickFiles)await outPut({id:crypto.randomUUID(),tripId:t.id,stopId:id,name:f.file.name,bytes:f.bytes,blob:f.blob,type:f.file.type,createdAt:Date.now()});
     quickFiles.forEach(f=>URL.revokeObjectURL(f.url));const n=quickFiles.length;quickFiles=[];
     await load();notifyHost('travelit-workspace-change');document.querySelector('.qc')?.remove();render();
     toast(`Saved to “${s.title}”${n?` · ${n} photo${n===1?'':'s'} ${navigator.onLine===false||!bridge()?.addFile?'waiting to upload':'uploading'}`:''}`);
@@ -125,7 +125,7 @@ async function readBytes(f){
 document.addEventListener('change',async e=>{const k=e.target.dataset?.qc;if(!k)return;const input=e.target,files=[...(input.files||[])];
   // Read each photo right away: Safari can let go of a picked file once the picker is reset.
   for(const f of files)if(/^image\//.test(f.type)||/\.(jpe?g|png|heic|heif|webp)$/i.test(f.name)){
-    try{const bytes=await readBytes(f),blob=new Blob([bytes],{type:f.type||'image/jpeg'});quickFiles.push({file:{name:f.name||'Photo.jpg',type:blob.type},blob,url:URL.createObjectURL(blob)})}
+    try{const bytes=await readBytes(f),blob=new Blob([bytes],{type:f.type||'image/jpeg'});quickFiles.push({file:{name:f.name||'Photo.jpg',type:blob.type},bytes,blob,url:URL.createObjectURL(blob)})}
     catch(err){console.warn('TravelIt could not read a picked photo:',err?.name,err?.message);toast('That photo could not be read. Try choosing it again.',true)}}
   input.value='';quickPreview()});
 
@@ -133,7 +133,7 @@ document.addEventListener('change',async e=>{const k=e.target.dataset?.qc;if(!k)
 const outDb=new Promise(ok=>{try{const r=indexedDB.open('travelit-outbox',1);r.onupgradeneeded=()=>r.result.createObjectStore('items',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>ok(null)}catch{ok(null)}});
 const outTx=async(mode,fn)=>{const db=await outDb;if(!db)throw Error('This browser cannot keep photos offline.');return new Promise((ok,no)=>{const tx=db.transaction('items',mode),st=tx.objectStore('items');let out;Promise.resolve(fn(st)).then(v=>out=v);tx.oncomplete=()=>ok(out);tx.onerror=tx.onabort=()=>no(tx.error||Error('Could not save on this device.'))})};
 const outAll=()=>outTx('readonly',st=>new Promise(ok=>{const r=st.getAll();r.onsuccess=()=>ok(r.result||[])})).then(list=>list.map(x=>({...x,blob:x.blob||new Blob([x.bytes],{type:x.type||'image/jpeg'})}))).catch(()=>[]);
-const outPut=async item=>{const {blob,...rest}=item;const bytes=item.bytes||await blob.arrayBuffer();return outTx('readwrite',st=>{st.put({...rest,bytes,type:item.type||blob?.type||'image/jpeg'})})};
+const outPut=async item=>{const {blob,...rest}=item;const bytes=item.bytes||await readBytes(blob);return outTx('readwrite',st=>{st.put({...rest,bytes,type:item.type||blob?.type||'image/jpeg'})})};
 const outDel=id=>outTx('readwrite',st=>{st.delete(id)});
 const outUrls=new Map();
 const pendingFor=id=>(state.outbox||[]).filter(x=>x.stopId===id).map(x=>{if(!outUrls.has(x.id))outUrls.set(x.id,URL.createObjectURL(x.blob));return{...x,url:outUrls.get(x.id)}});
