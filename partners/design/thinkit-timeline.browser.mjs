@@ -56,11 +56,16 @@ async function checkWorkspace(browser){
   await tl.locator('#status').getByText('Ready').waitFor();
   assert.match(await shell.locator('#diActiveMode').textContent(),/Timeline/);
   // Paste a table: dates as people write them, points split on ";", categories created by name.
-  await tl.getByRole('button',{name:'Paste table'}).click();
+  await tl.getByRole('button',{name:'Import',exact:true}).click();
   await tl.locator('#dock textarea').fill(TABLE);
   await tl.locator('#pasteHint').getByText('10 events found · all with readable dates').waitFor();
-  await tl.getByRole('button',{name:'Add events'}).click();
+  await tl.getByRole('button',{name:'Add',exact:true}).click();
   await tl.locator('#status').getByText('Added 10 events').waitFor();
+  // A source key pasted as its own table fills the key used in the era footers.
+  await tl.getByRole('button',{name:'Import',exact:true}).click();
+  await tl.locator('#dock textarea').fill('Key\tReference\tURL\nA\tA history of bicycles\thttps://example.org/a');
+  await tl.locator('#pasteHint').getByText('Source key: 1 source found (A)').waitFor();
+  await tl.getByRole('button',{name:'Add',exact:true}).click();
   assert.equal(await tl.locator('.spread .unit').count(),10);
   assert.match(await tl.locator('.unit',{hasText:'Pedal velocipede'}).first().textContent(),/Early 1860s\*[\s\S]*Pedal velocipede[\s\S]*Cranks on the front wheel/);
   // Eras become their own pages, side by side.
@@ -101,7 +106,8 @@ async function checkWorkspace(browser){
   await rover.locator('.u-para p').nth(1).getByText('It set the shape bicycles still have.').waitFor();
   assert.ok(await rover.locator('.u-para').isVisible()&&await rover.locator('.u-notes').isVisible(),'free-text notes and points both show in full');
   await tl.getByRole('button',{name:'Done'}).click();await tl.locator('#status').getByText('Saved in the project').waitFor();
-  assert.match(await tl.locator('.spread').nth(1).locator('.ef').innerText(),/c\. 1885\*: Several makers claim the first/);
+  assert.match(await tl.locator('.spread .ef').first().innerText(),/c\. 1885\*: Several makers claim the first/);
+  assert.match(await tl.locator('.spread .ef').first().innerText(),/A history of bicycles — https:\/\/example\.org\/a/);
   // Saved in the project: export, save and reopen.
   const exported=page.waitForEvent('download');
   await shell.locator('#diMenuTabs [data-tab=File]').click();await shell.locator('#diMenuPopup [data-dcmd="file.saveCopy"]').click();
@@ -140,10 +146,40 @@ async function checkPrint(browser,project){
  }finally{await context.close();}
 }
 
+// Importing a whole .xlsx: each sheet is recognised by its first row, eras and sources come in with the milestones,
+// BCE dates are ordered before CE ones, and sheets of other kinds are skipped.
+async function checkImport(browser){
+ const file=join(temp,'Architecture_Timeline.xlsx');execFileSync('python3',['partners/design/thinkit-timeline-fixture.py',file]);
+ const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
+ try{
+  const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.goto(origin+'/thinkit/ae77075fb58b3483a94b/timeline.html');
+  await page.evaluate(()=>{window.thinkItAcceptTimelineEdit=(w,m)=>{window.saved=m.model;return true;};
+   window.postMessage({channel:'thinkit-timeline-v1',type:'load',session:'s',pageId:'p',title:'Timeline 1',model:null},location.origin);});
+  await page.locator('#status').getByText('Ready').waitFor();
+  await page.getByRole('button',{name:'Import',exact:true}).click();
+  await page.locator('#importFile').setInputFiles(file);
+  const plan=page.locator('#importPlan');await plan.getByText('5 milestones').waitFor();
+  assert.match(await plan.innerText(),/Milestones · 5 milestones[\s\S]*Eras · 2 eras[\s\S]*Source key · 2 sources[\s\S]*Skipped: Import instructions/);
+  await plan.getByRole('button',{name:'Import',exact:true}).click();
+  await page.locator('#status').getByText('Imported 5 milestones in 2 eras').waitFor();
+  assert.deepEqual(await page.locator('#pages button').allTextContents(),['All','Ancient','Modern']);
+  const ancient=page.locator('.spread[data-page]').nth(1);
+  assert.deepEqual(await ancient.locator('.u-title').allTextContents(),['Great Pyramid','Parthenon','Pantheon']);
+  assert.match(await ancient.innerText(),/Stone and concrete\.[\s\S]*3000 BCE–500 CE/);
+  assert.match(await page.locator('.spread .ef').first().innerText(),/Ancient buildings index — https:\/\/example\.org\/a/);
+  await page.waitForTimeout(600);
+  assert.equal(await page.evaluate(()=>window.saved.title),'Architecture Timeline');
+  assert.equal(await page.evaluate(()=>window.saved.events.find(e=>e.title==='Eiffel Tower').when),'1889');
+  assert.deepEqual(await page.evaluate(()=>window.saved.categories.map(c=>c.name)),['Monuments','Temples']);
+  assert.deepEqual(errors,[]);
+ }finally{await context.close();}
+}
+
 try{
  for(const engine of process.env.STABILITY_CHROMIUM_ONLY?[chromium]:[chromium,webkit]){
   const browser=await engine.launch({headless:true});
-  try{const project=await checkWorkspace(browser);await checkPrint(browser,project);console.log('THINKIT_TIMELINE_PASTE_ERAS_SCALES_SAVE_AND_A3_PRINT_'+engine.name().toUpperCase()+'_PASS');}
+  try{await checkImport(browser);const project=await checkWorkspace(browser);await checkPrint(browser,project);console.log('THINKIT_TIMELINE_PASTE_ERAS_SCALES_SAVE_AND_A3_PRINT_'+engine.name().toUpperCase()+'_PASS');}
   finally{await browser.close();}
  }
 }finally{await new Promise(ok=>server.close(ok));rmSync(temp,{recursive:true,force:true});}
