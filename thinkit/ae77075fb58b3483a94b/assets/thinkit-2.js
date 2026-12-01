@@ -1753,9 +1753,12 @@ function diProjectSameValues(raw,current){
  return keys.length===Object.keys(current).length&&keys.every(key=>
   Object.prototype.hasOwnProperty.call(current,key)&&JSON.stringify(before[key])===JSON.stringify(current[key]));
 }
+// KeepIt's own open/sync calls wait for a project change in progress, so they never interleave with its
+// verified write (which would otherwise flag a save conflict and stop further saving).
+let diProjectSwitchSettled=Promise.resolve(),diProjectSwitchRelease=()=>{};
 async function diCommitProjectSwitch(incoming,reason){
  if(diProjectSwitchBusy){toast('A project change is already in progress.');return false;}
- diProjectSwitchBusy=true;
+ diProjectSwitchBusy=true;diProjectSwitchSettled=new Promise(done=>{diProjectSwitchRelease=done;});
  let switchCommitStarted=false;
  try{
   const checkedIncoming=validatedSnapshot(JSON.stringify(incoming));
@@ -1829,7 +1832,7 @@ async function diCommitProjectSwitch(incoming,reason){
   if(switchCommitStarted){diSaveConflict=true;setSaveState('error','Project switch not verified · Export JSON');}
   console.error('Project switch aborted',err);toast('Project switch blocked: '+String(err?.message||err||'Storage unavailable'));
   if(!diSaveConflict&&doc){clearTimeout(saveTimer);saveTimer=setTimeout(persist,350);}return false;}
- finally{diProjectSwitchBusy=false;}
+ finally{diProjectSwitchBusy=false;diProjectSwitchRelease();}
 }
 function diRequestProjectSwitch(incoming,reason,{confirm=true}={}){
  if(storageMode==='pending')return diStorageReady.then(()=>diRequestProjectSwitch(incoming,reason,{confirm}));
@@ -2940,6 +2943,7 @@ async function diExitCanvasMode(){
 }
 
 async function captureKeepItProject({opening=false}={}){
+ await diProjectSwitchSettled;
  if(!projectIsReady||!doc||!['indexeddb','localstorage'].includes(storageMode))throw Error('ThinkIt local storage is still opening.');
  if(editing||activeModal)throw Error('Finish the open ThinkIt edit before opening or syncing a file.');
  const empty=!$('diStartScreen').hidden&&!diHasSavedProject;
@@ -3448,7 +3452,7 @@ window.keepItAppFiles=Object.freeze({syncStatus(message){
  label.textContent=message;
 },capture:captureKeepItProject,async open(payload,expected){
  const incoming=validateDocument(JSON.parse(payload));incoming.version=3;
- await saveQueue;
+ await diProjectSwitchSettled;await saveQueue;
  if(editing||activeModal||JSON.stringify(doc)!==expected||diSaveConflict)throw Error('The local ThinkIt project changed. Review it before switching files.');
  const serial=JSON.stringify(incoming);
  if(storageMode==='indexeddb')await dbWrite(serial,{manual:true});

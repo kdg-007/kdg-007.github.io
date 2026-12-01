@@ -10,7 +10,10 @@ const PALETTE = ['#2f5fb3', '#2e8a5b', '#c0661c', '#7a4fb0', '#c2413b', '#13838a
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const uid = () => (crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36));
-const clip = (v, n) => String(v ?? '').slice(0, n);
+// Limits are generous and only ever raised: a saved timeline must never lose words when a later version opens it.
+// When an import goes past one, it says so rather than cutting quietly.
+const L = {events: 3000, bullets: 40, bullet: 1000, text: 20000, title: 500, when: 120, note: 2000, eras: 200, categories: 100, sources: 300, source: 2000, why: 8000, recall: 4000, notes: 8000};
+const clip = (v, n) => { const t = String(v ?? '');if (t.length > n) clip.cut++;return t.slice(0, n); };clip.cut = 0;
 
 let model = blank(), pageId = null, session = null, ready = false, sendTimer = null, layoutTimer = null;
 const ui = {page: 'all', dock: null};
@@ -24,14 +27,14 @@ function blank() {
 export function normalize(input) {
   const m = input && input.format === 'thinkit-timeline' && input.version === 1 ? input : blank();
   const color = c => /^#[0-9a-f]{6}$/i.test(c) ? c : PALETTE[0];
-  const out = {format: 'thinkit-timeline', version: 1, title: clip(m.title, 200), subtitle: clip(m.subtitle, 300), series: clip(m.series, 200), footer: clip(m.footer, 300),
+  const out = {format: 'thinkit-timeline', version: 1, title: clip(m.title, L.title), subtitle: clip(m.subtitle, 1000), series: clip(m.series, L.title), footer: clip(m.footer, 300),
     scale: ['even', 'true', 'compressed'].includes(m.scale) ? m.scale : 'even', squeeze: Math.min(8, Math.max(1.5, +m.squeeze || 3)),
-    categories: (Array.isArray(m.categories) ? m.categories : []).slice(0, 30).map(c => ({id: clip(c.id || uid(), 64), name: clip(c.name, 80), color: color(c.color)})),
-    sources: (Array.isArray(m.sources) ? m.sources : []).slice(0, 60).map(s => ({key: clip(s.key, 12), text: clip(s.text, 600)})),
-    eras: (Array.isArray(m.eras) ? m.eras : []).slice(0, 40).map(e => ({id: clip(e.id || uid(), 64), title: clip(e.title, 200), subtitle: clip(e.subtitle, 300), from: clip(e.from, 80), to: clip(e.to, 80),
-      range: clip(e.range, 80), why: clip(e.why, 4000), recall: clip(e.recall, 1500), notes: clip(e.notes, 3000)})),
-    events: (Array.isArray(m.events) ? m.events : []).slice(0, 600).map((e, i) => ({id: clip(e.id || uid(), 64), when: clip(e.when, 80), note: clip(e.note, 600), title: clip(e.title, 200), text: clip(e.text, 3000),
-      bullets: (Array.isArray(e.bullets) ? e.bullets : []).slice(0, 12).map(b => clip(b, 400)), category: clip(e.category, 64), sources: clip(e.sources, 40), era: clip(e.era, 64), order: Number.isFinite(+e.order) ? +e.order : i}))};
+    categories: (Array.isArray(m.categories) ? m.categories : []).slice(0, L.categories).map(c => ({id: clip(c.id || uid(), 64), name: clip(c.name, 120), color: color(c.color)})),
+    sources: (Array.isArray(m.sources) ? m.sources : []).slice(0, L.sources).map(s => ({key: clip(s.key, 24), text: clip(s.text, L.source)})),
+    eras: (Array.isArray(m.eras) ? m.eras : []).slice(0, L.eras).map(e => ({id: clip(e.id || uid(), 64), title: clip(e.title, L.title), subtitle: clip(e.subtitle, 1000), from: clip(e.from, 80), to: clip(e.to, 80),
+      range: clip(e.range, L.when), why: clip(e.why, L.why), recall: clip(e.recall, L.recall), notes: clip(e.notes, L.notes)})),
+    events: (Array.isArray(m.events) ? m.events : []).slice(0, L.events).map((e, i) => ({id: clip(e.id || uid(), 64), when: clip(e.when, L.when), note: clip(e.note, L.note), title: clip(e.title, L.title), text: clip(e.text, 3000),
+      bullets: (Array.isArray(e.bullets) ? e.bullets : []).slice(0, L.bullets).map(b => clip(b, L.bullet)), category: clip(e.category, 64), sources: clip(e.sources, 40), era: clip(e.era, 64), order: Number.isFinite(+e.order) ? +e.order : i}))};
   if (!out.categories.length) out.categories = blank().categories;
   return out;
 }
@@ -313,7 +316,7 @@ document.addEventListener('input', ev => {
   const f = ev.target.closest('form.dk');if (!f) return;const n = ev.target.name, v = ev.target.value;
   if (f.dataset.kind === 'event') {
     if (n === 'when') $('#whenHint').textContent = describeWhen(parseWhen(v));
-    if (n === 'bullets') setEvent(f.dataset.id, {bullets: v.split('\n').map(s => s.replace(/^\s*[•\-–*]\s*/, '').trimEnd()).slice(0, 12)});
+    if (n === 'bullets') setEvent(f.dataset.id, {bullets: v.split('\n').map(s => s.replace(/^\s*[•\-–*]\s*/, '').trimEnd()).slice(0, L.bullets)});
     else if (['when', 'title', 'text', 'sources', 'note', 'category', 'era'].includes(n)) setEvent(f.dataset.id, {[n]: v});
   } else if (f.dataset.kind === 'settings') {
     const row = ev.target.closest('[data-cat],[data-src],[data-era]');
@@ -359,8 +362,10 @@ function renderImportPlan() {
      ? `<footer><button type="button" class="primary" data-act="import-replace">Replace this timeline</button><button type="button" data-act="import-add">Add to it</button></footer>`
      : `<footer><button type="button" class="primary" data-act="import-add">Import</button></footer>`}</div>`;
 }
+// Said out loud, never silent: rows past the page limit, or text longer than a field holds.
+const cutNote = () => (skipped ? ` · ${skipped} row${skipped === 1 ? '' : 's'} not added: a timeline holds up to ${L.events} milestones` : '') + (clip.cut ? ` · ${clip.cut} long entr${clip.cut === 1 ? 'y was' : 'ies were'} shortened` : '');
 function applyImport(replace) {
-  const imp = pendingImport;if (!imp) return;pendingImport = null;
+  const imp = pendingImport;if (!imp) return;pendingImport = null;clip.cut = 0;skipped = 0;
   if (replace) { model.events = [];model.eras = [];model.sources = []; }
   if (!model.events.length) model.categories = [];  // a fresh timeline takes the spreadsheet's own categories
   const order = {eras: 0, sources: 1, events: 2}, used = imp.sheets.filter(s => s.kind in order && s.rows.length).sort((a, b) => order[a.kind] - order[b.kind]);
@@ -370,7 +375,7 @@ function applyImport(replace) {
   if (!model.categories.length) model.categories.push({id: uid(), name: 'General', color: PALETTE[0]});
   if (replace || !model.title || /^(timeline|untitled)( \d+)?$/i.test(model.title)) model.title = imp.name.replace(/[_]+/g, ' ').replace(/^thinkit\s+/i, '').trim().slice(0, 200) || model.title;
   changed(false);ui.dock = null;ui.page = 'all';render();
-  notice(`Imported ${added} milestone${added === 1 ? '' : 's'}${model.eras.length ? ` in ${model.eras.length} eras` : ''}`);
+  notice(`Imported ${added - skipped} milestone${added - skipped === 1 ? '' : 's'}${model.eras.length ? ` in ${model.eras.length} eras` : ''}${cutNote()}`, !!(skipped || clip.cut));
 }
 document.addEventListener('change', async ev => {
   if (ev.target.id !== 'importFile' || !ev.target.files?.[0]) return;const file = ev.target.files[0];ev.target.value = '';
@@ -408,10 +413,10 @@ function pasteSummary({kind, rows}) {
 }
 function addPaste({kind, rows}) {
   if (kind === 'sources') { for (const r of rows) { const old = model.sources.find(x => x.key.toLowerCase() === r.key.toLowerCase());
-    if (old) old.text = clip(r.text, 600);else model.sources.push({key: clip(r.key, 12), text: clip(r.text, 600)}); } changed();return `${rows.length} source${rows.length === 1 ? '' : 's'} in the key`; }
+    if (old) old.text = clip(r.text, L.source);else model.sources.push({key: clip(r.key, 24), text: clip(r.text, L.source)}); } changed();return `${rows.length} source${rows.length === 1 ? '' : 's'} in the key`; }
   if (kind === 'eras') { for (const r of rows) { let era = model.eras.find(x => x.title.toLowerCase() === r.title.toLowerCase());
-    if (!era) { era = {id: uid(), title: clip(r.title, 200), subtitle: '', from: '', to: '', range: '', why: '', recall: '', notes: ''};model.eras.push(era); }
-    for (const k of ['subtitle', 'from', 'to', 'range', 'why', 'recall', 'notes']) if (r[k]) era[k] = clip(r[k], {why: 4000, recall: 1500, notes: 3000, subtitle: 300}[k] || 80); }
+    if (!era) { era = {id: uid(), title: clip(r.title, L.title), subtitle: '', from: '', to: '', range: '', why: '', recall: '', notes: ''};model.eras.push(era); }
+    for (const k of ['subtitle', 'from', 'to', 'range', 'why', 'recall', 'notes']) if (r[k]) era[k] = clip(r[k], {why: L.why, recall: L.recall, notes: L.notes, subtitle: 1000}[k] || L.when); }
     changed();return `${rows.length} era${rows.length === 1 ? '' : 's'} set`; }
   addRows(rows);return `Added ${rows.length} event${rows.length === 1 ? '' : 's'}`;
 }
@@ -427,13 +432,15 @@ function readTable(input) {
   return rows.map(r => ({when: at(r, 'when'), title: at(r, 'title'), text: at(r, 'text'), bullets: at(r, 'bullets').split(/\s*[;•]\s*/).filter(Boolean), category: at(r, 'category'), sources: at(r, 'sources'), era: at(r, 'era')})).filter(r => r.when || r.title).slice(0, 600);
 }
 function csv(line) { const out = [];let cur = '', q = false;for (const ch of line) { if (ch === '"') q = !q;else if (ch === ',' && !q) { out.push(cur);cur = ''; } else cur += ch; }out.push(cur);return out; }
+let skipped = 0;
 function addRows(rows) {
   for (const r of rows) {
+    if (model.events.length >= L.events) { skipped++;continue; }
     let c = model.categories.find(x => x.name.toLowerCase() === r.category.toLowerCase());
     if (!c && r.category) { c = {id: uid(), name: clip(r.category, 80), color: PALETTE[model.categories.length % PALETTE.length]};model.categories.push(c); }
     let era = r.era && model.eras.find(x => x.title.toLowerCase() === r.era.toLowerCase());
-    if (r.era && !era) { era = {id: uid(), title: clip(r.era, 200), subtitle: '', from: '', to: '', range: '', why: '', recall: '', notes: ''};model.eras.push(era); }
-    model.events.push({id: uid(), when: clip(r.when, 80), note: '', title: clip(r.title, 200), text: clip(r.text, 3000), bullets: r.bullets.slice(0, 12).map(b => clip(b, 400)), category: (c || model.categories[0]).id, sources: clip(r.sources, 40), era: era?.id || '', order: model.events.length});
+    if (r.era && !era) { era = {id: uid(), title: clip(r.era, L.title), subtitle: '', from: '', to: '', range: '', why: '', recall: '', notes: ''};model.eras.push(era); }
+    model.events.push({id: uid(), when: clip(r.when, L.when), note: '', title: clip(r.title, L.title), text: clip(r.text, L.text), bullets: r.bullets.slice(0, L.bullets).map(b => clip(b, L.bullet)), category: (c || model.categories[0]).id, sources: clip(r.sources, 40), era: era?.id || '', order: model.events.length});
   }
   changed();
 }
@@ -462,7 +469,7 @@ document.addEventListener('click', async ev => {
   else if (a === 'era-del') { const [x] = model.eras.splice(+el.dataset.i, 1);for (const e of model.events) if (e.era === x.id) e.era = '';ui.dock.key = Math.random();changed(false);render(); }
   else if (a === 'import-add' || a === 'import-replace') applyImport(a === 'import-replace');
   else if (a === 'paste-add') { const got = readPaste($('#dock textarea').value);if (!got.rows.length) return notice('Nothing to add yet: paste rows with a date and a title.', true);
-    const done = addPaste(got);ui.dock = null;render();notice(done); }
+    clip.cut = 0;skipped = 0;const done = addPaste(got);ui.dock = null;render();notice(done + cutNote(), !!(skipped || clip.cut)); }
   else if (a === 'print') requestPrint();
 });
 document.addEventListener('keydown', ev => {

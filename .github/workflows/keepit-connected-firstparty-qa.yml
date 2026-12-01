@@ -262,6 +262,8 @@ jobs:
         run: node partners/design/thinkit-business-model.browser.mjs
       - name: Verify ThinkIt Timeline pages, scales, eras and A3 print in Chromium and WebKit
         run: node partners/design/thinkit-timeline.browser.mjs
+      - name: Verify saved work from earlier versions still opens intact (ThinkIt, TravelIt, LiveIt) in Chromium and WebKit
+        run: node partners/connected/saved-work-survives.browser.mjs
       - name: Verify committed TravelIt startup bundle matches source
         shell: bash
         run: |

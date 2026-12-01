@@ -1,0 +1,83 @@
+{
+ "databases": {
+  "ThinkIt_v094": {
+   "version": 1,
+   "stores": [
+    "documents"
+   ]
+  },
+  "keepit-owner-device-v1": {
+   "version": 20,
+   "stores": [
+    "items",
+    "originals",
+    "state"
+   ]
+  },
+  "keepit-owner-note-workspace-v1": {
+   "version": 20,
+   "stores": [
+    "assets",
+    "drafts",
+    "operations",
+    "thinkitLinks"
+   ]
+  },
+  "keepit-owner-upload-queue-v1": {
+   "version": 10,
+   "stores": [
+    "jobs"
+   ]
+  },
+  "liveit_alpha_local_v1": {
+   "version": 2,
+   "stores": [
+    "audit",
+    "drafts",
+    "integration_bindings",
+    "meta",
+    "note_association_ops",
+    "note_associations",
+    "operations",
+    "outbox",
+    "projection_receipts",
+    "projection_records",
+    "projection_tombstones",
+    "records",
+    "spaces"
+   ]
+  },
+  "travelit-foundation": {
+   "version": 5,
+   "stores": [
+    "atlasRegions",
+    "atlasTiles",
+    "mapPacks",
+    "outbox",
+    "records",
+    "recovery",
+    "settings"
+   ]
+  },
+  "travelit-outbox": {
+   "version": 1,
+   "stores": [
+    "items"
+   ]
+  },
+  "travelit-thumbs": {
+   "version": 1,
+   "stores": [
+    "thumbs"
+   ]
+  }
+ },
+ "names_in_code": [
+  "ThinkIt_v094_document",
+  "ThinkIt_v094_previous",
+  "ThinkIt_v094_shadow",
+  "keepit-app-file-binding-v1:",
+  "keepit-app-file-copies-v1",
+  "pm_project_"
+ ]
+}
