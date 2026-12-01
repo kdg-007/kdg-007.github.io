@@ -15,6 +15,7 @@ import {normalizeExpense,EXPENSE_CATEGORIES} from './trip-costs.js';
 import {readTripWorkbook} from './trip-workbook-import.js';
 import {ownedTravelItHooks} from './owned-keepit-hooks.js';
 import {prepareOfflineShell} from './offline-shell.js';
+import {placeSpread,leaderPaths,lightItem} from '/partners/design/spread-layout.js?v=1';
 /* Follow the suite's Appearance choice (Light, Dark or Automatic); other schemes read as Light. */
 const followAppearance=()=>{let v='light';try{v=localStorage.getItem('app_appearance_v2')||'light'}catch{}
   document.documentElement.style.colorScheme=v==='auto'?'light dark':['dark','midnight','forest'].includes(v)?'dark':'light'};
@@ -410,49 +411,22 @@ function layoutCanvas(root=document){
     const t0=+stage.dataset.t0,t1=+stage.dataset.t1,pad=14,x=m=>pad+(Math.max(t0,Math.min(t1,m))-t0)/(t1-t0)*(W-2*pad);
     // The day fills what is left of the screen below the headers.
     stage.style.minHeight='';const H=Math.max(480,Math.floor(innerHeight-(stage.getBoundingClientRect().top+scrollY)-10));stage.style.height=H+'px';const band=48,gap=14;
-    let best=null;
     // Pictures beside the words in a column when there is height to spare, in a row when the day is busy.
-    for(const [sc,mode] of [[1.15,'col'],[1.05,'col'],[1,'row'],[0.94,'row'],[0.87,'row'],[0.8,'row'],[0.74,'row'],[0.68,'row']]){
-      stage.style.setProperty('--s',sc);stage.dataset.media=mode;
-      const dims=units.map(u=>{u.style.left='0px';u.style.top='0px';u.style.width='';u.style.height='';return{u,w:u.offsetWidth,h:u.offsetHeight,a:x(+u.dataset.start)}});
-      const placed=[[],[]],out=[];let prevSide=1;
-      for(const d of dims){let pick=null;
-        for(const side of [0,1]){const step=24,pref=Math.min(Math.max(pad,d.a-28),W-pad-d.w);
-          for(let k=0;k<=Math.ceil(d.w*0.9/step);k++)for(const dir of k?[1,-1]:[1]){const xx=Math.min(Math.max(pad,pref+dir*k*step),W-pad-d.w);
-            if(d.a<xx-d.w*0.15||d.a>xx+d.w)continue;
-            // Lowest distance from the time line where this fits.
-            let y=0;const hits=placed[side].filter(r=>r.x<xx+d.w+gap&&r.x+r.w+gap>xx).sort((p,q)=>p.y-q.y);
-            for(const r of hits)if(y+d.h+gap>r.y&&y<r.y+r.h+gap)y=r.y+r.h+gap;
-            const cost=y+Math.abs(xx-pref)*0.35+(side===prevSide?18:0);
-            if(!pick||cost<pick.cost)pick={side,x:xx,y,cost}}}
-        prevSide=pick.side;placed[pick.side].push({x:pick.x,y:pick.y,w:d.w,h:d.h});out.push({...d,...pick})}
-      const ext=[0,1].map(sd=>Math.max(0,...out.filter(o=>o.side===sd).map(o=>o.y+o.h)));
-      const need=ext[0]+ext[1]+band+2*gap+2*pad;
-      best={sc,mode,out,ext,need};if(need<=H)break;
-    }
-    stage.style.setProperty('--s',best.sc);stage.dataset.media=best.mode;
-    const HH=Math.max(H,best.need);if(HH>H)stage.style.minHeight=HH+'px';
-    // Centre the whole arrangement; the time line sits between the two halves.
-    const free=HH-best.need,mid=pad+free/2+best.ext[0]+gap+band/2;
+    const plan=placeSpread({W,H,units,anchor:u=>x(+u.dataset.start),steps:[[1.15,'col'],[1.05,'col'],[1,'row'],[0.94,'row'],[0.87,'row'],[0.8,'row'],[0.74,'row'],[0.68,'row']],
+      apply:(sc,mode)=>{stage.style.setProperty('--s',sc);stage.dataset.media=mode},pad,band,gap});
+    const HH=plan.HH,mid=plan.mid;if(HH>H)stage.style.minHeight=HH+'px';
     const ax=stage.querySelector('.dayc-axis');ax.style.top=(mid-band/2)+'px';
     const step=[1,2,3,4].find(h=>(W-2*pad)/((t1-t0)/60)*h>=60)||4;let axis='<div class="dca-line"></div>';
     for(let m=t0;m<=t1;m+=step*60)axis+=`<span class="dca-tick${m===t0?' first':m+step*60>t1?' last':''}" style="left:${x(m)}px">${hhmm(m)}</span>`;
     for(const u of units)axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${x(+u.dataset.start)}px;width:${Math.max(5,x(+u.dataset.end)-x(+u.dataset.start)-2)}px;background:${u.style.getPropertyValue('--c')}"></button>`;
     if(stage.dataset.now)axis+=`<i class="dca-now" style="left:${x(+stage.dataset.now)}px"></i>`;
     ax.innerHTML=axis;
-    let lines='';
-    for(const o of best.out){const top=o.side?mid+band/2+gap+o.y:mid-band/2-gap-o.y-o.h;
-      Object.assign(o.u.style,{left:o.x+'px',top:top+'px'});o.u.dataset.side=o.side?'below':'above';
-      const c=o.u.style.getPropertyValue('--c'),y0=o.side?mid+band/2-6:mid-band/2+6,edge=o.side?top:top+o.h,inside=o.a>=o.x+6&&o.a<=o.x+Math.min(o.w,o.u.querySelector('.u-text').offsetWidth)-6;
-      const elbow=o.side?edge-8:edge+8,bx=o.x+14;
-      lines+=`<path data-id="${o.u.dataset.id}" d="M${o.a} ${y0} V${inside?edge:elbow}${inside?'':` H${bx} V${edge}`}" stroke="${c}"/><circle data-id="${o.u.dataset.id}" cx="${o.a}" cy="${y0}" r="3.5" fill="${c}"/>`;
-    }
+    const lines=leaderPaths(plan,{textWidth:u=>u.querySelector('.u-text').offsetWidth});
     const svg=stage.querySelector('.dayc-lines');svg.setAttribute('viewBox',`0 0 ${W} ${HH}`);svg.innerHTML=lines;
   }
 }
 /* Pencil hover (or a tap on the time line) lights one stop: its words, pictures, links and leader line; the rest fade back. */
-function lightStop(stage,id){if(!stage)return;stage.classList.toggle('lit',!!id);
-  for(const n of stage.querySelectorAll('.unit,[data-id].dca-seg,.dayc-lines [data-id]'))n.classList.toggle('on',!!id&&n.dataset.id===id)}
+function lightStop(stage,id){lightItem(stage,id,'.unit,[data-id].dca-seg,.dayc-lines [data-id]')}
 document.addEventListener('pointerover',e=>{if(e.pointerType==='touch')return;const u=e.target.closest?.('.dayc-stage .unit,.dayc-stage .dca-seg');const st=e.target.closest?.('.dayc-stage');
   if(st)lightStop(st,u?.dataset.id||null)});
 document.addEventListener('pointerleave',e=>{if(e.target.classList?.contains('dayc-stage'))lightStop(e.target,null)},true);

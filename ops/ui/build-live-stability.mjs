@@ -76,7 +76,7 @@ html=html.replaceAll(proof.entry,'/'+paths.entry).replaceAll('//assets/','/asset
 writeFileSync('partners/connected/index.html',html);
 proof.entry='/'+paths.entry;
 for(const path of Object.values(paths))proof.files[path]=createHash('sha256').update(readFileSync(path)).digest('hex');
-for(const path of ['partners/connected/connected-nav.js','partners/connected/connected-nav.css','partners/connected/offline-originals-ui.mjs','partners/design/app-appearance.js','partners/design/app-appearance.css'])proof.files[path]=createHash('sha256').update(readFileSync(path)).digest('hex');
+for(const path of ['partners/connected/connected-nav.js','partners/connected/connected-nav.css','partners/design/spread-layout.js','thinkit/ae77075fb58b3483a94b/timeline.html','thinkit/ae77075fb58b3483a94b/assets/timeline.js','thinkit/ae77075fb58b3483a94b/assets/timeline.css','thinkit/ae77075fb58b3483a94b/assets/timeline-dates.js','thinkit/ae77075fb58b3483a94b/assets/timeline-host.js','thinkit/ae77075fb58b3483a94b/assets/timeline-host.css','partners/connected/offline-originals-ui.mjs','partners/design/app-appearance.js','partners/design/app-appearance.css'])proof.files[path]=createHash('sha256').update(readFileSync(path)).digest('hex');
 for(const path of Object.keys(proof.files))proof.files[path]=createHash('sha256').update(readFileSync(path)).digest('hex');
 // Pin the full transitive compiled dependency graph, including older shared
 // editor entry points still used by portable-note tools.

@@ -150,3 +150,12 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 ## TravelIt quick add on the phone, offline (Dec 2026)
 - A round + button (bottom right, every trip tab) and "+ Note / photo" on each Today row open a one-hand sheet: pick the stop (defaults to the current or latest stop), type a note, take or choose photos, Save. Notes are added to the stop with the time (saved on the device and synced with the workspace when online).
 - Photos go to a device outbox (IndexedDB travelit-outbox) and show at once on the stop (Today, Cards, Timeline, editor) marked "Waiting to upload"; the + button counts them. When online and connected to KeepIt they upload one by one, link to their stop, and leave the outbox; failures stay for the next try (on reconnect, on return to the app, every minute).
+
+## ThinkIt Timeline pages (Dec 2026)
+- New page type ⟶ Timeline in connected ThinkIt, in the TravelIt spread style: events float above and below one time line, nearest free height first, joined by leader lines; hollow markers, dashed when the date is uncertain (*), bars for spans. Pencil hover brings an event and its line forward. The layout engine is shared with the TravelIt timeline (partners/design/spread-layout.js).
+- Dates are typed the way notes write them ("17th century", "Early 1900s*", "After 1935; by 1948*", "1913–21", "18 Jun 1955", "c. 1880") and ordered by what they mean. Three scales: Even (one step per event), To scale, and Compressed (long empty stretches cut and marked ⫽, with a Gaps slider).
+- Eras split the timeline into pages (chips across the top: All plus one per era); each era page carries Why this era matters, Remember, Date notes (from * events) and Sources. Categories give each event its colour and the legend.
+- Paste table takes rows copied from a spreadsheet (date, title, points, category, sources, era); categories are created as needed. Tap an event to edit it in a docked panel.
+- Each event can carry free-text Notes (paragraphs) as well as Points; both always show in full. Busy pages shrink a little, then grow taller and scroll rather than hide anything. A Notes column in a pasted table fills them.
+- Print A3 prints one landscape A3 sheet per era (or the whole timeline when there are no eras), at a larger size than on screen, with a page footer "01–05 of 30 events".
+- TravelIt released as trips-11 for the shared layout engine.
