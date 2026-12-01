@@ -39,7 +39,7 @@ try{
   const browser=await engine.launch({headless:true});
   const fresh=async()=>{const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-   const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('console',m=>{if(m.type()==='error'&&!/^Failed to load resource/.test(m.text()))errors.push(m.text());});  // a missing icon is not lost workreturn {context,page,errors};};
+   const page=await context.newPage(),errors=[];page.on('pageerror',error=>errors.push(error.message));page.on('console',m=>{if(m.type()==='error'&&!/^Failed to load resource/.test(m.text()))errors.push(m.text());});/* a missing icon is not lost work */return {context,page,errors};};
   try{
    // 1. The databases and stores holding saved work are still the ones the apps open.
    {const {context,page}=await fresh();
