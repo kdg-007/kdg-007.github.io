@@ -116,11 +116,17 @@ function updateFab(){const r=route();let fab=$('#fab');
   if(!fab){document.body.insertAdjacentHTML('beforeend','<button id="fab" class="fab" data-act="quick-add" aria-label="Quick add a note or photo"><span aria-hidden="true">+</span><i class="fab-n" hidden></i></button>');fab=$('#fab')}
   fab.hidden=!r.trip||r.tab==='map'&&!!state.ui.mapFull;const n=(state.outbox||[]).filter(x=>x.tripId===r.trip?.id).length,b=fab.querySelector('.fab-n');
   b.hidden=!n;b.textContent=n;fab.title=n?`${n} photo${n===1?'':'s'} waiting to upload`:'Quick add'}
+/** A picked file's bytes, with fallbacks for browsers whose Blob reading differs. */
+async function readBytes(f){
+  try{return await f.arrayBuffer()}catch{}
+  try{return await new Response(f).arrayBuffer()}catch{}
+  return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(r.error||Error('unreadable'));r.readAsArrayBuffer(f)});
+}
 document.addEventListener('change',async e=>{const k=e.target.dataset?.qc;if(!k)return;const input=e.target,files=[...(input.files||[])];
   // Read each photo right away: Safari can let go of a picked file once the picker is reset.
   for(const f of files)if(/^image\//.test(f.type)||/\.(jpe?g|png|heic|heif|webp)$/i.test(f.name)){
-    try{const bytes=await f.arrayBuffer(),blob=new Blob([bytes],{type:f.type||'image/jpeg'});quickFiles.push({file:{name:f.name||'Photo.jpg',type:blob.type},blob,url:URL.createObjectURL(blob)})}
-    catch{toast('That photo could not be read. Try choosing it again.',true)}}
+    try{const bytes=await readBytes(f),blob=new Blob([bytes],{type:f.type||'image/jpeg'});quickFiles.push({file:{name:f.name||'Photo.jpg',type:blob.type},blob,url:URL.createObjectURL(blob)})}
+    catch(err){console.warn('TravelIt could not read a picked photo:',err?.name,err?.message);toast('That photo could not be read. Try choosing it again.',true)}}
   input.value='';quickPreview()});
 
 /* ---------- Quick add outbox: photos taken on the phone wait here (also offline) until KeepIt can store them ---------- */
