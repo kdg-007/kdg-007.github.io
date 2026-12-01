@@ -3,7 +3,7 @@
    the line (the same layout engine as TravelIt's day spread) and print one A3 landscape sheet per era.
    The page model lives in the ThinkIt project (page.timelineData) and is edited here through the host. */
 import {placeSpread, leaderPaths, lightItem} from '/partners/design/spread-layout.js?v=1';
-import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-1';
+import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-2';
 
 const CHANNEL = 'thinkit-timeline-v1', MAX = 8 * 1024 * 1024;
 const PALETTE = ['#2f5fb3', '#2e8a5b', '#c0661c', '#7a4fb0', '#c2413b', '#13838a', '#8a6d1d', '#566573'];
@@ -238,7 +238,7 @@ document.addEventListener('click', async ev => {
     model.events.push(e);ui.dock = {kind: 'event', id: e.id};changed(false);render();setTimeout(() => $('#dock [name=when]')?.focus(), 30); }
   else if (a === 'settings') { ui.dock = {kind: 'settings'};render(); }
   else if (a === 'paste') { ui.dock = {kind: 'paste'};render();setTimeout(() => $('#dock textarea')?.focus(), 30); }
-  else if (a === 'close') { ui.dock = null;render(); }
+  else if (a === 'close') { ui.dock = null;save(true);render(); }
   else if (a === 'delete') { const e = model.events.find(x => x.id === ui.dock?.id);if (e && confirm(`Delete “${e.title || 'this event'}”?`)) { model.events = model.events.filter(x => x !== e);ui.dock = null;changed(false);render(); } }
   else if (a === 'duplicate') { const e = model.events.find(x => x.id === ui.dock?.id);if (e) { const c = {...structuredClone(e), id: uid(), order: model.events.length};model.events.push(c);ui.dock = {kind: 'event', id: c.id};changed(false);render(); } }
   else if (a === 'cat-add') { model.categories.push({id: uid(), name: 'New category', color: PALETTE[model.categories.length % PALETTE.length]});ui.dock.key = Math.random();changed(false);render(); }
@@ -293,6 +293,8 @@ window.addEventListener('message', e => {
   if (e.origin !== location.origin || e.source !== parent || e.data?.channel !== CHANNEL) return;
   if (e.data.type === 'theme') { document.body.dataset.theme = e.data.theme === 'dark' ? 'dark' : 'light';return; }
   if (e.data.type === 'command' && e.data.action === 'print' && e.data.session === session && e.data.pageId === pageId) { requestPrint();return; }
+  // The project was replaced by a copy of itself: hand it the editor's current timeline again.
+  if (e.data.type === 'command' && e.data.action === 'resend' && e.data.session === session && e.data.pageId === pageId) { if (ready) save(true);return; }
   if (e.data.type === 'title' && e.data.session === session && e.data.pageId === pageId) { if (!model.title) { model.title = String(e.data.title || '').slice(0, 200);render(); } return; }
   if (e.data.type !== 'load') return;
   if (typeof e.data.pageId !== 'string' || !e.data.pageId || e.data.pageId.length > 256) return;

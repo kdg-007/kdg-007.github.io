@@ -100,7 +100,7 @@ async function checkWorkspace(browser){
   const rover=tl.locator('.spread').first().locator('.unit',{hasText:'Safety bicycle (Rover)'});
   await rover.locator('.u-para p').nth(1).getByText('It set the shape bicycles still have.').waitFor();
   assert.ok(await rover.locator('.u-para').isVisible()&&await rover.locator('.u-notes').isVisible(),'free-text notes and points both show in full');
-  await tl.getByRole('button',{name:'Done'}).click();
+  await tl.getByRole('button',{name:'Done'}).click();await tl.locator('#status').getByText('Saved in the project').waitFor();
   assert.match(await tl.locator('.spread').nth(1).locator('.ef').innerText(),/c\. 1885\*: Several makers claim the first/);
   // Saved in the project: export, save and reopen.
   const exported=page.waitForEvent('download');

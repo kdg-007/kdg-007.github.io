@@ -2,7 +2,7 @@
 function mountThinkItTimeline({getDocument,getPage,makeSession,markDirty}){
  const channel='thinkit-timeline-v1';
  const frame=document.getElementById('tlFrame');
- let ready=false,project=null,session=null,pageId=null,title=null,theme=null;
+ let ready=false,projectId=null,pageRef=null,session=null,pageId=null,title=null,theme=null;
  function validModel(model){
   return model?.format==='thinkit-timeline'&&model.version===1&&Array.isArray(model.events)&&model.events.length<=600&&
    Array.isArray(model.categories)&&Array.isArray(model.eras)&&Array.isArray(model.sources)&&
@@ -12,18 +12,22 @@ function mountThinkItTimeline({getDocument,getPage,makeSession,markDirty}){
  function activate(){
   const page=getPage();
   if(page?.mode!=='timeline'||!document.body.classList.contains('tl-active'))return;
-  if(!frame.getAttribute('src')){frame.src='/thinkit/ae77075fb58b3483a94b/timeline.html?v=tl-1';return;}
-  if(project!==getDocument()){project=getDocument();session=makeSession();pageId=null;}
+  if(!frame.getAttribute('src')){frame.src='/thinkit/ae77075fb58b3483a94b/timeline.html?v=tl-2';return;}
+  // ThinkIt may swap in a fresh copy of the same project (after saving or a file switch); only a different
+  // project starts a new editor session, so edits made meanwhile are not refused or lost.
+  const doc=getDocument();if(projectId!==(doc?.id||doc)){projectId=doc?.id||doc;session=makeSession();pageId=null;}
   if(!ready)return;
   const nextTheme=document.documentElement.style.colorScheme||document.body.dataset.theme;
-  if(pageId!==page.id){pageId=page.id;title=page.name;theme=nextTheme;send('load',{model:page.timelineData,title,theme});return;}
+  if(pageId!==page.id){pageId=page.id;pageRef=page;title=page.name;theme=nextTheme;send('load',{model:page.timelineData,title,theme});return;}
+  if(pageRef!==page){pageRef=page;send('command',{action:'resend'});}
   if(title!==page.name){title=page.name;send('title',{title});}
   if(theme!==nextTheme){theme=nextTheme;send('theme',{theme});}
  }
  // Accept edits only from the current editor session for the open page.
  window.thinkItAcceptTimelineEdit=(source,message)=>{
   const page=getPage();
-  if(source!==frame.contentWindow||project!==getDocument()||message?.session!==session||
+  const doc=getDocument();
+  if(source!==frame.contentWindow||projectId!==(doc?.id||doc)||message?.session!==session||
    message.pageId!==pageId||page?.mode!=='timeline'||page.id!==pageId||!validModel(message.model))return false;
   if(JSON.stringify(page.timelineData)!==JSON.stringify(message.model)){page.timelineData=message.model;markDirty();}
   return true;
