@@ -55,7 +55,7 @@ const navUrl=(s,p)=>p?.navigationUrl||(hasPin(p)?`https://www.google.com/maps/se
 const wazeUrl=p=>hasPin(p)?`https://waze.com/ul?ll=${p.lat},${p.lng}&navigate=yes`:'';
 
 function toast(message,error=false){const t=$('#toast');t.textContent=message;t.classList.toggle('err',error);t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),error?4200:2000)}
-async function load(){const data=await allData(state.db);state.records=data.records;state.meta=await getWorkspaceMetadata(state.db);state.atlases=await listAtlasRegions(state.db).catch(()=>[])}
+async function load(){const data=await allData(state.db);state.records=data.records;state.meta=await getWorkspaceMetadata(state.db);state.atlases=await listAtlasRegions(state.db).catch(()=>[]);state.outbox=(await outAll()).sort((a,b)=>a.createdAt-b.createdAt)}
 // KeepIt (the host page) syncs the workspace to OneDrive; tell it right after each local change.
 const notifyHost=name=>{try{if(parent!==window)parent.document.dispatchEvent(new parent.Event(name))}catch{}};
 
@@ -78,6 +78,79 @@ const saveStop=(t,s)=>put('stop',normalizeStop(s,t));
 /* ---------- KeepIt bridge (provided by the KeepIt host when TravelIt opens inside it) ---------- */
 const bridge=()=>window.travelItKeepItLinks||null;
 const refOf=x=>({scope:x.scope,itemId:x.itemId,kind:x.kind,title:String(x.title||'Untitled').slice(0,256)});
+/* ---------- Quick add (made for the phone): a note and photos for a stop in a few taps, online or not ---------- */
+function defaultStop(t){const mo=moment(t),l=stopsOf(t),today=l.filter(s=>s.date===mo.date&&s.time);
+  return today.find(s=>mins(s.time)<=mo.m&&mo.m<endOf(s))||[...today].reverse().find(s=>mins(s.time)<=mo.m)||today[0]||l.find(s=>s.date>=mo.date)||l[0]}
+let quickFiles=[];
+function openQuick(t,stopId){
+  const l=stopsOf(t);if(!l.length)return toast('Add a stop to the plan first.',true);
+  const pick=stopId?l.find(s=>s.id===stopId):defaultStop(t),days=daysOf(t);quickFiles=[];
+  document.querySelector('.qc')?.remove();
+  document.body.insertAdjacentHTML('beforeend',`<div class="qc" role="dialog" aria-label="Add a note or photo"><form class="qc-card" data-form="quick">
+   <header class="row between"><b>Note or photo</b><button type="button" class="btn sm" data-act="quick-close">Cancel</button></header>
+   <label class="field">Stop<select name="stop">${days.map((d,i)=>`<optgroup label="Day ${i+1} · ${dayName(d)}">${l.filter(s=>s.date===d).map(s=>`<option value="${esc(s.id)}" ${s.id===pick?.id?'selected':''}>${esc((s.time?s.time+' · ':'')+s.title)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+   <textarea name="note" class="qc-note" placeholder="Note: what happened, a tip, a price…" aria-label="Note"></textarea>
+   <div class="qc-photos" aria-live="polite"></div>
+   <div class="row qc-pick"><label class="btn">Take photo<input type="file" accept="image/*" capture="environment" data-qc="camera" hidden></label><label class="btn">Choose photos<input type="file" accept="image/*" multiple data-qc="library" hidden></label></div>
+   <button class="btn primary qc-save" data-act="quick-save">Save</button>
+   <p class="small muted qc-status">${navigator.onLine===false?'Offline: saved on this phone and uploaded to KeepIt when you are back online.':'Notes save on this device and sync; photos go to KeepIt.'}</p>
+  </form></div>`);
+  setTimeout(()=>document.querySelector('.qc-note')?.focus(),60);
+}
+function quickPreview(){const box=document.querySelector('.qc-photos');if(!box)return;box.innerHTML=quickFiles.map((f,i)=>`<span class="qc-ph"><img src="${f.url}" alt=""><button type="button" class="qc-x" data-act="quick-drop" data-i="${i}" aria-label="Remove photo">×</button></span>`).join('')}
+async function saveQuick(t){
+  const form=document.querySelector('.qc-card');if(!form)return;const id=form.stop.value,text=form.note.value.trim(),s=of('stop').find(x=>x.id===id);
+  if(!s)return toast('Choose a stop.',true);if(!text&&!quickFiles.length)return toast('Write a note or add a photo.',true);
+  const btn=form.querySelector('.qc-save');btn.disabled=true;btn.textContent='Saving…';
+  try{
+    if(text){const stamp=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:t.timezone||'Asia/Manila'}).format(new Date());
+      await saveStop(t,{...s,notes:(s.notes?s.notes.replace(/\s+$/,'')+'\n':'')+stamp+' '+text})}
+    for(const f of quickFiles)await outPut({id:crypto.randomUUID(),tripId:t.id,stopId:id,name:f.file.name,bytes:f.bytes,blob:f.blob,type:f.file.type,createdAt:Date.now()});
+    quickFiles.forEach(f=>URL.revokeObjectURL(f.url));const n=quickFiles.length;quickFiles=[];
+    await load();notifyHost('travelit-workspace-change');document.querySelector('.qc')?.remove();render();
+    toast(`Saved to “${s.title}”${n?` · ${n} photo${n===1?'':'s'} ${navigator.onLine===false||!bridge()?.addFile?'waiting to upload':'uploading'}`:''}`);
+    flushOutbox();
+  }catch(e){btn.disabled=false;btn.textContent='Save';toast(e.message,true)}
+}
+function updateFab(){const r=route();let fab=$('#fab');
+  if(!fab){document.body.insertAdjacentHTML('beforeend','<button id="fab" class="fab" data-act="quick-add" aria-label="Quick add a note or photo"><span aria-hidden="true">+</span><i class="fab-n" hidden></i></button>');fab=$('#fab')}
+  fab.hidden=!r.trip||r.tab==='map'&&!!state.ui.mapFull;const n=(state.outbox||[]).filter(x=>x.tripId===r.trip?.id).length,b=fab.querySelector('.fab-n');
+  b.hidden=!n;b.textContent=n;fab.title=n?`${n} photo${n===1?'':'s'} waiting to upload`:'Quick add'}
+/** A picked file's bytes, with fallbacks for browsers whose Blob reading differs. */
+async function readBytes(f){
+  try{return await f.arrayBuffer()}catch{}
+  try{return await new Response(f).arrayBuffer()}catch{}
+  return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(r.error||Error('unreadable'));r.readAsArrayBuffer(f)});
+}
+document.addEventListener('change',async e=>{const k=e.target.dataset?.qc;if(!k)return;const input=e.target,files=[...(input.files||[])];
+  // Read each photo right away: Safari can let go of a picked file once the picker is reset.
+  for(const f of files)if(/^image\//.test(f.type)||/\.(jpe?g|png|heic|heif|webp)$/i.test(f.name)){
+    try{const bytes=await readBytes(f),blob=new Blob([bytes],{type:f.type||'image/jpeg'});quickFiles.push({file:{name:f.name||'Photo.jpg',type:blob.type},bytes,blob,url:URL.createObjectURL(blob)})}
+    catch(err){console.warn('TravelIt could not read a picked photo:',err?.name,err?.message);toast('That photo could not be read. Try choosing it again.',true)}}
+  input.value='';quickPreview()});
+
+/* ---------- Quick add outbox: photos taken on the phone wait here (also offline) until KeepIt can store them ---------- */
+const outDb=new Promise(ok=>{try{const r=indexedDB.open('travelit-outbox',1);r.onupgradeneeded=()=>r.result.createObjectStore('items',{keyPath:'id'});r.onsuccess=()=>ok(r.result);r.onerror=()=>ok(null)}catch{ok(null)}});
+const outTx=async(mode,fn)=>{const db=await outDb;if(!db)throw Error('This browser cannot keep photos offline.');return new Promise((ok,no)=>{const tx=db.transaction('items',mode),st=tx.objectStore('items');let out;Promise.resolve(fn(st)).then(v=>out=v);tx.oncomplete=()=>ok(out);tx.onerror=tx.onabort=()=>no(tx.error||Error('Could not save on this device.'))})};
+const outAll=()=>outTx('readonly',st=>new Promise(ok=>{const r=st.getAll();r.onsuccess=()=>ok(r.result||[])})).then(list=>list.map(x=>({...x,blob:x.blob||new Blob([x.bytes],{type:x.type||'image/jpeg'})}))).catch(()=>[]);
+const outPut=async item=>{const {blob,...rest}=item;const bytes=item.bytes||await readBytes(blob);return outTx('readwrite',st=>{st.put({...rest,bytes,type:item.type||blob?.type||'image/jpeg'})})};
+const outDel=id=>outTx('readwrite',st=>{st.delete(id)});
+const outUrls=new Map();
+const pendingFor=id=>(state.outbox||[]).filter(x=>x.stopId===id).map(x=>{if(!outUrls.has(x.id))outUrls.set(x.id,URL.createObjectURL(x.blob));return{...x,url:outUrls.get(x.id)}});
+const pendingImg=(x,cls)=>`<img class="${cls} pending" src="${x.url}" alt="${esc(x.name)} (waiting to upload)" title="Saved on this device · uploads to KeepIt when online">`;
+let flushing=false;
+/** Uploads waiting photos to KeepIt and links each to its stop; anything that fails stays for the next try. */
+async function flushOutbox(){
+  if(flushing||!state.outbox?.length||navigator.onLine===false||!bridge()?.addFile)return;flushing=true;let done=0;
+  try{for(const x of [...state.outbox]){
+      try{const ref=refOf(await bridge().addFile(new File([x.blob],x.name,{type:x.blob.type||'image/jpeg',lastModified:x.createdAt}),{title:x.name}));
+        const s=of('stop').find(y=>y.id===x.stopId),t=s&&tripById(s.tripId);
+        if(s&&t){await saveStop(t,{...s,keepItDocuments:[...(s.keepItDocuments||[]),ref]});await load()}
+        await outDel(x.id);state.outbox=state.outbox.filter(y=>y.id!==x.id);if(outUrls.has(x.id)){URL.revokeObjectURL(outUrls.get(x.id));outUrls.delete(x.id)}done++}
+      catch(e){x.error=e.message;await outPut(x).catch(()=>{});break}}}
+  finally{flushing=false;if(done){notifyHost('travelit-workspace-change');render();toast(`${done} photo${done===1?'':'s'} uploaded to KeepIt`)}updateFab()}
+}
+
 const thumbDb=new Promise(ok=>{try{const r=indexedDB.open('travelit-thumbs',1);r.onupgradeneeded=()=>r.result.createObjectStore('thumbs');r.onsuccess=()=>ok(r.result);r.onerror=()=>ok(null)}catch{ok(null)}});
 const thumbUrls=new Map();
 async function thumbGet(id){const db=await thumbDb;if(!db)return undefined;return new Promise(ok=>{const q=db.transaction('thumbs').objectStore('thumbs').get(id);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(undefined)})}
@@ -130,7 +203,10 @@ function render(){
   tabs.firstElementChild.innerHTML=`<a href="#trips" class="all-trips">‹ All trips</a>`+TABS.map(([id,l])=>`<a href="${link(r.trip,id)}" ${id===r.tab?'aria-current="page"':''}>${l}</a>`).join('')+`<a href="#" data-act="edit-trip" style="margin-left:auto">Trip details</a>`;
   view.innerHTML=({today:viewToday,plan:viewPlan,map:viewMap,bookings:viewBookings,packing:viewPacking,budget:viewBudget,journal:viewJournal})[r.tab](r.trip);
   if(r.tab==='map'){mountMap(r.trip);document.body.classList.toggle('map-open',!!state.ui.mapFull)}
+  document.body.classList.toggle('dock-open',r.tab==='plan'&&planMode()==='canvas'&&!!view.querySelector('.dock'));document.documentElement.classList.toggle('snap-days',r.tab==='plan'&&planMode()==='canvas');document.body.classList.toggle('full-plan',r.tab==='plan'&&planMode()==='canvas');
   hydrateThumbs();document.documentElement.style.setProperty('--tabs-h',(tabs.hidden?0:tabs.getBoundingClientRect().height)+'px');
+  updateFab();
+  if(r.tab==='plan'){mountCanvas();watchDays();if(planMode()==='canvas'&&!state.ui.scrollTo)scrollTo(0,0)}else{canvasObserver?.disconnect();canvasObserver=null}
   for(const n of view.querySelectorAll('.ed-notes')){n.style.height='auto';n.style.height=n.scrollHeight+'px'}
   if(state.ui.scrollTo&&r.tab==='plan'){const n=document.getElementById('stop-'+state.ui.scrollTo);state.ui.scrollTo=null;n?.scrollIntoView({block:'center'})}
 }
@@ -183,8 +259,8 @@ function stopRow(t,s,{now=false}={}){
   return `<li class="stop${s.done?' done':''}${now?' now':''}"><div class="time">${esc(s.time||'—')}<small>${fmtDur(s.durationMinutes)}</small></div>
   <div class="what" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}"><span class="title">${esc(s.title)}</span>
    <span class="meta"><span class="dot" style="background:${TYPE_COLOR[ty]}"></span>${esc(TYPE_LABEL[ty])}${p?' · '+esc(p.name):''}${s.priority?` <span class="tag ${/option|weather/i.test(s.priority)?'opt':''}">${esc(s.priority)}</span>`:''}</span>
-   ${s.notes?`<span class="notes">${esc(s.notes)}</span>`:''}${docs.length?`<span class="thumbs">${docs.slice(0,4).map(d=>thumbHtml(d)).join('')}${docs.length>4?`<span class="thumb">+${docs.length-4}</span>`:''}</span>`:''}</div>
-  <div class="go row"><button class="btn sm" data-act="toggle-done" data-id="${esc(s.id)}" aria-pressed="${!!s.done}">${s.done?'Done ✓':'Done'}</button>${nav?`<a class="btn sm" href="${esc(nav)}" target="_blank" rel="noopener">Maps</a>`:''}${wz?`<a class="btn sm" href="${esc(wz)}" target="_blank" rel="noopener">Waze</a>`:''}</div></li>`;
+   ${s.notes?`<span class="notes">${esc(s.notes)}</span>`:''}${pendingFor(s.id).length?`<span class="thumbs">${pendingFor(s.id).slice(0,4).map(x=>pendingImg(x,'thumb')).join('')}</span>`:''}${docs.length?`<span class="thumbs">${docs.slice(0,4).map(d=>thumbHtml(d)).join('')}${docs.length>4?`<span class="thumb">+${docs.length-4}</span>`:''}</span>`:''}</div>
+  <div class="go row"><button class="btn sm" data-act="quick-add" data-id="${esc(s.id)}" aria-label="Add a note or photo to ${esc(s.title)}">+ Note / photo</button><button class="btn sm" data-act="toggle-done" data-id="${esc(s.id)}" aria-pressed="${!!s.done}">${s.done?'Done ✓':'Done'}</button>${nav?`<a class="btn sm" href="${esc(nav)}" target="_blank" rel="noopener">Maps</a>`:''}${wz?`<a class="btn sm" href="${esc(wz)}" target="_blank" rel="noopener">Waze</a>`:''}</div></li>`;
 }
 
 /* ---------- Today ---------- */
@@ -251,9 +327,13 @@ function dayFlow(list){
   }
   return out;
 }
+const wideScreen=()=>innerWidth>=760;
+const planMode=()=>{const v=state.ui.planView||'canvas';return v==='canvas'&&!wideScreen()?'board':v};
 function viewPlan(t){
-  const list=state.ui.planView==='list',days=daysOf(t),st=stopsOf(t);
-  const head=`<div class="row between plan-head"><h1>Plan</h1><div class="row"><div class="row" role="group" aria-label="View"><button class="chip" data-act="plan-view" data-v="board" aria-pressed="${!list}">Day pages</button><button class="chip" data-act="plan-view" data-v="list" aria-pressed="${list}">List</button></div></div></div>
+  const mode=planMode(),list=mode==='list',days=daysOf(t),st=stopsOf(t);
+  const toggle=`<div class="row" role="group" aria-label="View">${wideScreen()?`<button class="chip" data-act="plan-view" data-v="canvas" aria-pressed="${mode==='canvas'}">Timeline</button>`:''}<button class="chip" data-act="plan-view" data-v="board" aria-pressed="${mode==='board'}">Cards</button><button class="chip" data-act="plan-view" data-v="list" aria-pressed="${list}">List</button></div>`;
+  if(mode==='canvas')return `<h1 class="sr-only">Plan</h1><div class="canvas-bar"><nav class="day-jump" aria-label="Days">${days.map((d,i)=>`<a href="#" data-act="jump-day" data-day="${d}">Day ${i+1} · ${dayName(d).split(',')[0]}</a>`).join('')}</nav><div class="cb-info" id="cb-info"></div>${toggle}</div>`+canvasHtml(t)+dockHtml(t);
+  const head=`<div class="row between plan-head"><h1>Plan</h1><div class="row">${toggle}</div></div>
   <div class="row small muted">${TYPES.filter(x=>st.some(s=>typeOf(s)===x)).map(x=>`<span class="row" style="gap:5px"><span class="dot" style="background:${TYPE_COLOR[x]}"></span>${TYPE_LABEL[x]}</span>`).join('')}</div>
   <nav class="day-jump" aria-label="Days">${days.map((d,i)=>`<a href="#" data-act="jump-day" data-day="${d}">Day ${i+1} · ${dayName(d).split(',')[0]}</a>`).join('')}</nav>`;
   if(!list)return head+boardHtml(t);
@@ -277,11 +357,129 @@ function boardHtml(t){
     ${state.ui.lateOpen===d?lateHtml(t,d,l.find(s=>!s.done&&s.time)?.id,true):''}${strip}
     <div class="cards-flow">${l.map(s=>state.ui.editStop===s.id?editCard(t,s,flow.get(s.id)):stopCard(t,s,flow.get(s.id),mo)).join('')||'<p class="muted">Nothing planned yet.</p>'}</div></section>`}).join('');
 }
+/* ---------- Timeline: one day per screen; boxes above and below a time line, joined by leader lines ---------- */
+const URL_RE=/https?:\/\/[^\s<>"')]+/g;
+const noteBullets=text=>String(text||'').replace(URL_RE,'').split(/\n+|;\s+|\.\s+(?=[A-Z0-9])/).map(x=>x.trim().replace(/[.;,:]$/,'')).filter(x=>x.length>1).slice(0,6);
+/** Everything attached to a stop, for the spread: photos first, then sketches and notes, then web links. */
+function stopMedia(s){
+  const docs=s.keepItDocuments||[],p=placeById(s.placeId),web=[...new Set([p?.sourceUrl,...String(s.notes||'').match(URL_RE)||[]].filter(Boolean))].slice(0,4);
+  return [...pendingFor(s.id).map(x=>({type:'pending',x})),...docs.filter(d=>d.kind!=='note').map(d=>({type:'img',ref:d})),...docs.filter(d=>d.kind==='note').map(d=>({type:'note',ref:d})),...web.map(u=>({type:'web',url:u}))];
+}
+function mediaTile(m,big){
+  if(m.type==='pending')return `<span class="m-tile m-pending${big?' big':''}">${pendingImg(m.x,'m-img')}<span class="m-wait">Waiting to upload</span></span>`;
+  if(m.type==='web'){let u;try{u=new URL(m.url)}catch{return''}const host=u.hostname.replace(/^www\./,'');
+    return `<a class="m-tile m-web" href="${esc(m.url)}" target="_blank" rel="noopener" title="${esc(m.url)}"><span class="m-globe" aria-hidden="true">${esc(host[0]?.toUpperCase()||'W')}</span><b>${esc(host)}</b><small>${esc(decodeURIComponent(u.pathname).replace(/^\/$/,'')||'Website')}</small></a>`}
+  return `<button class="m-tile m-${m.type}${big?' big':''}" data-act="open-ref" data-ref="${esc(JSON.stringify(m.ref))}" aria-label="Open ${esc(m.ref.title)}">${thumbHtml(m.ref,'m-img')}${m.type==='note'?`<span class="m-cap">${esc(m.ref.title)}</span>`:''}</button>`;
+}
+function canvasHtml(t){
+  const st=stopsOf(t),mo=moment(t);
+  return `<div class="spreads" tabindex="0" aria-label="Days, side by side">`+daysOf(t).map((d,i)=>{const l=st.filter(s=>s.date===d),timed=l.filter(s=>s.time),flow=dayFlow(l),done=l.filter(s=>s.done).length;
+    let t0=Math.floor(Math.min(...timed.map(s=>mins(s.time)),9*60)/60)*60,t1=Math.ceil(Math.max(...timed.map(s=>endOf(s)||mins(s.time)+15),17*60)/60)*60;if(t1-t0<6*60)t1=Math.min(24*60,t0+6*60);
+    return `<section class="spread" id="day-${d}" aria-label="Day ${i+1} · ${longDay(d)}"><h2 class="sr-only">Day ${i+1} · ${longDay(d)}</h2>${l.some(s=>!s.time)?`<p class="small muted anytime">Any time: ${l.filter(s=>!s.time).map(s=>`<a href="#" data-act="edit-stop" data-id="${esc(s.id)}">${esc(s.title)}</a>`).join(', ')}</p>`:''}
+    ${state.ui.lateOpen===d?lateHtml(t,d,l.find(s=>!s.done&&s.time)?.id,true):''}
+    <div class="dayc-stage" data-t0="${t0}" data-t1="${t1}" data-now="${mo.date===d?mo.m:''}"><svg class="dayc-lines" aria-hidden="true"></svg><div class="dayc-axis"></div>
+    ${timed.map(s=>canvasBox(t,s,flow.get(s.id),mo)).join('')||'<p class="muted dayc-empty">Nothing planned yet. Add a stop to start the day.</p>'}</div></section>`}).join('')+'</div>';
+}
+function canvasBox(t,s,f={},mo){
+  const p=placeById(s.placeId),ty=typeOf(s),bul=noteBullets(s.notes),media=stopMedia(s),now=mo.date===s.date&&mins(s.time)<=mo.m&&mo.m<endOf(s);
+  // Up to four things show; more become a collection that opens all of them.
+  const shown=media.length>4?media.slice(0,3):media,rest=media.length-shown.length;
+  return `<div class="unit${s.done?' done':''}${now?' now':''}${f?.overlap?' clash':''}${state.ui.editStop===s.id?' editing':''}${media.length?' has-media m'+Math.min(media.length,4):''}" id="stop-${esc(s.id)}" data-id="${esc(s.id)}" data-start="${mins(s.time)}" data-end="${endOf(s)||mins(s.time)+15}" style="--c:${TYPE_COLOR[ty]}">
+   <div class="u-text" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}">
+    <span class="u-time"><i class="u-dot"></i>${esc(s.time)}${s.durationMinutes?`–${hhmm(endOf(s))} · ${fmtDur(s.durationMinutes)}`:''}${s.done?' · done':''}${f?.overlap?` · overlaps ${fmtDur(f.overlap)}`:''}</span>
+    <b class="u-title">${esc(s.title)}</b>${p?`<span class="u-place">${esc(p.name)}</span>`:''}
+    ${bul.length?`<ul class="u-notes">${bul.map(b=>`<li>${esc(b)}</li>`).join('')}</ul>`:''}
+   </div>
+   ${media.length?`<div class="u-media">${shown.map((m,k)=>mediaTile(m,k===0)).join('')}${rest?`<button class="m-tile m-stack" data-act="gallery" data-id="${esc(s.id)}" aria-label="All ${media.length} items for ${esc(s.title)}">${media.filter(m=>m.type!=='web').slice(3,6).map(m=>m.type==='pending'?pendingImg(m.x,'m-img'):thumbHtml(m.ref,'m-img')).join('')}<span class="m-count">+${rest}</span></button>`:''}</div>`:''}
+  </div>`;
+}
+function galleryHtml(s){
+  return `<div class="gallery-view" role="dialog" aria-label="${esc(s.title)}"><header class="row between"><div><span class="kicker">${esc(s.time||'')}</span><h2>${esc(s.title)}</h2></div><button class="btn" data-act="gallery-close">Close</button></header>
+   <div class="gv-grid">${stopMedia(s).map(m=>mediaTile(m,false)).join('')}</div></div>`;
+}
+function dockHtml(t){
+  const s=state.ui.editStop&&of('stop').find(x=>x.id===state.ui.editStop&&x.tripId===t.id);if(!s)return'';
+  return `<aside class="dock" aria-label="Edit ${esc(s.title)}">${editCard(t,s,dayFlow(stopsOf(t).filter(x=>x.date===s.date)).get(s.id))}</aside>`;
+}
+/** Places each day's boxes: alternate above/below, in rows that fit the screen, as wide as space allows. */
+/** Lays out each day across the whole screen: the time line floats where the day needs it, and each stop's words and pictures settle
+    as close to their time as they can without touching anything else. Sizes shrink together only when the day is busy. */
+function layoutCanvas(root=document){
+  for(const stage of root.querySelectorAll('.dayc-stage')){
+    const W=stage.clientWidth,units=[...stage.querySelectorAll('.unit')];if(!W)continue;
+    const t0=+stage.dataset.t0,t1=+stage.dataset.t1,pad=14,x=m=>pad+(Math.max(t0,Math.min(t1,m))-t0)/(t1-t0)*(W-2*pad);
+    // The day fills what is left of the screen below the headers.
+    stage.style.minHeight='';const H=Math.max(480,Math.floor(innerHeight-(stage.getBoundingClientRect().top+scrollY)-10));stage.style.height=H+'px';const band=48,gap=14;
+    let best=null;
+    // Pictures beside the words in a column when there is height to spare, in a row when the day is busy.
+    for(const [sc,mode] of [[1.15,'col'],[1.05,'col'],[1,'row'],[0.94,'row'],[0.87,'row'],[0.8,'row'],[0.74,'row'],[0.68,'row']]){
+      stage.style.setProperty('--s',sc);stage.dataset.media=mode;
+      const dims=units.map(u=>{u.style.left='0px';u.style.top='0px';u.style.width='';u.style.height='';return{u,w:u.offsetWidth,h:u.offsetHeight,a:x(+u.dataset.start)}});
+      const placed=[[],[]],out=[];let prevSide=1;
+      for(const d of dims){let pick=null;
+        for(const side of [0,1]){const step=24,pref=Math.min(Math.max(pad,d.a-28),W-pad-d.w);
+          for(let k=0;k<=Math.ceil(d.w*0.9/step);k++)for(const dir of k?[1,-1]:[1]){const xx=Math.min(Math.max(pad,pref+dir*k*step),W-pad-d.w);
+            if(d.a<xx-d.w*0.15||d.a>xx+d.w)continue;
+            // Lowest distance from the time line where this fits.
+            let y=0;const hits=placed[side].filter(r=>r.x<xx+d.w+gap&&r.x+r.w+gap>xx).sort((p,q)=>p.y-q.y);
+            for(const r of hits)if(y+d.h+gap>r.y&&y<r.y+r.h+gap)y=r.y+r.h+gap;
+            const cost=y+Math.abs(xx-pref)*0.35+(side===prevSide?18:0);
+            if(!pick||cost<pick.cost)pick={side,x:xx,y,cost}}}
+        prevSide=pick.side;placed[pick.side].push({x:pick.x,y:pick.y,w:d.w,h:d.h});out.push({...d,...pick})}
+      const ext=[0,1].map(sd=>Math.max(0,...out.filter(o=>o.side===sd).map(o=>o.y+o.h)));
+      const need=ext[0]+ext[1]+band+2*gap+2*pad;
+      best={sc,mode,out,ext,need};if(need<=H)break;
+    }
+    stage.style.setProperty('--s',best.sc);stage.dataset.media=best.mode;
+    const HH=Math.max(H,best.need);if(HH>H)stage.style.minHeight=HH+'px';
+    // Centre the whole arrangement; the time line sits between the two halves.
+    const free=HH-best.need,mid=pad+free/2+best.ext[0]+gap+band/2;
+    const ax=stage.querySelector('.dayc-axis');ax.style.top=(mid-band/2)+'px';
+    const step=[1,2,3,4].find(h=>(W-2*pad)/((t1-t0)/60)*h>=60)||4;let axis='<div class="dca-line"></div>';
+    for(let m=t0;m<=t1;m+=step*60)axis+=`<span class="dca-tick${m===t0?' first':m+step*60>t1?' last':''}" style="left:${x(m)}px">${hhmm(m)}</span>`;
+    for(const u of units)axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${x(+u.dataset.start)}px;width:${Math.max(5,x(+u.dataset.end)-x(+u.dataset.start)-2)}px;background:${u.style.getPropertyValue('--c')}"></button>`;
+    if(stage.dataset.now)axis+=`<i class="dca-now" style="left:${x(+stage.dataset.now)}px"></i>`;
+    ax.innerHTML=axis;
+    let lines='';
+    for(const o of best.out){const top=o.side?mid+band/2+gap+o.y:mid-band/2-gap-o.y-o.h;
+      Object.assign(o.u.style,{left:o.x+'px',top:top+'px'});o.u.dataset.side=o.side?'below':'above';
+      const c=o.u.style.getPropertyValue('--c'),y0=o.side?mid+band/2-6:mid-band/2+6,edge=o.side?top:top+o.h,inside=o.a>=o.x+6&&o.a<=o.x+Math.min(o.w,o.u.querySelector('.u-text').offsetWidth)-6;
+      const elbow=o.side?edge-8:edge+8,bx=o.x+14;
+      lines+=`<path data-id="${o.u.dataset.id}" d="M${o.a} ${y0} V${inside?edge:elbow}${inside?'':` H${bx} V${edge}`}" stroke="${c}"/><circle data-id="${o.u.dataset.id}" cx="${o.a}" cy="${y0}" r="3.5" fill="${c}"/>`;
+    }
+    const svg=stage.querySelector('.dayc-lines');svg.setAttribute('viewBox',`0 0 ${W} ${HH}`);svg.innerHTML=lines;
+  }
+}
+/* Pencil hover (or a tap on the time line) lights one stop: its words, pictures, links and leader line; the rest fade back. */
+function lightStop(stage,id){if(!stage)return;stage.classList.toggle('lit',!!id);
+  for(const n of stage.querySelectorAll('.unit,[data-id].dca-seg,.dayc-lines [data-id]'))n.classList.toggle('on',!!id&&n.dataset.id===id)}
+document.addEventListener('pointerover',e=>{if(e.pointerType==='touch')return;const u=e.target.closest?.('.dayc-stage .unit,.dayc-stage .dca-seg');const st=e.target.closest?.('.dayc-stage');
+  if(st)lightStop(st,u?.dataset.id||null)});
+document.addEventListener('pointerleave',e=>{if(e.target.classList?.contains('dayc-stage'))lightStop(e.target,null)},true);
+/* Days sit side by side: swipe sideways between them; the chips follow and the day in view is remembered. */
+function showDay(day,smooth){const box=$('.spreads'),n=day&&document.getElementById('day-'+day);if(!box||!n)return;box.scrollTo({left:n.offsetLeft-box.offsetLeft,behavior:smooth?'smooth':'auto'});markDay(day)}
+function cbInfo(day){const t=route().trip,box=$('#cb-info');if(!t||!box||!day)return;const l=stopsOf(t).filter(s=>s.date===day),done=l.filter(s=>s.done).length,i=daysOf(t).indexOf(day);
+  box.innerHTML=`<b>${longDay(day)}</b><span class="muted">${moment(t).date===day?'Today · ':''}${l.length} stop${l.length===1?'':'s'}${done?` · ${done} done`:''}</span>${dayTools(t,day,l)}`;box.dataset.day=day}
+function markDay(day){cbInfo(day);for(const a of document.querySelectorAll('.canvas-bar .day-jump a'))a.toggleAttribute('aria-current',a.dataset.day===day);
+  const chip=document.querySelector(`.canvas-bar .day-jump a[data-day="${day}"]`);chip?.scrollIntoView({block:'nearest',inline:'nearest'})}
+function watchDays(){const box=$('.spreads');if(!box)return;let timer;
+  const days=[...box.querySelectorAll('.spread')];const want=state.ui.canvasDay&&days.find(d=>d.id==='day-'+state.ui.canvasDay)?state.ui.canvasDay:(days.find(d=>d.id==='day-'+moment(route().trip).date)?.id.slice(4)||days[0]?.id.slice(4));
+  showDay(want,false);
+  box.addEventListener('scroll',()=>{clearTimeout(timer);timer=setTimeout(()=>{const i=Math.round(box.scrollLeft/box.clientWidth),d=days[i]?.id.slice(4);if(d&&d!==state.ui.canvasDay){state.ui.canvasDay=d;keepUi()}markDay(d)},120)},{passive:true});
+  box.addEventListener('keydown',e=>{if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft')return;const i=Math.round(box.scrollLeft/box.clientWidth)+(e.key==='ArrowRight'?1:-1);const d=days[Math.max(0,Math.min(days.length-1,i))];if(d){e.preventDefault();showDay(d.id.slice(4),true)}});
+}
+let canvasObserver=null;
+function mountCanvas(){canvasObserver?.disconnect();const view=$('#view'),stages=[...view.querySelectorAll('.dayc-stage')];if(!stages.length)return;
+  layoutCanvas(view);const seen=new Map(stages.map(st=>[st,st.clientWidth+'x'+innerHeight]));
+  canvasObserver=new ResizeObserver(entries=>{for(const e of entries){const st=e.target,key=st.clientWidth+'x'+innerHeight;if(seen.get(st)!==key){seen.set(st,key);st.style.minHeight='';layoutCanvas({querySelectorAll:()=>[st]})}}});
+  stages.forEach(st=>canvasObserver.observe(st))}
+
 function stopCard(t,s,f={},mo){
   const p=placeById(s.placeId),docs=s.keepItDocuments||[],pics=docs.filter(d=>d.kind!=='note'),notes=docs.filter(d=>d.kind==='note'),ty=typeOf(s),nav=navUrl(s,p);
   const now=mo.date===s.date&&s.time&&mins(s.time)<=mo.m&&mo.m<endOf(s),past=!now&&(s.date<mo.date||(s.date===mo.date&&s.time&&endOf(s)<=mo.m));
   return `<article class="tcard${s.done?' done':''}${now?' now':''}${past&&!s.done?' past':''}" id="stop-${esc(s.id)}" style="--c:${TYPE_COLOR[ty]}">
    ${f?.overlap?`<p class="flag clash">Overlaps “${esc(f.with.title)}” by ${fmtDur(f.overlap)}</p>`:f?.free?`<p class="flag">${fmtDur(f.free)} free before</p>`:''}
+   ${pendingFor(s.id).length?`<div class="tc-media many">${pendingFor(s.id).slice(0,3).map(x=>`<span class="tc-pic">${pendingImg(x,'tc-img')}</span>`).join('')}</div>`:''}
    ${pics.length?`<div class="tc-media${pics.length>1?' many':''}">${pics.slice(0,3).map((d,k)=>`<button class="tc-pic" data-act="open-ref" data-ref="${esc(JSON.stringify(d))}" aria-label="Open ${esc(d.title)}">${thumbHtml(d,'tc-img').replace('data-thumb=',`data-size="${k?320:640}" data-thumb=`)}</button>`).join('')}${pics.length>3?`<span class="more">+${pics.length-3}</span>`:''}</div>`:''}
    <div class="tc-body" data-act="edit-stop" data-id="${esc(s.id)}" role="button" tabindex="0" aria-label="Edit ${esc(s.title)}">
     <span class="tc-time">${esc(s.time||'Any time')}${s.time&&s.durationMinutes?`–${hhmm(endOf(s))} · ${fmtDur(s.durationMinutes)}`:''}</span>
@@ -305,7 +503,7 @@ function editCard(t,s,f={}){
      <label class="field grow">Place<select data-ed="placeId"><option value="">No place</option>${opt(places.map(p=>[p.id,p.name+(hasPin(p)?'':' (no pin)')]),s.placeId)}</select></label></div>
     <label class="field">Notes<textarea class="ed-notes" data-ed="notes" placeholder="Tips, what to bring, what happened">${esc(s.notes)}</textarea></label>
    </div>
-   <div class="ed-media"><b class="small">Photos, notes and drawings</b><div class="ed-docs">${docs.map((d,k)=>`<div class="ed-doc">${thumbHtml(d,'ed-img')}<span>${esc(d.title)}</span><span class="row"><button class="btn sm" data-act="ed-open" data-i="${k}">Open</button><button class="btn sm danger" data-act="ed-remove" data-i="${k}">Remove</button></span></div>`).join('')||'<p class="small muted">Nothing linked yet.</p>'}</div>
+   <div class="ed-media"><b class="small">Photos, notes and drawings</b><div class="ed-docs">${pendingFor(s.id).map(x=>`<div class="ed-doc">${pendingImg(x,'ed-img')}<span>${esc(x.name)}</span><span class="small muted">Waiting to upload</span></div>`).join('')}${docs.map((d,k)=>`<div class="ed-doc">${thumbHtml(d,'ed-img')}<span>${esc(d.title)}</span><span class="row"><button class="btn sm" data-act="ed-open" data-i="${k}">Open</button><button class="btn sm danger" data-act="ed-remove" data-i="${k}">Remove</button></span></div>`).join('')||'<p class="small muted">Nothing linked yet.</p>'}</div>
     <div class="row"><button class="btn sm teal" data-act="ed-photo">Add photo</button><button class="btn sm" data-act="ed-sketch">Sketch</button><button class="btn sm" data-act="ed-pick">From KeepIt</button></div><div class="ed-picker"></div></div>
    <footer class="row"><label class="row"><input type="checkbox" data-ed="done" ${s.done?'checked':''}> Done</label><span class="grow"></span><button class="btn sm danger" data-act="ed-delete">Delete</button><button class="btn sm" data-act="ed-duplicate">Duplicate</button><button class="btn sm teal" data-act="ed-close">Close</button></footer>
   </form></article>`;
@@ -334,9 +532,9 @@ async function changeStop(t,id,patch,message){
   if(ok&&(patch.time!==undefined||patch.durationMinutes!==undefined||patch.date!==undefined)){state.ui.lastShift={trip:t.id,day:next.date,before};keepUi();render()}
 }
 function openStop(t,id,{focus=false}={}){
-  state.ui.editStop=id;state.ui.planView='board';keepUi();
+  state.ui.editStop=id;if(planMode()==='list')state.ui.planView='board';const st=of('stop').find(x=>x.id===id);if(st?.date)state.ui.canvasDay=st.date;keepUi();
   if(route().tab!=='plan'){state.ui.scrollTo=id;location.hash=link(t,'plan');return}
-  render();const card=document.getElementById('stop-'+id);card?.scrollIntoView({block:'nearest',behavior:'smooth'});
+  render();const card=planMode()==='canvas'?$('.dock'):document.getElementById('stop-'+id);if(planMode()!=='canvas')card?.scrollIntoView({block:'nearest',behavior:'smooth'});
   if(focus){const i=card?.querySelector('.ed-title');i?.focus();i?.select()}
 }
 async function newStopInline(t,day){
@@ -806,6 +1004,7 @@ document.addEventListener('click',async e=>{
   else if(a==='new-stop')newStopInline(t,el.dataset.day);
   else if(a==='edit-stop'){if(state.ui.editStop&&state.ui.editStop!==id)await flushEdit();openStop(t,id)}
   else if(a.startsWith('ed-'))editAction(a,el,t);
+  else if(a==='jump-day'&&$('.spreads')){showDay(el.dataset.day,true)}
   else if(a==='jump-day'||a==='jump-stop'){const n=document.getElementById(a==='jump-day'?'day-'+el.dataset.day:'stop-'+id);n?.scrollIntoView({block:a==='jump-day'?'start':'center',behavior:'smooth'});if(a==='jump-stop'){n?.classList.add('flash');setTimeout(()=>n?.classList.remove('flash'),1200)}}
   else if(a==='toggle-done'){const s=of('stop').find(x=>x.id===id);commit(()=>saveStop(t,{...s,done:!s.done}),s.done?'Marked not done':'Marked done')}
   else if(a==='plan-view'){state.ui.planView=el.dataset.v;keepUi();render()}
@@ -821,6 +1020,13 @@ document.addEventListener('click',async e=>{
   else if(a==='edit-expense')expenseEditor(t,expensesOf(t).find(x=>x.id===id));
   else if(a==='shop-all'){state.ui.shopAll=!state.ui.shopAll;keepUi();render()}
   else if(a==='open-ref')openRef(JSON.parse(el.dataset.ref));
+  else if(a==='quick-add')openQuick(t,el.dataset.id);
+  else if(a==='quick-close'){quickFiles.forEach(f=>URL.revokeObjectURL(f.url));quickFiles=[];document.querySelector('.qc')?.remove()}
+  else if(a==='quick-drop'){const [f]=quickFiles.splice(+el.dataset.i,1);if(f)URL.revokeObjectURL(f.url);quickPreview()}
+  else if(a==='quick-save')saveQuick(t);
+  else if(a==='light'){const st=el.closest('.dayc-stage'),on=st.classList.contains('lit')&&st.querySelector('.unit.on')?.dataset.id===id;lightStop(st,on?null:id)}
+  else if(a==='gallery'){const s=of('stop').find(x=>x.id===id);if(!s)return;document.querySelector('.gallery-view')?.remove();document.body.insertAdjacentHTML('beforeend',galleryHtml(s));const gv=document.querySelector('.gallery-view');hydrateThumbs(gv);gv.scrollTop=0;gv.querySelector('[data-act=gallery-close]').focus({preventScroll:true})}
+  else if(a==='gallery-close')document.querySelector('.gallery-view')?.remove();
   else if(a==='sim'){state.ui.sim={trip:t.id,date:$('#sim-day').value,time:$('#sim-time').value||'10:00'};keepUi();render()}
   else if(a==='sim-live'){state.ui.sim=null;keepUi();render()}
   else if(a==='journal-note')journalToNote(t,el.dataset.day);
@@ -839,7 +1045,7 @@ document.addEventListener('click',async e=>{
   }
 });
 $('#sync').addEventListener('click',e=>toast(e.currentTarget.title||'Sync status',e.currentTarget.dataset.state==='warn'));
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&state.ui.mapFull&&!sheet.open){toggleMapFull(false);return}if(e.key==='Escape'&&state.ui.editStop&&!sheet.open&&e.target.closest?.('form.ed')){$('form.ed [data-act=ed-close]')?.click();return}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.what[data-act],.tc-body[data-act]')){e.preventDefault();e.target.click()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.qc')){document.querySelector('[data-act=quick-close]')?.click();return}if(e.key==='Escape'&&document.querySelector('.gallery-view')){document.querySelector('.gallery-view').remove();return}if(e.key==='Escape'&&state.ui.mapFull&&!sheet.open){toggleMapFull(false);return}if(e.key==='Escape'&&state.ui.editStop&&!sheet.open&&e.target.closest?.('form.ed')){$('form.ed [data-act=ed-close]')?.click();return}if((e.key==='Enter'||e.key===' ')&&e.target.matches('.what[data-act],.tc-body[data-act]')){e.preventDefault();e.target.click()}});
 document.addEventListener('change',e=>{
   const el=e.target,t=route().trip;if(!t||el.closest('#sheet'))return;
   if(el.dataset.act==='actual'){const x=expensesOf(t).find(v=>v.id===el.dataset.id);commit(()=>put('expense',normalizeExpense({...x,actualPhp:num(el.value),amountPending:x.plannedPhp===null&&num(el.value)===null},t)),'Actual saved')}
@@ -871,8 +1077,9 @@ document.addEventListener('submit',e=>{
 });
 addEventListener('hashchange',()=>{render();scrollTo(0,0)});
 const net=()=>{$('#net').hidden=navigator.onLine!==false};addEventListener('online',net);addEventListener('offline',net);
+addEventListener('online',()=>setTimeout(flushOutbox,1500));setInterval(flushOutbox,60000);setTimeout(flushOutbox,3000);
 // Another TravelIt tab (classic view) may have changed the same records.
-document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&!sheet.open){await load();render()}});
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&!sheet.open&&!document.querySelector('.qc')){await load();render();flushOutbox()}});
 
 async function captureWorkspace({opening=false}={}){
   if(!state.db)throw Error('TravelIt is still opening.');
@@ -912,3 +1119,5 @@ window.travelItOwnedHooks=ownedTravelItHooks({ready:storageReady,getDB:()=>state
   try{state.db=await openDatabase(()=>location.reload());markReady();await load();net();render();document.documentElement.dataset.travelitTrips='ready'}
   catch(e){$('#view').innerHTML=`<div class="empty">TravelIt storage could not open: ${esc(e.message)}. Reload the page.</div>`}
 })();
+
+let wasWide=wideScreen();addEventListener('resize',()=>{if(wideScreen()!==wasWide){wasWide=wideScreen();if(route().tab==='plan')render()}});

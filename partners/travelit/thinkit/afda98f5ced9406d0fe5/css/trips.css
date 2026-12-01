@@ -211,3 +211,141 @@ body.map-open{overflow:hidden}body.map-open .tabs{z-index:auto}
 /* Trip file status: a quiet dot (tap for details); the suite shows the KeepIt connection beside it. */
 .top .sync{font-size:0;width:12px;height:12px;padding:0;border-radius:50%;background:#ffffff66;box-shadow:0 0 0 3px #ffffff1f}
 .top .sync[data-state=ok]{background:#5cc58f}.top .sync[data-state=warn]{background:#ff9a7a}
+
+/* Timeline (iPad): each day is a spread across the whole screen. A time line floats where the day needs it;
+   each stop's words and pictures sit free on the page near their time, joined by a thin leader line. */
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+body.full-plan #view{max-width:none;padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+body.full-plan main{padding-top:0}
+.canvas-bar{position:sticky;top:var(--tabs-h,48px);z-index:6;display:flex;align-items:center;gap:10px;justify-content:space-between;background:var(--bg);padding:8px 0}
+.canvas-bar .day-jump{position:static;padding:0;margin:0;flex:1;min-width:0}
+.spreads{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none;margin:0 -16px;outline:none}
+.spreads::-webkit-scrollbar{display:none}
+.spread{flex:0 0 100%;box-sizing:border-box;padding:0 16px;scroll-snap-align:start;scroll-snap-stop:always}
+.canvas-bar .day-jump a[aria-current]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.spread-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:6px 2px 0}
+.spread-head h2{font-size:clamp(24px,2.6vw,34px);margin:0;letter-spacing:-.01em}
+.dayc-stage{position:relative;height:calc(100dvh - var(--tabs-h,48px) - 132px);min-height:480px;--s:1}
+.dayc-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.dayc-lines path{fill:none;stroke-width:1.5;opacity:.7;transition:opacity .2s,stroke-width .2s}
+.dayc-axis{position:absolute;left:0;right:0;height:48px}
+.dca-line{position:absolute;left:14px;right:14px;top:28px;height:10px;border-radius:5px;background:var(--line);opacity:.55}
+.dca-tick{position:absolute;top:3px;transform:translateX(-50%);font-size:12.5px;font-weight:650;color:var(--muted);white-space:nowrap}
+.dca-tick.first{transform:none}.dca-tick.last{transform:translateX(-100%)}
+.dca-seg{position:absolute;top:25px;height:16px;border:0;border-radius:6px;padding:0;margin-left:1px;cursor:pointer;transition:transform .2s,opacity .2s}
+.dca-seg.done{opacity:.45}.dca-seg.clash{outline:2px solid #c0392b;outline-offset:-2px}
+.dca-now{position:absolute;top:20px;height:30px;width:2px;background:#c0392b;border-radius:1px}
+.dca-now::before{content:"now";position:absolute;top:-17px;left:-11px;font-size:11px;font-weight:700;color:#c0392b}
+.dayc-empty{position:absolute;left:50%;top:22%;transform:translateX(-50%)}
+/* A stop: words and pictures, no box around them. */
+.unit{position:absolute;display:flex;gap:calc(12px * var(--s));align-items:flex-start;padding:calc(6px * var(--s)) calc(8px * var(--s));border-radius:14px;background:var(--bg);transition:opacity .2s,box-shadow .2s,transform .2s}
+.unit[data-side=above]{align-items:flex-end}
+.unit.editing{box-shadow:0 0 0 2px var(--teal)}.unit.now{box-shadow:0 0 0 2px var(--coral)}
+.u-text{width:calc(228px * var(--s));display:flex;flex-direction:column;gap:2px;cursor:pointer}
+.u-time{display:flex;align-items:center;gap:6px;font-size:calc(12.5px * var(--s));font-weight:700;letter-spacing:.02em;color:var(--muted)}
+.u-dot{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.unit.clash .u-time{color:#c0392b}
+.u-title{font-size:calc(17.5px * var(--s));line-height:1.22;letter-spacing:-.005em}
+.unit.done .u-title{text-decoration:line-through;text-decoration-thickness:1px;opacity:.65}
+.u-place{font-size:calc(13px * var(--s));color:var(--muted)}
+.u-notes{margin:calc(4px * var(--s)) 0 0;padding-left:16px;font-size:calc(14px * var(--s));line-height:1.4}.u-notes li{margin:1px 0}.u-notes li::marker{color:var(--c)}
+/* Pictures big enough to enjoy; more than four become a collection. */
+.u-media{display:grid;gap:calc(8px * var(--s));grid-template-columns:repeat(2,calc(132px * var(--s)))}
+.unit.m1 .u-media{grid-template-columns:calc(190px * var(--s))}
+.unit.m2 .u-media{grid-template-columns:calc(150px * var(--s))}
+.m-tile{position:relative;display:block;padding:0;border:0;border-radius:12px;overflow:hidden;background:var(--teal-soft);aspect-ratio:4/3;box-shadow:0 2px 10px #0000001f;cursor:pointer;transition:transform .2s,box-shadow .2s;color:inherit;text-decoration:none}
+.unit.m3 .m-tile.big,.unit.m4 .m-tile.big{grid-column:1/-1}
+.m-img{display:grid;place-items:center;width:100%;height:100%;object-fit:cover;font-size:12px;color:var(--muted)}
+.m-note{background:#fffdf7;outline:1px solid var(--line);outline-offset:-1px}
+.m-note .m-img{object-fit:contain;background:#fff}
+.m-cap{position:absolute;left:0;right:0;bottom:0;padding:4px 8px;font-size:12px;font-weight:600;background:linear-gradient(#fff0,#fffffff0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m-web{display:flex;flex-direction:column;justify-content:flex-end;gap:2px;padding:10px;background:linear-gradient(160deg,var(--teal-soft),var(--paper));aspect-ratio:4/3;font-size:12px}
+.m-web b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.m-web small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m-globe{position:absolute;top:10px;left:10px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--teal);color:#fff;font-weight:700}
+.m-stack{background:transparent;box-shadow:none;overflow:visible}
+.m-stack .m-img{position:absolute;inset:0;border-radius:12px;box-shadow:0 2px 10px #00000026;background:var(--teal-soft)}
+.m-stack .m-img:nth-child(1){transform:rotate(-5deg) translate(-4px,2px)}.m-stack .m-img:nth-child(2){transform:rotate(4deg) translate(4px,-2px)}
+.m-count{position:absolute;inset:0;display:grid;place-items:center;font-size:22px;font-weight:800;color:#fff;background:#0b2f3599;border-radius:12px}
+/* Pencil hover: one stop comes forward with its pictures; the rest step back. */
+.dayc-stage.lit .unit:not(.on){opacity:.28}
+.dayc-stage.lit .dca-seg:not(.on){opacity:.3}
+.dayc-stage.lit .dayc-lines [data-id]:not(.on){opacity:.12}
+.dayc-lines path.on{stroke-width:3;opacity:1}
+.dca-seg.on{transform:scaleY(1.35)}
+.unit.on{z-index:3;box-shadow:0 10px 30px #0000001f}
+.unit.on .m-tile{box-shadow:0 0 0 3px var(--c),0 10px 26px #00000033;transform:translateY(-2px)}
+/* All of a stop's pictures and links at once. */
+.gallery-view{position:fixed;inset:0;z-index:60;overflow:auto;background:color-mix(in srgb,var(--bg) 96%,transparent);backdrop-filter:blur(6px);padding:max(20px,env(safe-area-inset-top)) 24px 40px}
+.gallery-view h2{margin:2px 0 0}
+.gv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;margin-top:16px}
+/* Editing beside the day: a docked panel, not a dialog. */
+.dock{position:fixed;right:0;top:var(--tabs-h,48px);bottom:0;width:min(440px,42vw);z-index:40;overflow:auto;background:var(--bg);border-left:1px solid var(--line);box-shadow:-8px 0 24px #0000001a;padding:12px}
+.dock .tcard.editing{border-width:1px;border-left-width:6px}
+.dock .ed{grid-template-columns:1fr}
+body.dock-open #view{padding-right:min(440px,42vw)}
+body.dock-open .canvas-bar{right:0}
+
+.dca-tick.first{transform:none}.dca-tick.first::after{left:0}.dca-tick.last{transform:translateX(-100%)}.dca-tick.last::after{left:auto;right:0}
+.cb-text>:not(.cb-notes){flex:none}.cb-notes{flex:1 1 auto;min-height:0;overflow:hidden}
+.cbox:not(.wide) .cb-thumbs{order:0;grid-auto-columns:38px}.cbox:not(.wide) .cb-thumb{width:38px}
+.dock .ed-row .field{flex:1 1 150px}.dock .ed-row .field select{width:100%}
+.dock .ed-ripple{display:flex;align-items:flex-start}
+.dock .stepper input{min-width:112px}
+
+/* Busy days: a stop's pictures run in one row beside its words (a fourth or more become the collection tile). */
+.dayc-stage[data-media=row] .u-media{grid-template-columns:none!important;grid-auto-flow:column;grid-auto-columns:calc(128px * var(--s))}
+.dayc-stage[data-media=row] .unit.m1 .u-media{grid-auto-columns:calc(168px * var(--s))}
+.dayc-stage[data-media=row] .m-tile.big{grid-column:auto!important}
+.dayc-stage:not(.lit) .unit{opacity:1}
+
+/* The day's title is one quiet line so the spread gets the screen. */
+body.full-plan main{padding-bottom:0}
+.spread-head{align-items:center;padding:2px 2px 0;min-height:44px}
+.spread-head>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.spread-head h2{font-size:clamp(20px,2vw,26px)}
+.dayc-stage{height:calc(100dvh - var(--tabs-h,48px) - 112px - env(safe-area-inset-bottom))}
+.gallery-view header{position:sticky;top:0;background:inherit;padding-bottom:8px;z-index:1}
+
+/* Timeline: the controls take one slim band; the trip header folds away and the tabs get compact. */
+body.full-plan .top{display:none}
+body.full-plan .tabs .wrap{padding-top:5px;padding-bottom:5px;padding-right:max(16px,var(--connected-controls-width,0px));max-width:none}
+body.full-plan .tabs a{min-height:32px;padding:5px 12px;font-size:14px}
+body.full-plan .canvas-bar{padding:5px 0;gap:8px}
+body.full-plan .canvas-bar .day-jump{flex:0 1 auto}
+body.full-plan .canvas-bar .day-jump a{padding:5px 11px;font-size:13px}
+body.full-plan .canvas-bar .chip{padding:5px 11px;font-size:13px;min-height:32px}
+.cb-info{flex:1;min-width:0;display:flex;align-items:center;gap:10px;white-space:nowrap;overflow:hidden}
+.cb-info b{font-size:16px;overflow:hidden;text-overflow:ellipsis}.cb-info>span.muted{font-size:13px}
+.cb-info .row{margin-left:auto;gap:6px}.cb-info .row>.muted{display:none}
+.cb-info .btn{min-height:32px;padding:4px 12px;font-size:13px}
+.spread .anytime{margin:2px 0 0}
+/* Larger pictures. */
+.u-media{grid-template-columns:repeat(2,calc(172px * var(--s)))}
+.unit.m1 .u-media{grid-template-columns:calc(260px * var(--s))}
+.unit.m2 .u-media{grid-template-columns:calc(200px * var(--s))}
+.dayc-stage[data-media=row] .u-media{grid-auto-columns:calc(170px * var(--s))}
+.dayc-stage[data-media=row] .unit.m1 .u-media{grid-auto-columns:calc(230px * var(--s))}
+.m-tile{border-radius:14px}
+.cb-info .row{flex-wrap:nowrap;flex:none}
+@media(max-width:980px){.cb-info>span.muted{display:none}.canvas-bar .day-jump a{padding:5px 9px}}
+/* A website is a link, not a picture: a slimmer tile. */
+.m-web{aspect-ratio:2/1}.m-web .m-globe{width:24px;height:24px;font-size:13px}
+
+/* Quick add: a round button always within thumb reach; a bottom sheet made for one hand. */
+.fab{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));z-index:45;width:58px;height:58px;border-radius:50%;border:0;background:var(--coral);color:#fff;font-size:32px;line-height:1;box-shadow:0 8px 22px #0000004d;display:grid;place-items:center;cursor:pointer}
+.fab[hidden]{display:none}
+.fab-n{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:var(--teal);color:#fff;font:700 12px/22px system-ui;font-style:normal;text-align:center;box-shadow:0 0 0 2px var(--bg)}
+body.dock-open .fab{right:calc(min(440px,42vw) + 18px)}
+.qc{position:fixed;inset:0;z-index:70;background:#0006;display:flex;align-items:flex-end;justify-content:center}
+.qc-card{width:min(560px,100%);max-height:92dvh;overflow:auto;box-sizing:border-box;background:var(--paper);border-radius:22px 22px 0 0;padding:16px 16px max(16px,env(safe-area-inset-bottom));display:grid;gap:10px;box-shadow:0 -10px 30px #0003}
+@media(min-width:700px){.qc{align-items:center}.qc-card{border-radius:22px}}
+.qc-card header b{font-size:19px}
+.qc-note{min-height:120px;font:inherit;font-size:17px;line-height:1.45;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--bg);resize:vertical}
+.qc-photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}.qc-photos:empty{display:none}
+.qc-ph{position:relative}.qc-ph img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px;display:block}
+.qc-x{position:absolute;top:4px;right:4px;width:28px;height:28px;border-radius:50%;border:0;background:#000a;color:#fff;font-size:18px;line-height:1}
+.qc-pick .btn{flex:1;justify-content:center}
+.qc-save{min-height:50px;font-size:17px}
+.m-pending{outline:2px dashed var(--coral);outline-offset:-2px}.m-wait{position:absolute;left:6px;bottom:6px;padding:2px 8px;border-radius:999px;background:#000b;color:#fff;font-size:11px;font-weight:700}
+img.pending{opacity:.85}

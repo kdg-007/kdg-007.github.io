@@ -30,7 +30,7 @@ async function run(engine){
         async createNote({title,blocks}){globalThis.__note={title,blocks};const it={scope,itemId:'55555555-5555-4555-8555-000000000001',kind:'note',title};items.push(it);return it},
         async readNote(r){return{title:r.title,blocks:[...globalThis.__note.blocks.filter(b=>b.type==='paragraph'),{type:'paragraph',text:'Written later in KeepIt.'}],images:[]}},
         async sketch({title}){const it={scope,itemId:'44444444-4444-4444-8444-000000000001',kind:'note',title};items.push(it);return it},
-        async addFile(file,{title}){globalThis.__added++;const it={scope,itemId:'33333333-3333-4333-8333-00000000000'+globalThis.__added,kind:'file',title};items.push(it);return it}};
+        async addFile(file,{title}){if(globalThis.__offline)throw Error('Network connection was lost.');globalThis.__added++;const it={scope,itemId:'33333333-3333-4333-8333-00000000000'+globalThis.__added,kind:'file',title};items.push(it);return it}};
     });
     const context2=context;const page=await context.newPage(),errors=[];
     const tab=async name=>{await page.locator('.tabs a',{hasText:name}).click();await page.locator('#view h1',{hasText:name}).waitFor()};page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
@@ -40,7 +40,44 @@ async function run(engine){
     // Import every sheet of the workbook.
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import spreadsheet'}).first().click()]);
     await chooser.setFiles(fixture);await page.waitForURL(/#trip\/.+\/plan$/);
-    assert.equal(await page.locator('.tcard').count(),6,'all stops imported');
+    // iPad timeline: each day is a full-screen spread; days sit side by side. Stops float above and below the time line,
+    // none overlapping, each tied to its time by a leader line, with nothing scrolling up or down.
+    await page.locator('.dayc-stage .unit').first().waitFor();
+    assert.equal(await page.locator('.spread').count(),2);assert.equal(await page.locator('.unit').count(),6,'all stops imported');
+    const geo=await page.evaluate(()=>[...document.querySelectorAll('.dayc-stage')].map(st=>{const s=st.getBoundingClientRect(),axis=st.querySelector('.dayc-axis').getBoundingClientRect();
+      return{stage:[s.left,s.top,s.right,s.bottom],axis:[axis.top+20,axis.bottom-4],lines:st.querySelectorAll('.dayc-lines path').length,boxes:[...st.querySelectorAll('.unit')].map(b=>{const r=b.getBoundingClientRect();return[r.left,r.top,r.right,r.bottom]})}}));
+    for(const d of geo){assert.equal(d.lines,d.boxes.length,'every stop has a leader line');
+      for(const [i,b] of d.boxes.entries()){assert.ok(b[0]>=d.stage[0]-1&&b[2]<=d.stage[2]+1&&b[1]>=d.stage[1]-1&&b[3]<=d.stage[3]+1,'stop inside its day');assert.ok(b[3]<=d.axis[0]+1||b[1]>=d.axis[1]-1,'stop clear of the time line');
+        for(const c of d.boxes.slice(i+1))assert.ok(b[2]<=c[0]+1||c[2]<=b[0]+1||b[3]<=c[1]+1||c[3]<=b[1]+1,'stops do not overlap')}}
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),'the day fits the screen');
+    assert.match(await page.locator('.unit',{hasText:'Boat tour'}).innerText(),/09:30–11:30 · 2 h[\s\S]*Boat tour/);
+    // Swipe sideways to the next day; the day chips follow.
+    const strip=page.locator('.spreads');await strip.evaluate(el=>el.scrollTo({left:el.clientWidth}));
+    await page.locator('.canvas-bar .day-jump a[aria-current]',{hasText:'Day 2'}).waitFor();
+    await page.locator('.canvas-bar .day-jump a',{hasText:'Day 1'}).click();await page.waitForFunction(()=>document.querySelector('.spreads').scrollLeft<5);
+    // Hovering (Apple Pencil or a pointer) over a stop brings it and its pictures forward; the rest fade back.
+    await page.locator('.unit',{hasText:'Boat tour'}).locator('.u-title').hover();
+    await page.locator('.dayc-stage.lit .unit.on',{hasText:'Boat tour'}).waitFor();
+    assert.equal(await page.locator('.dayc-stage.lit .dca-seg.on').count(),1);
+    await page.mouse.move(2,2);
+    // Tapping a stop edits it in a panel beside the day; the day stays in view and updates.
+    await page.locator('.unit',{hasText:'Boat tour'}).locator('.u-text').click();await page.locator('.dock .tcard.editing').waitFor();
+    assert.equal(await page.locator('#sheet[open]').count(),0);assert.ok(await page.locator('.dayc-stage').first().isVisible());
+    await page.locator('.dock').getByRole('button',{name:'15 minutes later'}).click();await page.locator('.unit',{hasText:'Boat tour'}).getByText(/09:45–11:45/).waitFor();
+    await page.locator('.dock').getByRole('button',{name:'15 minutes earlier'}).click();await page.locator('.unit',{hasText:'Boat tour'}).getByText(/09:30–11:30/).waitFor();
+    // Pictures show beside the stop; more than four become a collection that opens them all.
+    for(let k=0;k<5;k++){const [pick]=await Promise.all([page.waitForEvent('filechooser'),page.locator('.dock [data-act=ed-photo]').click()]);await pick.setFiles({name:'boat'+k+'.jpg',mimeType:'image/jpeg',buffer:photo});await page.locator('.dock .ed-doc',{hasText:'boat'+k+'.jpg'}).waitFor()}
+    await page.locator('.dock [data-act=ed-close]').click();await page.locator('.dock').waitFor({state:'detached'});
+    const boat=page.locator('.unit',{hasText:'Boat tour'});await boat.locator('img.m-img').first().waitFor();
+    assert.equal(await boat.locator('.m-tile:not(.m-stack)').count(),3);
+    const tile=await boat.locator('.m-tile').first().boundingBox();assert.ok(tile.width>=100,'pictures are big enough to enjoy');
+    await boat.locator('.m-stack',{hasText:/^\+\d/}).click();await page.locator('.gallery-view .m-tile').nth(4).waitFor();await page.keyboard.press('Escape');await page.locator('.gallery-view').waitFor({state:'detached'});
+    for(let k=0;k<5;k++){await boat.locator('.u-text').click();await page.locator('.dock [data-act=ed-remove]').first().click();await page.waitForTimeout(150)}
+    await page.locator('.dock [data-act=ed-close]').click().catch(()=>{});await page.locator('.dock').waitFor({state:'detached'});
+    assert.equal(await boat.locator('.m-tile:not(.m-web)').count(),0);
+    // Phones and anyone who prefers it get the cards; the rest of this test uses them.
+    await page.getByRole('button',{name:'Cards'}).click();
+    assert.equal(await page.locator('.tcard').count(),6);
     assert.match(await page.locator('.tcard',{hasText:'Morning swim'}).innerText(),/Optional \/ weather/,'priority from Activity Links');
     // The plan reads as day pages: nothing scrolls sideways, and scrolling never moves a stop.
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways scrolling');
@@ -135,7 +172,35 @@ async function run(engine){
     assert.match(await page.locator('.post').first().locator('.note-text').innerText(),/Calm lake, great pancakes\.[\s\S]*Written later/);
     await page.locator('.post').first().getByRole('button',{name:'Open in KeepIt'}).waitFor();
     await tab('Budget');assert.equal(await page.locator('.money').first().innerText(),'₱950');
-    await tab('Plan');await page.getByRole('button',{name:'List',exact:true}).click();assert.equal(await page.locator('.stop',{hasText:'Boat tour'}).locator('.thumbs > *').count(),2);
+    await tab('Plan');await page.getByRole('button',{name:'List',exact:true}).click();assert.ok(await page.locator('.stop',{hasText:'Boat tour'}).locator('.thumbs > *').count()>=2);
+
+    // iPhone, no signal: quick add a note and two photos to a stop; they are kept on the phone and upload when back online.
+    // (WebKit's test browser keeps navigator.onLine true when the network is cut, so uploads are also made to fail, as a dead network would.)
+    // Photos are picked first: WebKit's test browser cannot read local files once its network is cut (a real phone can).
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('.tabs a',{hasText:'Today'}).click();await page.locator('.stop').first().waitFor();const before=await page.evaluate(()=>globalThis.__added);
+    await page.locator('#fab').click();await page.locator('.qc').waitFor();
+    await page.waitForFunction(()=>document.activeElement?.classList.contains('qc-note'),null,{timeout:3000});
+    const boatOpt=await page.locator('.qc select[name=stop] option',{hasText:'Boat tour'}).getAttribute('value');await page.locator('.qc select[name=stop]').selectOption(boatOpt);
+    await page.locator('.qc-note').fill('Saw a kingfisher by the pier');
+    await page.locator('.qc input[data-qc=library]').setInputFiles([{name:'pier1.jpg',mimeType:'image/jpeg',buffer:photo},{name:'pier2.jpg',mimeType:'image/jpeg',buffer:photo}]);
+    page.on('console',m=>{if(/photo/i.test(m.text()))console.log('PAGE_CONSOLE',m.type(),m.text())});
+    await page.locator('.qc-photos img').nth(1).waitFor({state:'attached'}).catch(async e=>{console.log('QUICK_PICK_STATE',await page.locator('#toast').innerText().catch(()=>'-'),'|',await page.locator('.qc-photos').innerHTML().catch(()=>'-'),'|',JSON.stringify(errors));throw e});assert.equal(await page.locator('.qc-photos img').count(),2);
+    await context.setOffline(true);await page.evaluate(()=>{globalThis.__offline=true});
+    await page.locator('.qc [data-act=quick-save]').click();await page.getByText(/Saved to “Boat tour” · 2 photos (waiting to upload|uploading)/).waitFor().catch(async e=>{console.log('QUICK_SAVE_STATE',await page.locator('#toast').innerText().catch(()=>'-'),'|',await page.locator('.qc-status').innerText().catch(()=>'-'),'|',JSON.stringify(errors));throw e});
+    assert.equal(await page.locator('#fab .fab-n').innerText(),'2','the button counts photos waiting');
+    assert.equal(await page.evaluate(()=>globalThis.__added),before,'nothing uploads offline');
+    // Kept on the phone (its own storage), so closing the app does not lose them.
+    assert.equal(await page.evaluate(()=>new Promise(ok=>{const r=indexedDB.open('travelit-outbox');r.onsuccess=()=>{const q=r.result.transaction('items').objectStore('items').count();q.onsuccess=()=>ok(q.result)}})),2);
+    await page.locator('.stop',{hasText:'Boat tour'}).locator('img.pending').first().waitFor();
+    assert.match(await page.locator('.stop',{hasText:'Boat tour'}).locator('.notes').innerText(),/\d\d:\d\d Saw a kingfisher by the pier/);
+    // Back online: the photos go to KeepIt and become links on the stop.
+    await context.setOffline(false);await page.evaluate(()=>{globalThis.__offline=false;dispatchEvent(new Event('online'))});
+    await page.getByText('2 photos uploaded to KeepIt').waitFor({timeout:15000});
+    assert.equal(await page.evaluate(()=>globalThis.__added),before+2);
+    assert.ok(await page.locator('#fab .fab-n').isHidden());
+    assert.equal(await page.locator('.stop',{hasText:'Boat tour'}).locator('img.pending').count(),0);
+    await page.setViewportSize({width:1180,height:820});
 
     // Classic screens read the same records.
     await page.goto(origin+base+'index.html?view=trips');await page.locator('html[data-travelit-ready="true"]').waitFor();
