@@ -45,7 +45,7 @@ function packRow(sizes, gap = 12, step = 20, mark = 10) {
 /**
  * @param {Function} JsPDF the jsPDF class
  * @param {{trip,stops,places,packing,expenses}} bundle
- * @param {{sections?:Set<string>, day?:string, paper?:'A4'|'A3'|'Letter', made?:Date, fonts?:{regular:string,medium:string}, photos?:Map<string,string>, map?:{image:string,width:number,height:number,project:Function}|null}} o
+ * @param {{roads?:{kind:string,coords:number[][]}[], sections?:Set<string>, day?:string, paper?:'A4'|'A3'|'Letter', made?:Date, fonts?:{regular:string,medium:string}, photos?:Map<string,string>, map?:{image:string,width:number,height:number,project:Function}|null}} o
  */
 export function buildPackagePdf(JsPDF, {trip, stops, places, packing = [], expenses = []}, o = {}) {
   const sections = o.sections || new Set(PACKAGE_SECTIONS.map(s => s[0])), day = o.day || '', made = o.made || new Date();
@@ -120,7 +120,19 @@ export function buildPackagePdf(JsPDF, {trip, stops, places, packing = [], expen
       const s = Math.min((w - 2 * pad) / Math.max(1e-6, x1 - x0), (h - 2 * pad) / Math.max(1e-6, y1 - y0));
       const cx = x + w / 2, cy = y + h / 2, mx0 = (x0 + x1) / 2, my0 = (y0 + y1) / 2;
       project = (lat, lng) => [cx + (lng * Math.PI / 180 - mx0) * s, cy - (merc(lat) - my0) * s];
-      font(7.5, false, MUTED);doc.text('No street map was available (offline); places are drawn to scale.', x + 10 * k, y + h - 9 * k);
+      // Without street tiles, the roads saved on this device for offline use are drawn instead.
+      if (o.roads?.length) {
+        const ROAD = {'road-major': ['#e8a33d', 2.2], 'road-secondary': ['#f2d27a', 1.7], 'road-local': ['#b9c0bd', 0.8], 'road-path': ['#c9cfcc', 0.5]};
+        fill('#f1eee7');doc.rect(x + 1, y + 1, w - 2, h - 2, 'F');
+        doc.saveGraphicsState();doc.rect(x + 1, y + 1, w - 2, h - 2, null);doc.clip();doc.discardPath();
+        for (const kind of ['road-path', 'road-local', 'road-secondary', 'road-major']) { const [c, lw] = ROAD[kind];stroke(c);doc.setLineWidth(lw * k);doc.setLineCap('round');doc.setLineJoin('round');
+          for (const r of o.roads) { if ((ROAD[r.kind] ? r.kind : 'road-local') !== kind) continue;
+            const pts = [];for (const [lng, lat] of r.coords) { const q = project(lat, lng), last = pts.at(-1);if (!last || Math.abs(q[0] - last[0]) + Math.abs(q[1] - last[1]) > 0.8) pts.push(q); }
+            if (pts.length < 2 || pts.every(q => q[0] < x) || pts.every(q => q[0] > x + w) || pts.every(q => q[1] < y) || pts.every(q => q[1] > y + h)) continue;
+            doc.lines(pts.slice(1).map((q, i) => [q[0] - pts[i][0], q[1] - pts[i][1]]), pts[0][0], pts[0][1], [1, 1], 'S'); } }
+        doc.restoreGraphicsState();
+        font(6, false, MUTED);doc.text('Offline road map · © OpenStreetMap contributors', x + w - 6 * k, y + h - 5 * k, {align: 'right'});
+      } else { font(7.5, false, MUTED);doc.text('No street map could load (no signal and no roads saved offline); places are drawn to scale.', x + 10 * k, y + h - 9 * k); }
     }
     const r = 9 * k, at = pins.map(p => project(+p.lat, +p.lng)), pos = at.map(q => [...q]);
     // Pins that would overlap fan out in a ring, with a line back to the real spot (as on the app's map).
@@ -148,8 +160,8 @@ export function buildPackagePdf(JsPDF, {trip, stops, places, packing = [], expen
     const l = onDay(d).filter(s => s.time), anytime = onDay(d).filter(s => !s.time), stay = nightOf(d);
     const label = `Day ${all.indexOf(d) + 1} of ${all.length} · ${shortDay(d)}`;
     // Each stop as the app draws it: time in its colour, title, place, the note bullets, link chips and photos.
-    const build = () => l.map(s => { const u = k * fs;
-      const p = place(s.placeId), ty = typeOf(s), b = bullets(s.notes), web = hosts(s, p), photos = (s.keepItDocuments || []).filter(x => x.kind !== 'note').map(x => o.photos?.get(x.itemId)).filter(Boolean).slice(0, 2);
+    const build = (maxB, withPhotos, withWeb) => l.map(s => { const u = k * fs;
+      const p = place(s.placeId), ty = typeOf(s), all = bullets(s.notes), b = all.length > maxB ? [...all.slice(0, Math.max(0, maxB - 1)), `+${all.length - Math.max(0, maxB - 1)} more in the app`] : all, web = withWeb ? hosts(s, p) : [], photos = !withPhotos ? [] : (s.keepItDocuments || []).filter(x => x.kind !== 'note').map(x => o.photos?.get(x.itemId)).filter(Boolean).slice(0, 2);
       const wText = (b.join(' ').length > 260 ? 230 : 190) * u;
       const time = `${s.time}${s.durationMinutes ? `–${hhmm(mins(s.time) + s.durationMinutes)} · ${dur(s.durationMinutes)}` : ''}${s.done ? ' · done' : ''}`;
       const title = lines(s.title, wText, 10, true), placeL = p ? lines(p.name, wText, 8) : [], notes = b.map(x => lines(x, wText - 9 * u, 8));
@@ -157,11 +169,19 @@ export function buildPackagePdf(JsPDF, {trip, stops, places, packing = [], expen
       if (web.length) h += 18 * u;if (photos.length) h += 62 * u;
       return {s, p, ty, time, title, placeL, notes, web, photos, w: wText + 16 * u, h, start: mins(s.time), end: mins(s.time) + (s.durationMinutes || 15)};
     });
-    const room = W - 2 * M - 10 * k, band = 30 * k, gap = 8 * k, avail = H - 24 * k - 50 * k - 28 * k - (anytime.length ? 14 * k : 0);
+    const room = W - 2 * M - 10 * k, band = 30 * k, gap = 8 * k, anyH = anytime.length ? lines(`Any time: ${anytime.map(s => txt(s.title)).join(', ')}`, W - 2 * M, 8).length * 10 * k + 4 * k : 0, avail = H - 24 * k - 50 * k - 28 * k - anyH;
     const wrap = units => { const rows = [];let a = 0;for (let i = 1; i <= units.length; i++) if (i === units.length || packRow(units.slice(a, i + 1).map(u => [u.w, u.h])).width > room) { rows.push(units.slice(a, i));a = i; } return rows; };
     const tall = rows => rows.reduce((t, r) => { const pk = packRow(r.map(u => [u.w, u.h]));return t + Math.max(0, ...pk.out.filter(q => !q.side).map(q => q.h)) + Math.max(0, ...pk.out.filter(q => q.side).map(q => q.h)) + band + 2 * gap + 14 * k; }, 0);
     // The largest card size that keeps the whole day on one page; a very full day continues on the next page.
-    let units, rows;for (const f of [1, 0.92, 0.85, 0.78, 0.72, 0.66]) { fs = f;units = build();rows = wrap(units);if (tall(rows) <= avail) break; }
+    // A day always fits its page. Keep as much of each stop's notes as fits with the cards at a readable size
+    // (the rest stays in the app, marked "+N more"); photos and link chips go before notes are cut to one line,
+    // and only a very full day is drawn smaller still.
+    const tries = [];
+    for (const nb of [8, 6, 5, 4, 3]) for (const f of [1, 0.92, 0.85, 0.8, 0.75, 0.7]) tries.push([f, nb, 1, 1]);
+    for (const nb of [3, 2]) for (const f of [0.8, 0.75, 0.7, 0.66]) tries.push([f, nb, 0, 1]);
+    for (const f of [0.7, 0.66, 0.62]) tries.push([f, 2, 0, 0], [f, 1, 0, 0]);
+    for (let f = 0.58; f > 0.2; f -= 0.04) tries.push([f, 1, 0, 0]);
+    let units, rows;for (const [f, nb, ph, wb] of tries) { fs = f;units = build(nb, ph, wb);rows = wrap(units);if (tall(rows) <= avail) break; }
     const dayScale = fs;fs = 1;
     let y = newPage(label), pageTop = y;
     font(18, true);doc.text(longDay(d), M, y + 14 * k);
@@ -337,12 +357,14 @@ async function staticMap(points, width, height) {
   return {image: canvas.toDataURL('image/jpeg', 0.85), width, height, project: (lat, lng) => [lng2x(lng) * span - left, lat2y(lat) * span - top]};
 }
 /** Makes the package PDF. `photo(ref)` may return a cached image (data URL) for a stop's photo. */
-export async function makePackagePdf(bundle, options = {}, {photo} = {}) {
+export async function makePackagePdf(bundle, options = {}, {photo, roads} = {}) {
   const {JsPDF, fonts} = await load(), sections = options.sections || new Set(PACKAGE_SECTIONS.map(s => s[0]));
   const pins = [];for (const s of bundle.stops) { const p = bundle.places.find(x => x.id === s.placeId);if (pinned(p) && (!options.day || s.date === options.day)) pins.push([+p.lat, +p.lng]); }
   const [W, H] = PAGES[options.paper] || PAGES.A4, k = W / 841.89;
   const map = sections.has('overview') ? await staticMap(pins, Math.round((W - 2 * 28 * k - 268 * k) * 2), Math.round((H - 72 * k) * 2)).catch(() => null) : null;
+  const pts = pins.length ? pins : [], box = pts.length && {minLat: Math.min(...pts.map(p => p[0])) - 0.05, maxLat: Math.max(...pts.map(p => p[0])) + 0.05, minLng: Math.min(...pts.map(p => p[1])) - 0.05, maxLng: Math.max(...pts.map(p => p[1])) + 0.05};
+  const roadLines = !map && box && roads && sections.has('overview') ? await roads(box).catch(() => []) : [];
   const photos = new Map();
   if (photo && sections.has('days')) for (const s of bundle.stops) for (const d of (s.keepItDocuments || []).filter(x => x.kind !== 'note').slice(0, 2)) { if (photos.has(d.itemId)) continue;const u = await photo(d).catch(() => null);if (u) photos.set(d.itemId, u); }
-  return buildPackagePdf(JsPDF, bundle, {...options, sections, fonts, map, photos}).output('blob');
+  return buildPackagePdf(JsPDF, bundle, {...options, sections, fonts, map, photos, roads: roadLines}).output('blob');
 }

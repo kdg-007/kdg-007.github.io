@@ -118,4 +118,15 @@ test('the PDF package: drawn like the app, map, things to bring, budget table, t
   assert.equal(one.getNumberOfPages(),1,'a single day leaves out the trip-wide pages');
   assert.ok(Math.abs(one.internal.pageSize.getWidth()-1190.55)<1,'A3 landscape');
   const none=buildPackagePdf(JsPDF,bundle,{sections:new Set(),fonts});assert.equal(none.getNumberOfPages(),1);
+  // Offline: the roads saved on the device are drawn under the pins.
+  const pins=bundle.places.filter(p=>p.lat!=null&&p.lat!=='');const c=[+pins[0].lng,+pins[0].lat];
+  const roads=[{kind:'road-major',coords:[[c[0]-0.05,c[1]-0.05],[c[0]+0.05,c[1]+0.05]]},{kind:'road-local',coords:[[c[0]-0.05,c[1]+0.05],[c[0]+0.05,c[1]-0.05]]}];
+  const plain=buildPackagePdf(JsPDF,bundle,{sections:new Set(['overview']),fonts}).output(),withRoads=buildPackagePdf(JsPDF,bundle,{sections:new Set(['overview']),fonts,roads}).output();
+  assert.ok(withRoads.length>plain.length+50,'roads are drawn under the pins');
+  // A very busy day still comes out as one page.
+  const busy=join(mkdtempSync(join(tmpdir(),'trip-pdf-')),'b.xlsx');execFileSync('python3',[new URL('./trip-workbook-variants.py',import.meta.url).pathname,busy,'busy']);
+  const rb=readTripWorkbook(new Uint8Array(readFileSync(busy))),bb={trip:rb.trip,stops:rb.stops,places:rb.places,packing:rb.packing,expenses:rb.expenses};
+  const full=[...new Set(bb.stops.map(s=>s.date))].sort((a,b)=>bb.stops.filter(s=>s.date===b).length-bb.stops.filter(s=>s.date===a).length)[0];
+  bb.stops.push(...bb.stops.filter(s=>s.date===full).map((s,i)=>({...s,id:s.id+'x'+i,title:s.title+' (again)',notes:(s.notes||'')+'\n'+'Extra line of notes. '.repeat(6)})));
+  assert.equal(buildPackagePdf(JsPDF,bb,{day:full,sections:new Set(['days']),fonts}).getNumberOfPages(),1,'a day with many stops fits one page');
 });

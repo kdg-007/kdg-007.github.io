@@ -22,7 +22,8 @@ try{
   const browser=await engine.launch({headless:true});
   try{
    const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
-   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   const tilePng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');let tileHits=0;  // stands in for a street tilelet tileHits=0;
+   await context.route('**/*',route=>{const u=new URL(route.request().url());if(u.host==='tile.openstreetmap.org'){tileHits++;return route.fulfill({status:200,contentType:'image/png',headers:{'access-control-allow-origin':'*'},body:tilePng});}return u.origin===origin?route.continue():route.abort();});
    const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
    await page.goto(origin+'/partners/travelit/thinkit/afda98f5ced9406d0fe5/trips.html');
    const chooser=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import spreadsheet'}).first().click();await (await chooser).setFiles(book);
@@ -46,14 +47,15 @@ try{
    await page.locator('[data-act=package][data-day="2026-12-05"]').first().click();
    await page.locator('#sheet select[name=day]').waitFor();assert.equal(await page.locator('#sheet select[name=day]').inputValue(),'2026-12-05');
    await page.locator('#sheet').getByRole('button',{name:'Make PDF'}).click();await page.locator('#sheet').getByText('PDF ready').waitFor({timeout:30000});
-   const dayPdf=await pdfBytes();assert.ok(dayPdf.startsWith('%PDF-'),'a PDF file');assert.ok((dayPdf.match(/\/Type \/Page\b/g)||[]).length>=1);
+   const dayPdf=await pdfBytes();assert.ok(dayPdf.startsWith('%PDF-'),'a PDF file');assert.equal((dayPdf.match(/\/Type \/Page\b/g)||[]).length,3,'a busy day: its map, the whole day on one page, its places');
+   assert.ok(tileHits>0&&/\/Subtype \/Image/.test(dayPdf),'the street map is printed into the PDF, not only the pins');
    assert.match(await page.locator('#sheet').innerText(),/Busy · Sat, Dec 5\.pdf|· Sat, Dec 5\.pdf/);assert.match(await page.locator('#sheet').innerText(),/Not saved in KeepIt: Open TravelIt from KeepIt/);
    await page.locator('#sheet').getByRole('button',{name:'Print instead'}).click();await page.waitForFunction(()=>window.__prints.length===1);
    const printed=await page.evaluate(()=>window.__prints[0]);assert.equal((printed.match(/<section class="day">/g)||[]).length,1);assert.match(printed,/Busy day stop 14/);
    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('#print-package')).display),'none','the printable package stays off screen');
    await page.getByRole('link',{name:'Trip details'}).click();await page.locator('#sheet').getByRole('button',{name:'Trip package (PDF)'}).click();
    await page.locator('#sheet').getByRole('button',{name:'Make PDF'}).click();await page.locator('#sheet').getByText('PDF ready').waitFor({timeout:30000});
-   const tripPdf=await pdfBytes();assert.ok(tripPdf.startsWith('%PDF-'));assert.ok((tripPdf.match(/\/Type \/Page\b/g)||[]).length>=6,'cover, bookings, notes, three days, places, budget, packing');
+   const tripPdf=await pdfBytes();assert.ok(tripPdf.startsWith('%PDF-'));assert.ok((tripPdf.match(/\/Type \/Page\b/g)||[]).length>=6,'overview, days, things to bring, budget, bookings, places, notes');
    await page.locator('#sheet').getByRole('button',{name:'Close'}).click();
    // The map names every pin it can and fans out pins that would overlap, so each one can be seen and tapped.
    await page.getByRole('link',{name:'Map',exact:true}).click();await page.locator('.leaflet-marker-icon .pin').nth(6).waitFor();await page.waitForTimeout(800);

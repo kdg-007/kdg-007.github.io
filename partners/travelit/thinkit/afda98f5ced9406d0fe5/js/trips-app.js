@@ -1017,7 +1017,12 @@ async function makePackage(t,options){
     const c=document.createElement('canvas'),k=Math.min(1,800/Math.max(img.width,img.height));c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',0.8)};
   const name=`${t.title.replace(/[\\/:*?"<>|]+/g,'-').slice(0,80).trim()||'Trip'} · ${options.day?dayName(options.day):'trip package'}.pdf`;
   toast('Making the PDF…');let file,saved=null,why='';
-  try{const blob=await makePackagePdf(tripBundle(t),options,{photo});file=new File([blob],name,{type:'application/pdf'})}
+  // Roads saved for offline use, for the map page when street tiles cannot load.
+  const roads=async b=>{const hit=x=>x.minLat<=b.maxLat&&x.maxLat>=b.minLat&&x.minLng<=b.maxLng&&x.maxLng>=b.minLng,out=[];
+    for(const m of (state.atlases||[]).filter(m=>hit(m.bounds))){const want=m.tiles.filter(d=>!d.bounds||hit(d.bounds));
+      for(const row of await getAtlasTiles(state.db,m.id,want))for(const f of row?.features||[])for(const g of f.groups||[]){out.push({kind:f.kind,coords:g.coords});if(out.length>40000)return out}}
+    return out};
+  try{const blob=await makePackagePdf(tripBundle(t),options,{photo,roads});file=new File([blob],name,{type:'application/pdf'})}
   catch(e){toast(e.message||'The PDF could not be made.',true);return}
   if(bridge()?.addFile){try{saved=await bridge().addFile(file,{title:name})}catch(e){why=e.message||'KeepIt did not take the file.'}}else why='Open TravelIt from KeepIt to keep a copy there.';
   const url=URL.createObjectURL(file),kb=Math.max(1,Math.round(file.size/1024));
