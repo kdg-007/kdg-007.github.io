@@ -7,9 +7,26 @@ import {normalizeTrip,normalizePlace,normalizeStop,normalizePacking,validCoords}
 import {normalizeExpense,EXPENSE_CATEGORIES} from './trip-costs.js';
 
 const clean=v=>v===null||v===undefined?'':String(v).trim();
-function table(sheet){
+// Workbooks are written by people: a title banner may sit above the header row, and columns go by
+// several names ("Details / contingency" for Notes, "Estimated cost (₱)" for Planned PHP …).
+const key=h=>clean(h).toLowerCase().replace(/\s+/g,' ');
+const ALIASES={
+  activity:{'details / contingency':'Notes','details':'Notes','description':'Notes','remarks':'Notes','start time':'Start','time':'Start','activity type':'Type','title':'Activity'},
+  summary:{'date / metric':'Metric','item':'Metric','plan / value':'Value','status / instruction':'Notes'},
+  places:{'map link':'Navigation URL','navigation link':'Navigation URL','coordinate source url':'Source URL','source':'Source URL','navigation note':'Pin note','lat':'Latitude','lng':'Longitude','lon':'Longitude','name':'Place'},
+  costs:{'estimated cost (₱)':'Planned PHP','estimated cost':'Planned PHP','planned':'Planned PHP','planned (₱)':'Planned PHP','budget':'Planned PHP','budget (₱)':'Planned PHP','confirmed paid (₱)':'Actual PHP','paid (₱)':'Actual PHP','paid':'Actual PHP','actual':'Actual PHP','actual (₱)':'Actual PHP','item / basis':'Item'},
+  bookings:{'reservation / service':'Property','name':'Property','hotel':'Property','details to confirm':'Notes','date(s)':'Dates','dates':'Dates','budget (₱)':'Budget'},
+};
+const KNOWN=new Set(['code','activity','date','start','finish','end','duration','type','place id','notes','priority','metric','value','place','latitude','longitude','category','item','unit','quantity','owner','status','property','check-in','check-out','confirmation','planned php','actual php','activity code','navigation url','source url','coordinate status','pin note','item id',...Object.values(ALIASES).flatMap(Object.keys)]);
+/** The header is whichever of the opening rows names the most known columns, so a title banner above it is skipped. */
+function table(sheet,aliases={}){
   if(!sheet?.rows?.length)return [];
-  const [head,...rows]=sheet.rows;const cols=Object.entries(head.cells).map(([c,cell])=>[c,clean(cell.value)]).filter(([,h])=>h);
+  // Score the opening rows by how many cells are known column names; banners and data rows score low.
+  const known=r=>Object.values(r.cells).filter(c=>typeof c.value==='string'&&KNOWN.has(key(c.value))).length;
+  const scores=sheet.rows.slice(0,8).map(known),best=Math.max(...scores);
+  const at=best>=2?scores.indexOf(best):0;
+  const head=sheet.rows[at],rows=sheet.rows.slice(at+1);
+  const cols=Object.entries(head.cells).map(([c,cell])=>[c,clean(cell.value)]).filter(([,h])=>h).map(([c,h])=>[c,aliases[key(h)]||h]);
   return rows.map(r=>{const o={};for(const [c,h] of cols){const cell=r.cells[c];o[h]=cell?cell.value:null;o[h+'#format']=cell?.format||'';}return o;})
     .filter(o=>cols.some(([,h])=>clean(o[h])!==''));
 }
@@ -19,22 +36,38 @@ const toTime=v=>{if(typeof v==='number'){const m=Math.round((v%1)*1440);return `
 const toMinutes=v=>{if(typeof v==='number')return Math.round(v*1440);const t=clean(v).match(/^(\d+):(\d{2})/);return t?Number(t[1])*60+Number(t[2]):0;};
 const num=v=>{if(v===null||v===undefined||clean(v)==='')return null;const n=Number(v);return Number.isFinite(n)?n:null;};
 const KIND={Meal:'Meal',Transport:'Travel',Travel:'Travel',Hotel:'Hotel','Prep/Admin':'Other',Tour:'Activity',Free:'Activity'};
-const COST={Meals:'Food',Food:'Food',Accommodation:'Accommodation',Activities:'Activities',Parking:'Parking',Transport:'Other transport',Seafood:'Shopping',Pasalubong:'Shopping',Shopping:'Shopping'};
+const COST={Tour:'Activities',Tours:'Activities',Hotel:'Accommodation',Lodging:'Accommodation',Fuel:'Other transport',Tolls:'Other transport',Meals:'Food',Food:'Food',Accommodation:'Accommodation',Activities:'Activities',Parking:'Parking',Transport:'Other transport',Seafood:'Shopping',Pasalubong:'Shopping',Shopping:'Shopping'};
 const navFrom=text=>(clean(text).match(/https?:\/\/\S+/)||[''])[0].replace(/[).,;]+$/,'');
 const stripNav=text=>clean(text).replace(/Navigation:\s*https?:\/\/\S+/g,'').replace(/\s*[;|]\s*$/,'').trim();
 
+const MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+/** "05–06 Dec", "6 Dec", "Dec 9–10" (in the trip's year) → [check-in, check-out] as YYYY-MM-DD, or blanks. */
+function dayRange(text,year){
+  const t=clean(text).toLowerCase().replace(/[–—]/g,'-');let m,d1,d2,mon;
+  if((m=t.match(/^(\d{1,2})\s*-\s*(\d{1,2})\s+([a-z]{3})/)))[d1,d2,mon]=[m[1],m[2],m[3]];
+  else if((m=t.match(/^([a-z]{3})[a-z]*\.?\s+(\d{1,2})\s*-\s*(\d{1,2})/)))[mon,d1,d2]=[m[1],m[2],m[3]];
+  else if((m=t.match(/^(\d{1,2})\s+([a-z]{3})/)))[d1,d2,mon]=[m[1],m[1],m[2]];
+  else return ['',''];
+  const month=MONTHS.indexOf(mon.slice(0,3));if(month<0||!year)return ['',''];
+  const iso=d=>`${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;return [iso(d1),iso(d2)];
+}
 export function readTripWorkbook(bytes,{now=new Date().toISOString(),uid=()=>crypto.randomUUID()}={}){
   const wb=readExcelWorkbook(bytes);
-  const acts=table(sheetLike(wb,'Activity','Activities','Itinerary'));
-  if(!acts.length)throw Error('The workbook needs an Activity sheet with Code, Activity, Date and Start columns.');
-  const summary=Object.fromEntries(table(sheetLike(wb,'Trip Summary')).map(r=>[clean(r.Metric),r]));
+  const actSheet=sheetLike(wb,'Activity','Activities','Itinerary'),rowsIn=table(actSheet,ALIASES.activity);
+  // Day headings ("1.00 DAY 1") and note lines carry no date: they are skipped, and said so.
+  const acts=rowsIn.filter(a=>toDate(a.Date,wb)),headings=rowsIn.length-acts.length;
+  const first=actSheet?.rows?.[0]?.cells||{},banner=Object.keys(first).length<=2&&!KNOWN.has(key(first.A?.value))?clean(first.A?.value):'';
+  if(!rowsIn.length)throw Error('The workbook needs an Activity sheet with Code, Activity, Date and Start columns.');
+  const summary=Object.fromEntries(table(sheetLike(wb,'Trip Summary'),ALIASES.summary).map(r=>[clean(r.Metric),r]));
   const dates=acts.map(a=>toDate(a.Date,wb)).filter(Boolean).sort();
-  const title=clean(summary.Trip?.Value)||'Imported trip';
+  if(!dates.length)throw Error('No dates found in the Activity sheet. It needs a Date column (for example 2026-12-05) under a header row naming Code, Activity, Date and Start.');
+  const title=clean(summary.Trip?.Value)||banner.split('|')[0].trim()||'Imported trip';
   const trip=normalizeTrip({title,startDate:dates[0],endDate:dates.at(-1),timezone:'Asia/Manila',subtitle:clean(summary.Trip?.Notes),departFrom:clean(summary.Departure?.Notes),notes:''},now);
   const report={warnings:[],counts:{}};
+  if(headings)report.warnings.push(`${headings} heading or note row${headings===1?'':'s'} without a date in the Activity sheet ${headings===1?'was':'were'} skipped.`);
   // Places: full register first, then the legacy pins sheet for anything missing.
   const placeById=new Map();
-  for(const r of [...table(sheetLike(wb,'Location Register')),...table(sheetLike(wb,'Places & Maps','Places'))]){
+  for(const r of [...table(sheetLike(wb,'Location Register'),ALIASES.places),...table(sheetLike(wb,'Places & Maps','Places'),ALIASES.places)]){
     const code=clean(r['Place ID']);if(!code||placeById.has(code))continue;
     const lat=num(r.Latitude),lng=num(r.Longitude),ok=lat!==null&&lng!==null&&validCoords(lat,lng);
     const nav=navFrom(r['Navigation URL']),src=navFrom(r['Source URL']);
@@ -54,12 +87,13 @@ export function readTripWorkbook(bytes,{now=new Date().toISOString(),uid=()=>cry
     const q=Math.max(1,Math.min(999,Math.round(num(r.Quantity)??1)));
     return normalizePacking({id:uid(),label:clean(r.Item),group:clean(r.Category),unit:clean(r.Unit),quantity:q,owner:clean(r.Owner),packed:/^packed$/i.test(clean(r.Status)),notes:clean(r.Notes)},trip,now);
   });
-  const expenses=table(sheetLike(wb,'Cost Estimate','Budget')).map(r=>{
+  const expenses=table(sheetLike(wb,'Cost Estimate','Budget'),ALIASES.costs).map(r=>{
     const group=clean(r.Category),date=toDate(r.Date,wb),stop=codeToStop.get(clean(r['Activity Code']));
     const planned=num(r['Planned PHP']),actual=num(r['Actual PHP']);
     return normalizeExpense({id:uid(),label:clean(r.Item),category:COST[group]||(EXPENSE_CATEGORIES.includes(group)?group:'Other'),group,date:date>=trip.startDate&&date<=trip.endDate?date:null,plannedPhp:planned,actualPhp:actual,amountPending:planned===null&&actual===null,stopId:stop?.id||'',notes:clean(r.Notes)},trip,now);
   });
-  const bookings=table(sheetLike(wb,'Hotels & Bookings','Bookings')).map(r=>({id:uid(),name:clean(r.Property),placeId:placeById.get(clean(r['Place ID']))?.id||null,checkIn:toDate(r['Check-in'],wb),checkOut:toDate(r['Check-out'],wb),status:clean(r.Status),confirmation:clean(r.Confirmation),notes:clean(r.Notes)}));
+  const year=Number(trip.startDate.slice(0,4));
+  const bookings=table(sheetLike(wb,'Hotels & Bookings','Bookings'),ALIASES.bookings).map(r=>{const span=dayRange(r.Dates,year);return {id:uid(),name:clean(r.Property),placeId:placeById.get(clean(r['Place ID']))?.id||null,checkIn:toDate(r['Check-in'],wb)||span[0],checkOut:toDate(r['Check-out'],wb)||span[1],status:clean(r.Status),confirmation:clean(r.Confirmation),notes:[clean(r.Notes),clean(r.Location),clean(r.Contact)].filter(Boolean).join(' · ')};});
   const shopSheet=wb.sheets.find(s=>/shopping/i.test(s.name));
   const shopping=table(shopSheet).map(r=>[r,Object.keys(r).filter(k=>!k.endsWith('#format'))]).filter(([r,keys])=>clean(r['Item ID'])&&clean(r[keys[1]])).map(([r,keys])=>{
     return {id:uid(),name:clean(r[keys[1]]),group:shopSheet.name.replace(/\s*shopping/i,'').trim(),unit:'kg',lowPhp:num(r['Low PHP/kg']),highPhp:num(r['High PHP/kg']),pricePhp:num(r['Budget PHP/kg']),plannedQty:num(r['Planned kg']),boughtQty:num(r['Actual kg']),paidPhp:num(r['Actual PHP'])};});

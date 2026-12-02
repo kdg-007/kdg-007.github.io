@@ -178,3 +178,7 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 - Fixed: a KeepIt open or sync arriving while ThinkIt was still committing a project change could flag a false save conflict and stop further saving until reload (caught by the new check about half the time). KeepIt's open/capture now wait for the change to finish.
 - Timeline limits raised (3,000 milestones, 40 points, 20,000-character notes …) and never silently applied: an import or paste that goes past one says so.
 - The connected host asks the browser to keep the site's storage persistent (one grant covers KeepIt, ThinkIt, LiveIt and TravelIt).
+
+## TravelIt: spreadsheet import on My trips (Dec 2026)
+- Fixed "Enter valid start and end dates." when importing a trip workbook whose Activity sheet has a title banner above the header row: the importer took the banner as the header, found no Date column and passed empty dates on. The header is now the opening row naming the most known columns; dateless day-heading/note rows are skipped (and reported); a sheet with no dates gets a clear message.
+- Column names people actually use are read: Details / contingency (notes), Estimated cost (₱) / Confirmed paid (₱), Reservation / service with Date(s) like "05–06 Dec" (check-in/out in the trip's year), Map link / Coordinate source URL, Trip Summary "Date / metric · Plan / value · Status / instruction". Tour costs count as Activities. Synthetic test workbook `tests/trip-workbook-variants.py`. TravelIt released as trips-12.
