@@ -484,7 +484,7 @@ function watchDays(){const box=$('.spreads');if(!box)return;let timer;
 let canvasObserver=null;
 function mountCanvas(){canvasObserver?.disconnect();const view=$('#view'),stages=[...view.querySelectorAll('.dayc-stage')];if(!stages.length)return;
   layoutCanvas(view);const seen=new Map(stages.map(st=>[st,st.clientWidth+'x'+innerHeight]));
-  canvasObserver=new ResizeObserver(entries=>{for(const e of entries){const st=e.target,key=st.clientWidth+'x'+innerHeight;if(seen.get(st)!==key){seen.set(st,key);st.style.minHeight='';layoutCanvas({querySelectorAll:()=>[st]})}}});
+  canvasObserver=new ResizeObserver(entries=>{for(const e of entries){const st=e.target,key=st.clientWidth+'x'+innerHeight;if(seen.get(st)!==key){seen.set(st,key);/* next frame: laying out inside the observer callback trips its loop guard */requestAnimationFrame(()=>{st.style.minHeight='';layoutCanvas({querySelectorAll:()=>[st]})})}}});
   stages.forEach(st=>canvasObserver.observe(st))}
 
 function stopCard(t,s,f={},mo){
