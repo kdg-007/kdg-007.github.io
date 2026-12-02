@@ -4,9 +4,9 @@ function mountThinkItTimeline({getDocument,getPage,makeSession,markDirty}){
  const frame=document.getElementById('tlFrame');
  let ready=false,projectId=null,pageRef=null,session=null,pageId=null,title=null,theme=null;
  function validModel(model){
-  return model?.format==='thinkit-timeline'&&model.version===1&&Array.isArray(model.events)&&model.events.length<=600&&
+  return model?.format==='thinkit-timeline'&&model.version===1&&Array.isArray(model.events)&&model.events.length<=3000&&
    Array.isArray(model.categories)&&Array.isArray(model.eras)&&Array.isArray(model.sources)&&
-   new TextEncoder().encode(JSON.stringify(model)).length<=8*1024*1024;
+   new TextEncoder().encode(JSON.stringify(model)).length<=24*1024*1024;
  }
  function send(type,data){frame.contentWindow.postMessage({channel,session,pageId,type,...data},location.origin);}
  function activate(){

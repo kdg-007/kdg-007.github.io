@@ -1,0 +1,476 @@
+{
+ "format": "DIAGRAMIT",
+ "version": 3,
+ "id": "mx58uzdh_nrwjieo",
+ "name": "Saved work fixture",
+ "pages": [
+  {
+   "id": "mx58uzdh_ijp0jhw",
+   "name": "Flowchart 1",
+   "mode": "flow",
+   "nodes": [
+    {
+     "id": "mx58v0js_cbo2dsl",
+     "shape": "process",
+     "x": 372,
+     "y": 240,
+     "w": 168,
+     "h": 68,
+     "label": "Fixture flow root",
+     "parentId": null,
+     "collapsed": false,
+     "pinned": false,
+     "groupId": null,
+     "fill": "plain",
+     "fontSize": 13,
+     "stroke": "",
+     "strokeWidth": 1.7,
+     "strokeStyle": "solid",
+     "fontFamily": "sans",
+     "fontWeight": 600,
+     "italic": false,
+     "textColor": "#173B50",
+     "textAlign": "center",
+     "data": {
+      "role": "",
+      "department": ""
+     },
+     "outlineOrder": 1,
+     "wbsCodeOverride": null,
+     "dependencies": [],
+     "outlineParentId": null,
+     "layoutManaged": true
+    },
+    {
+     "id": "mx58v156_o94tb6n",
+     "shape": "process",
+     "x": 372,
+     "y": 340,
+     "w": 168,
+     "h": 68,
+     "label": "Fixture flow child",
+     "parentId": null,
+     "collapsed": false,
+     "pinned": false,
+     "groupId": null,
+     "fill": "plain",
+     "fontSize": 13,
+     "stroke": "",
+     "strokeWidth": 1.7,
+     "strokeStyle": "solid",
+     "fontFamily": "sans",
+     "fontWeight": 600,
+     "italic": false,
+     "textColor": "#173B50",
+     "textAlign": "center",
+     "data": {
+      "role": "",
+      "department": ""
+     },
+     "outlineOrder": 2,
+     "wbsCodeOverride": null,
+     "dependencies": [],
+     "outlineParentId": null,
+     "layoutManaged": true
+    }
+   ],
+   "edges": [
+    {
+     "id": "mx58v156_9wjxm7b",
+     "from": "mx58v0js_cbo2dsl",
+     "to": "mx58v156_o94tb6n",
+     "kind": "flow",
+     "fromPort": "auto",
+     "toPort": "auto",
+     "route": "orthogonal",
+     "label": "",
+     "arrowStart": "none",
+     "arrowEnd": "filled",
+     "parallelOffset": 0,
+     "bendOffset": null,
+     "bendAxis": null,
+     "fromFraction": 0.5,
+     "toFraction": 0.5
+    }
+   ],
+   "annotations": [],
+   "outlineSettings": {
+    "version": 1,
+    "codeLabel": "WBS",
+    "preset": "standard",
+    "prefix": "",
+    "separator": ".",
+    "padding": 0,
+    "startAt": 1,
+    "showDependencies": true,
+    "showParent": true
+   }
+  },
+  {
+   "id": "mx58v2o3_ru0kg6z",
+   "name": "Mind Map 1",
+   "mode": "mind",
+   "nodes": [
+    {
+     "id": "mx58v3u9_j1bxixk",
+     "shape": "topic",
+     "x": 372,
+     "y": 240,
+     "w": 167,
+     "h": 65,
+     "label": "Fixture mind root",
+     "parentId": null,
+     "collapsed": false,
+     "pinned": false,
+     "groupId": null,
+     "fill": "plain",
+     "fontSize": 13,
+     "stroke": "",
+     "strokeWidth": 1.7,
+     "strokeStyle": "solid",
+     "fontFamily": "sans",
+     "fontWeight": 600,
+     "italic": false,
+     "textColor": "#173B50",
+     "textAlign": "center",
+     "data": {
+      "role": "",
+      "department": ""
+     },
+     "outlineOrder": 1,
+     "wbsCodeOverride": null,
+     "dependencies": [],
+     "layoutManaged": true
+    },
+    {
+     "id": "mx58v4f4_wj8x9p7",
+     "shape": "subtopic",
+     "x": 577,
+     "y": 240,
+     "w": 167,
+     "h": 65,
+     "label": "Fixture mind child",
+     "parentId": "mx58v3u9_j1bxixk",
+     "collapsed": false,
+     "pinned": false,
+     "groupId": null,
+     "fill": "blue",
+     "fontSize": 13,
+     "stroke": "",
+     "strokeWidth": 1.7,
+     "strokeStyle": "solid",
+     "fontFamily": "sans",
+     "fontWeight": 600,
+     "italic": false,
+     "textColor": "#173B50",
+     "textAlign": "center",
+     "data": {
+      "role": "",
+      "department": ""
+     },
+     "outlineOrder": 2,
+     "wbsCodeOverride": null,
+     "dependencies": [],
+     "layoutManaged": true
+    }
+   ],
+   "edges": [],
+   "annotations": [],
+   "mindLayout": {
+    "style": "balanced",
+    "siblingGap": 38,
+    "levelGap": 96,
+    "branchGap": 90,
+    "side": "right",
+    "scope": "all",
+    "order": "manual"
+   },
+   "outlineSettings": {
+    "version": 1,
+    "codeLabel": "WBS",
+    "preset": "standard",
+    "prefix": "",
+    "separator": ".",
+    "padding": 0,
+    "startAt": 1,
+    "showDependencies": true,
+    "showParent": true
+   }
+  },
+  {
+   "id": "mx58v5zf_itvycz4",
+   "name": "Org Chart 1",
+   "mode": "org",
+   "nodes": [
+    {
+     "id": "mx58v75p_fwf8pfc",
+     "shape": "person",
+     "x": 360,
+     "y": 240,
+     "w": 176,
+     "h": 82,
+     "label": "Fixture org root",
+     "parentId": null,
+     "collapsed": false,
+     "pinned": false,
+     "groupId": null,
+     "fill": "plain",
+     "fontSize": 13,
+     "stroke": "",
+     "strokeWidth": 1.7,
+     "strokeStyle": "solid",
+     "fontFamily": "sans",
+     "fontWeight": 600,
+     "italic": false,
+     "textColor": "#173B50",
+     "textAlign": "center",
+     "data": {
+      "role": "",
+      "department": ""
+     },
+     "outlineOrder": 1,
+     "wbsCodeOverride": null,
+     "dependencies": []
+    },
+    {
+     "id": "mx58v7qz_jwmmhet",
+     "shape": "person",
+     "x": 170,
+     "y": 400,
+     "w": 176,
+     "h": 82,
+     "label": "Fixture org child",
+     "parentId": "mx58v75p_fwf8pfc",
+     "collapsed": false,
+     "pinned": false,
+     "groupId": null,
+     "fill": "plain",
+     "fontSize": 13,
+     "stroke": "",
+     "strokeWidth": 1.7,
+     "strokeStyle": "solid",
+     "fontFamily": "sans",
+     "fontWeight": 600,
+     "italic": false,
+     "textColor": "#173B50",
+     "textAlign": "center",
+     "data": {
+      "role": "",
+      "department": ""
+     },
+     "outlineOrder": 2,
+     "wbsCodeOverride": null,
+     "dependencies": []
+    }
+   ],
+   "edges": [],
+   "annotations": [],
+   "orgLayout": {
+    "style": "standard",
+    "siblingGap": 44,
+    "levelGap": 86,
+    "branchGap": 94,
+    "cardWidth": 200,
+    "cardHeight": 82,
+    "uniform": true,
+    "scope": "all",
+    "parentAlign": "center",
+    "order": "manual"
+   },
+   "outlineSettings": {
+    "version": 1,
+    "codeLabel": "Outline Number",
+    "preset": "standard",
+    "prefix": "",
+    "separator": ".",
+    "padding": 0,
+    "startAt": 1,
+    "showDependencies": true,
+    "showParent": true
+   }
+  },
+  {
+   "id": "mx58v99h_xwa8cu2",
+   "name": "Bubble Diagram 1",
+   "mode": "bubble",
+   "nodes": [],
+   "edges": [],
+   "annotations": [],
+   "bubbleData": {
+    "format": "diagramit-bubble-template",
+    "schema": 2,
+    "title": "Saved work fixture bubble",
+    "spaces": [],
+    "relations": {},
+    "flows": [],
+    "generated": false,
+    "zoneTemplate": "RESIDENTIAL"
+   }
+  },
+  {
+   "id": "mx58vaq9_n5roel3",
+   "name": "Business Model Canvas 1",
+   "mode": "bmc",
+   "nodes": [],
+   "edges": [],
+   "annotations": [],
+   "bmcData": {
+    "format": "thinkit-bmc",
+    "version": 1,
+    "blocks": {
+     "partners": "",
+     "activities": "",
+     "resources": "",
+     "value": "Fixture value proposition",
+     "relationships": "",
+     "channels": "",
+     "segments": "",
+     "costs": "",
+     "revenue": ""
+    },
+    "updatedAt": "2026-12-01T22:04:16.786Z"
+   }
+  },
+  {
+   "id": "mx58vdfh_h8q24nk",
+   "name": "Timeline 1",
+   "mode": "timeline",
+   "nodes": [],
+   "edges": [],
+   "annotations": [],
+   "timelineData": {
+    "format": "thinkit-timeline",
+    "version": 1,
+    "title": "f",
+    "subtitle": "",
+    "series": "",
+    "footer": "",
+    "scale": "even",
+    "squeeze": 3,
+    "categories": [
+     {
+      "id": "af0237cc-1142-4356-a8ca-77f7743d3004",
+      "name": "Monuments",
+      "color": "#2f5fb3"
+     },
+     {
+      "id": "38ae13e8-5379-473f-aa56-caba3d6b305d",
+      "name": "Temples",
+      "color": "#2e8a5b"
+     }
+    ],
+    "sources": [
+     {
+      "key": "A",
+      "text": "Ancient buildings index — https://example.org/a"
+     },
+     {
+      "key": "B",
+      "text": "Modern buildings index — https://example.org/b"
+     }
+    ],
+    "eras": [
+     {
+      "id": "d0322d8a-c59b-4af2-a157-7e25fad887cc",
+      "title": "Ancient",
+      "subtitle": "Stone and concrete.",
+      "from": "3000 BCE",
+      "to": "500 CE",
+      "range": "3000 BCE–500 CE",
+      "why": "",
+      "recall": "",
+      "notes": ""
+     },
+     {
+      "id": "4d2f02f6-e007-427f-9164-f4a347639b4e",
+      "title": "Modern",
+      "subtitle": "Iron, steel and glass.",
+      "from": "1800",
+      "to": "2000",
+      "range": "1800–2000",
+      "why": "",
+      "recall": "",
+      "notes": ""
+     }
+    ],
+    "events": [
+     {
+      "id": "e0a11fe7-89ac-49be-9730-ab9cfa8d8cb0",
+      "when": "2600–2500 BCE*",
+      "note": "",
+      "title": "Great Pyramid",
+      "text": "Built for Khufu at Giza.",
+      "bullets": [
+       "Limestone",
+       "Granite chambers"
+      ],
+      "category": "af0237cc-1142-4356-a8ca-77f7743d3004",
+      "sources": "A",
+      "era": "d0322d8a-c59b-4af2-a157-7e25fad887cc",
+      "order": 0
+     },
+     {
+      "id": "06bf488d-4425-41f7-b200-a9a87be3b3d9",
+      "when": "447–432 BCE",
+      "note": "",
+      "title": "Parthenon",
+      "text": "Doric temple on the Acropolis.",
+      "bullets": [
+       "Pentelic marble"
+      ],
+      "category": "38ae13e8-5379-473f-aa56-caba3d6b305d",
+      "sources": "A",
+      "era": "d0322d8a-c59b-4af2-a157-7e25fad887cc",
+      "order": 1
+     },
+     {
+      "id": "1c884cd1-0656-4c3a-bc0b-09f21b0c140b",
+      "when": "118–128 CE",
+      "note": "",
+      "title": "Pantheon",
+      "text": "Unreinforced concrete dome.",
+      "bullets": [
+       "Oculus"
+      ],
+      "category": "38ae13e8-5379-473f-aa56-caba3d6b305d",
+      "sources": "B",
+      "era": "d0322d8a-c59b-4af2-a157-7e25fad887cc",
+      "order": 2
+     },
+     {
+      "id": "b165f29d-22a7-4ebc-a262-6866b51cd627",
+      "when": "1889",
+      "note": "",
+      "title": "Eiffel Tower",
+      "text": "Wrought-iron lattice tower for the World’s Fair.",
+      "bullets": [
+       "Paris"
+      ],
+      "category": "af0237cc-1142-4356-a8ca-77f7743d3004",
+      "sources": "B",
+      "era": "4d2f02f6-e007-427f-9164-f4a347639b4e",
+      "order": 3
+     },
+     {
+      "id": "d58072d0-b33f-4720-8c4a-a7627440848e",
+      "when": "1930s",
+      "note": "",
+      "title": "Art Deco skyscrapers",
+      "text": "",
+      "bullets": [
+       "New York"
+      ],
+      "category": "af0237cc-1142-4356-a8ca-77f7743d3004",
+      "sources": "B",
+      "era": "4d2f02f6-e007-427f-9164-f4a347639b4e",
+      "order": 4
+     }
+    ],
+    "updatedAt": "2026-12-01T22:04:20.874Z"
+   }
+  }
+ ],
+ "activePageId": "mx58uzdh_ijp0jhw",
+ "createdAt": "2026-12-01T22:04:00.533Z",
+ "updatedAt": "2026-12-01T22:04:03.167Z"
+}

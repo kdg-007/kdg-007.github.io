@@ -1,6 +1,9 @@
 (() => {
   const root = document.documentElement;
   root.dataset.connectedBoot='true';
+  // Ask the browser to keep this site's saved work (KeepIt library, ThinkIt, LiveIt, TravelIt) even when the
+  // device runs low on space. Same site, so one grant covers every app. Harmless if declined or unsupported.
+  try { navigator.storage?.persisted?.().then(kept => { if (!kept) navigator.storage.persist?.().catch(() => {}); }).catch(() => {}); } catch {}
   document.querySelectorAll('link[data-connected-style]').forEach(link=>{
     link.addEventListener('load',()=>{link.media='all';},{once:true});
     if(link.sheet)link.media='all';

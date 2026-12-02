@@ -103,7 +103,10 @@ async function checkWorkspace(browser){
   await tl.locator('.spread').first().locator('.unit',{hasText:'Safety bicycle'}).locator('.u-title').hover();
   await tl.locator('.stage.lit .unit.on',{hasText:'Safety bicycle'}).waitFor();
   await tl.locator('.spread').first().locator('.unit',{hasText:'Safety bicycle'}).locator('.u-text').click();
-  await tl.locator('#dock [name=when]').fill('c. 1885*');await tl.locator('#whenHint').getByText(/1885 \(a year, approximate\) · marked uncertain/).waitFor();
+  // The editor opens beside the page and the page re-flows; type once it has settled.
+  await tl.locator('#dock [name=title]').and(tl.locator('[value^="Safety bicycle"]')).waitFor();await page.waitForTimeout(400);
+  for(let i=0;i<3&&!await tl.locator('#whenHint').getByText(/1885 \(a year, approximate\) · marked uncertain/).isVisible();i++){await tl.locator('#dock [name=when]').fill('c. 1885*');await page.waitForTimeout(300);}
+  await tl.locator('#whenHint').getByText(/1885 \(a year, approximate\) · marked uncertain/).waitFor();
   await tl.locator('#dock [name=note]').fill('Several makers claim the first.');
   await tl.locator('#dock [name=title]').fill('Safety bicycle (Rover)');
   await tl.locator('.spread').first().locator('.unit',{hasText:'Safety bicycle (Rover)'}).getByText('c. 1885*').waitFor();
@@ -124,7 +127,7 @@ async function checkWorkspace(browser){
   await shell.locator('#btnSave').click();await shell.locator('#saveStatus[data-state=saved]').waitFor();
   await page.reload();await shell.locator('#diStartResume').click();
   await tl.locator('.unit',{hasText:'Safety bicycle (Rover)'}).first().waitFor();
-  console.log('DBG',await tl.locator('.spread .sh').allInnerTexts(),await tl.locator('#spreads').evaluate(b=>[b.clientWidth,innerWidth,innerHeight]));assert.equal(await tl.locator('.spread').count(),3);
+  assert.equal(await tl.locator('.spread').count(),3);
   assert.deepEqual(errors,[]);
   return project;
  }finally{await context.close();}

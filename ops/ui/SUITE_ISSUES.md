@@ -172,3 +172,9 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 - On Timeline pages ThinkIt's empty ribbon band is hidden, and the page chips became one pager (‹ era menu part ›), leaving the bar room for its controls.
 - A swipe always settles on a whole page; the era menu jumps straight to a far page.
 
+
+## Saved work survives updates (Dec 2026)
+- New CI check `partners/connected/saved-work-survives.browser.mjs` (Chromium + WebKit): every dated folder in `fixtures/saved-work/` (files saved by that day's ThinkIt — all six page types including Timeline and Business Model Canvas — TravelIt and LiveIt) must open with the current code with nothing lost, also after opening the Timeline/Canvas editors and after a reload from device storage. `contract.json` freezes the browser databases, stores and storage names that hold saved work: a release may add, never rename, remove or downgrade. Add a new dated folder whenever a file format changes; never edit old ones.
+- Fixed: a KeepIt open or sync arriving while ThinkIt was still committing a project change could flag a false save conflict and stop further saving until reload (caught by the new check about half the time). KeepIt's open/capture now wait for the change to finish.
+- Timeline limits raised (3,000 milestones, 40 points, 20,000-character notes …) and never silently applied: an import or paste that goes past one says so.
+- The connected host asks the browser to keep the site's storage persistent (one grant covers KeepIt, ThinkIt, LiveIt and TravelIt).
