@@ -71,7 +71,7 @@ export function readTripWorkbook(bytes,{now=new Date().toISOString(),uid=()=>cry
     const code=clean(r['Place ID']);if(!code||placeById.has(code))continue;
     const lat=num(r.Latitude),lng=num(r.Longitude),ok=lat!==null&&lng!==null&&validCoords(lat,lng);
     const nav=navFrom(r['Navigation URL']),src=navFrom(r['Source URL']);
-    placeById.set(code,normalizePlace({id:uid(),code,name:clean(r.Place),category:'Destination',stage:'Planned',lat:ok?lat:'',lng:ok?lng:'',sourceUrl:src,navigationUrl:nav,coordinateStatus:clean(r['Coordinate status'])||(ok?'Pinned':'Link only'),notes:clean(r['Pin note'])},now));
+    placeById.set(code,normalizePlace({id:uid(),code,name:clean(r.Place),category:'Destination',stage:'Planned',lat:ok?lat:'',lng:ok?lng:'',sourceUrl:src,navigationUrl:nav,coordinateStatus:clean(r['Coordinate status'])||(ok?'Pinned':'Link only'),notes:[clean(r['Pin note']),...[['Address',r.Address],['Contact',r.Contact],['Hours',r['Hours / access']||r.Hours]].filter(([,v])=>clean(v)).map(([k,v])=>`${k}: ${clean(v)}`)].filter(Boolean).join('\n')},now));
   }
   const links=new Map(table(sheetLike(wb,'Activity Links')).map(r=>[clean(r.Code),r]));
   const codeToStop=new Map();
@@ -98,11 +98,16 @@ export function readTripWorkbook(bytes,{now=new Date().toISOString(),uid=()=>cry
     return normalizeExpense({id:uid(),label:clean(r.Item),category:COST[group]||(EXPENSE_CATEGORIES.includes(group)?group:'Other'),group,date:date>=trip.startDate&&date<=trip.endDate?date:null,plannedPhp:planned,actualPhp:actual,amountPending:planned===null&&actual===null,stopId:stop?.id||'',notes:clean(r.Notes)},trip,now);
   });
   const year=Number(trip.startDate.slice(0,4));
-  const bookings=table(sheetLike(wb,'Hotels & Bookings','Bookings'),ALIASES.bookings).map(r=>{const span=dayRange(r.Dates,year);return {id:uid(),name:clean(r.Property),placeId:placeById.get(clean(r['Place ID']))?.id||null,checkIn:toDate(r['Check-in'],wb)||span[0],checkOut:toDate(r['Check-out'],wb)||span[1],status:clean(r.Status),confirmation:clean(r.Confirmation),notes:[clean(r.Notes),clean(r.Location),clean(r.Contact)].filter(Boolean).join(' · ')};});
+  const bookings=table(sheetLike(wb,'Hotels & Bookings','Bookings'),ALIASES.bookings).map(r=>{const span=dayRange(r.Dates,year);return {id:uid(),name:clean(r.Property),placeId:placeById.get(clean(r['Place ID']))?.id||null,checkIn:toDate(r['Check-in'],wb)||span[0],checkOut:toDate(r['Check-out'],wb)||span[1],status:clean(r.Status),confirmation:clean(r.Confirmation),amountPhp:num(r.Budget??r['Amount PHP']??r.Amount)||null,notes:[clean(r.Notes),clean(r.Location),clean(r.Contact),clean(r['Source / booking link'])].filter(Boolean).join(' · ')};});
   const shopSheet=wb.sheets.find(s=>/shopping/i.test(s.name));
   const shopping=table(shopSheet).map(r=>[r,Object.keys(r).filter(k=>!/#(format|formula)$/.test(k))]).filter(([r,keys])=>clean(r['Item ID'])&&clean(r[keys[1]])).map(([r,keys])=>{
     return {id:uid(),name:clean(r[keys[1]]),group:shopSheet.name.replace(/\s*shopping/i,'').trim(),unit:'kg',lowPhp:num(r['Low PHP/kg']),highPhp:num(r['High PHP/kg']),pricePhp:num(r['Budget PHP/kg']),plannedQty:num(r['Planned kg']),boughtQty:num(r['Actual kg']),paidPhp:num(r['Actual PHP'])};});
-  const finalTrip=normalizeTrip({...trip,bookings,shopping},now);
+  // Sheets that are about the trip as a whole (open decisions, sources) become the trip's own notes, editable in Trip details.
+  const noteSheet=(names,line)=>{const rows=table(sheetLike(wb,...names));return rows.length?rows.map(line).filter(Boolean).join('\n'):''};
+  const decisions=noteSheet(['Review & Decisions','Decisions','Open items','Issues'],r=>{const v=k=>clean(r[k]);return [v('Priority')&&`[${v('Priority')}]`,v('Scope'),v('Issue / finding')||v('Issue'),v('Required decision or verification')&&`→ ${v('Required decision or verification')}`,v('Status')&&`(${v('Status')})`].filter(Boolean).join(' ')});
+  const sources=noteSheet(['Sources & Import Guide','Sources'],r=>{const v=k=>clean(r[k]);return [v('Topic'),v('Source / instruction')||v('Source'),v('URL / evidence')||v('URL')].filter(Boolean).join(' — ')});
+  const notes=[decisions&&`Open decisions\n${decisions}`,sources&&`Sources\n${sources}`].filter(Boolean).join('\n\n');
+  const finalTrip=normalizeTrip({...trip,bookings,shopping,notes},now);
   report.counts={stops:stops.length,places:placeById.size,packing:packing.length,expenses:expenses.length,bookings:bookings.length,shopping:shopping.length};
   return {trip:finalTrip,places:[...placeById.values()],stops,packing,expenses,report};
 }

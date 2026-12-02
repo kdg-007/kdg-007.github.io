@@ -10,7 +10,8 @@ import {inspectInstalledAtlas} from './atlas-pack-tools.js';
 import {downloadRoadRegion} from './road-region-download.js';
 import {tripRoadBounds,downloadMainRoads,downloadRoadBox,viewPieces} from './trip-route-roads.js';
 import {exportTripWorkbook,itineraryHtml} from './trip-workbook-export.js';
-import {normalizeTrip,normalizeStop,normalizePlace,normalizePacking,tripDateAt,validCoords,uid} from './domain.js';
+import {normalizeTrip,normalizeStop,normalizePlace,normalizePacking,tripDateAt,validCoords,uid,PLACE_CATEGORIES} from './domain.js';
+import {DISCOVERY_STAGES} from './travel-planning.js';
 import {normalizeExpense,EXPENSE_CATEGORIES} from './trip-costs.js';
 import {readTripWorkbook} from './trip-workbook-import.js';
 import {ownedTravelItHooks} from './owned-keepit-hooks.js';
@@ -291,7 +292,9 @@ function viewToday(t){
    <label class="field" style="flex:1">Note<input name="note" placeholder="e.g. halo-halo, parking"></label><button class="btn teal">Add spend</button></form>
    <form class="row" data-form="journal-line" data-day="${day}" style="margin-top:12px;align-items:flex-end"><label class="field" style="flex:1">Journal · ${dayName(day)}<input name="line" placeholder="What happened?"></label><button class="btn">Add</button><button type="button" class="btn" data-act="journal-photo" data-day="${day}">Add photo</button></form></section>`;
   const late=mode==='during'&&(cur||next)?lateHtml(t,day,(cur||next).id):'';
-  return `${sim}${hero}${late}${before}${quick}<div class="section-head"><h2>Day ${dayIdx} · ${list.length} stops</h2><button class="btn sm" data-act="new-stop" data-day="${day}">Add stop</button></div><ul class="stops">${list.map(s=>stopRow(t,s,{now:s===cur})).join('')||'<li class="stop"><span></span><span class="muted">No stops on this day.</span></li>'}</ul>`;
+  // The trip's own notes (open decisions, contacts, sources): always at hand, edited in Trip details.
+  const notes=t.notes?`<details class="card trip-notes" style="margin-top:14px"${mode==='before'?' open':''}><summary><b>Trip notes</b> <span class="small muted">· edit in Trip details</span></summary><div class="small" style="white-space:pre-wrap;margin-top:8px">${esc(t.notes)}</div></details>`:'';
+  return `${sim}${hero}${late}${before}${notes}${quick}<div class="section-head"><h2>Day ${dayIdx} · ${list.length} stops</h2><button class="btn sm" data-act="new-stop" data-day="${day}">Add stop</button></div><ul class="stops">${list.map(s=>stopRow(t,s,{now:s===cur})).join('')||'<li class="stop"><span></span><span class="muted">No stops on this day.</span></li>'}</ul>`;
 }
 
 /* ---------- Running late: shift the rest of a day ---------- */
@@ -900,9 +903,15 @@ function placeEditor(p,{after}={}){
     <label class="field">Google Maps or Waze link<input name="navigationUrl" type="url" value="${esc(p.navigationUrl||'')}" placeholder="Paste a link; coordinates in it are used for the pin"></label>
     <div class="two"><label class="field">Latitude<input name="lat" inputmode="decimal" value="${esc(p.lat??'')}"></label><label class="field">Longitude<input name="lng" inputmode="decimal" value="${esc(p.lng??'')}"></label></div>
     <p class="small muted" style="margin:0">No coordinates? Save it, then use “Set pin on map” in the Map tab.</p>
+    <div class="two"><label class="field">Kind<select name="category">${opt(PLACE_CATEGORIES.map(x=>[x,x]),p.category||'Other')}</select></label><label class="field">Stage<select name="stage">${opt(DISCOVERY_STAGES.map(x=>[x,x]),p.stage||'Idea')}</select></label></div>
     <label class="field">Source or website<input name="sourceUrl" type="url" value="${esc(p.sourceUrl||'')}"></label><label class="field">Notes<textarea name="notes">${esc(p.notes||'')}</textarea></label>`,
-    footer:`<span class="grow"></span><button class="btn teal" value="save">Save place</button>`,
-    onSubmit:async fd=>{let {lat,lng}=fd;const m=(fd.navigationUrl||'').match(/(?:@|[?&](?:q|ll|query)=)(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/);
+    footer:`${isNew?'':'<button class="btn danger" value="delete" formnovalidate>Delete place</button>'}<span class="grow"></span><button class="btn teal" value="save">Save place</button>`,
+    onSubmit:async(fd,v)=>{
+      if(v==='delete'){const used=of('stop').filter(s=>s.placeId===p.id),booked=of('trip').filter(t=>(t.bookings||[]).some(b=>b.placeId===p.id));
+        if(!confirm(`Delete “${p.name}”?${used.length?` ${used.length} stop${used.length===1?' keeps its':'s keep their'} details but will no longer point to this place.`:''}`))return false;
+        return commit(async()=>{for(const s of used)await put('stop',{...s,placeId:null});
+          for(const t of booked)await saveTrip(t,{bookings:t.bookings.map(b=>b.placeId===p.id?{...b,placeId:null}:b)});await remove('place',p.id)},'Place deleted')}
+      let {lat,lng}=fd;const m=(fd.navigationUrl||'').match(/(?:@|[?&](?:q|ll|query)=)(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/);
       if((!lat||!lng)&&m){lat=m[1];lng=m[2]}
       let saved;const ok=await commit(async()=>{saved=normalizePlace({...p,...fd,lat:lat||'',lng:lng||'',coordinateStatus:lat&&lng&&!(p.lat&&p.lng)?'From link':p.coordinateStatus});await put('place',saved)},'Place saved');
       if(ok&&after){sheet.close();after(saved);return false}return ok}});
@@ -946,6 +955,9 @@ function tripEditor(t){
   openSheet({title:isNew?'New trip':'Trip details',
     body:`<label class="field">Trip name<input name="title" required value="${esc(t.title)}"></label><label class="field">Who and what<input name="subtitle" value="${esc(t.subtitle||'')}" placeholder="Family of three; beach and seafood"></label>
     <div class="three"><label class="field">Start<input name="startDate" type="date" required value="${esc(t.startDate)}"></label><label class="field">End<input name="endDate" type="date" required value="${esc(t.endDate)}"></label><label class="field">Leaving from<input name="departFrom" value="${esc(t.departFrom||'')}"></label></div>
+    <label class="field">Time zone <small class="muted">(sets “Today” and “now” during the trip)</small><input name="timezone" list="tzlist" value="${esc(t.timezone||'Asia/Manila')}" autocomplete="off"></label>
+    <datalist id="tzlist">${(()=>{try{return Intl.supportedValuesOf('timeZone')}catch{return ['Asia/Manila','Asia/Tokyo','Asia/Singapore','Asia/Hong_Kong','Asia/Seoul','Europe/London','America/Los_Angeles']}})().map(z=>`<option value="${esc(z)}">`).join('')}</datalist>
+    <label class="field">Trip notes<textarea name="notes" rows="6" placeholder="Open decisions, contacts, reminders">${esc(t.notes||'')}</textarea></label>
     ${isNew?'':`<div><b>Share and export</b><p class="small muted" style="margin:4px 0 8px">The Excel file uses the same layout as the import, so it can be edited and imported again.</p>
     <div class="row"><button class="btn sm" data-sact="share-itinerary">Share itinerary</button><button class="btn sm" data-sact="export-xlsx">Excel file</button><button class="btn sm" data-sact="export-keepit">Save Excel to KeepIt</button></div></div>`}`,
     onAction:async(act,b)=>shareOrExport(t,act,b),

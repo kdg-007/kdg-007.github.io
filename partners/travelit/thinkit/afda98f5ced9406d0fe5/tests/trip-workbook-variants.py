@@ -29,10 +29,12 @@ sheets={
  'Hotels & Bookings':[row(1,['Date(s)','Reservation / service','Location','Contact','Status','Details to confirm','Budget (₱)','Source / booking link']),
                       row(2,['05–06 Dec','Sample Inn','Town centre','Front desk','CONFIRMED','Check-in after 14:00',3000,'Sample']),
                       row(3,['06–07 Dec','Sample Lodge','Hill road','Front desk','NOT BOOKED','Reserve family room',2500,'Sample'])],
- 'Places & Maps':[row(1,['Place','Latitude','Longitude','Place ID','Category','Navigation note','Coordinate source URL','Address','Map link']),
+ 'Places & Maps':[row(1,['Place','Latitude','Longitude','Place ID','Category','Navigation note','Coordinate source URL','Address','Map link','Contact','Hours / access']),
                   row(2,['Sample town','','','PX01','Origin','Start and finish','','Sample town','https://example.org/p1']),
-                  row(3,['Sample café',15.5,121.0,'PX02','Dining','Opens 07:00','https://example.org/s2','Main road','https://example.org/p2'])],
+                  row(3,['Sample café',15.5,121.0,'PX02','Dining','Opens 07:00','https://example.org/s2','Main road','https://example.org/p2','0900 000 0000','07:00–21:00'])],
  'Packing List':[row(1,['Category','Item','Quantity','Notes','Status']),row(2,['Documents','IDs','1 set','Keep handy','Not packed'])],
+ 'Review & Decisions':[row(1,['Priority','Scope','Issue / finding','Required decision or verification','Status']),row(2,['HIGH','Lodge','Room not booked.','Reserve a family room.','OPEN'])],
+ 'Sources & Import Guide':[row(1,['Topic','Source / instruction','URL / evidence']),row(2,['Lodge','Sample listing','https://example.org/lodge'])],
  'Trip Summary':[row(1,['Date / metric','Plan / value','Status / instruction']),row(2,['Trip','Sample Valley | Rev 2','Dec 5–7 2026'])],
 }
 styles='<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/><numFmt numFmtId="165" formatCode="hh:mm"/><numFmt numFmtId="166" formatCode="[h]:mm"/></numFmts><fonts count="1"><font/></fonts><fills count="1"><fill/></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="165" applyNumberFormat="1"/><xf numFmtId="166" applyNumberFormat="1"/></cellXfs></styleSheet>'

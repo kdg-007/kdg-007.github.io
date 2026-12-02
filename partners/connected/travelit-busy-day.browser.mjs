@@ -40,6 +40,27 @@ try{
    // Reading order: along each line left to right, then the next line.
    const lineOf=u=>day.axes.findIndex(a=>u.side==='above'?u.box[3]<=a[0]+1:u.box[1]>=a[1]-1&&(day.axes.indexOf(a)===day.axes.length-1||u.box[3]<=day.axes[day.axes.indexOf(a)+1][0]));
    const keys=order.map(u=>[lineOf(u),u.box[0]]);for(let k=1;k<keys.length;k++)assert.ok(keys[k][0]>keys[k-1][0]||(keys[k][0]===keys[k-1][0]&&keys[k][1]>keys[k-1][1]),'stops read in time order');
+   // Every trip detail stays editable on the trip: trip notes and time zone, places (kind, stage, delete).
+   await page.getByRole('link',{name:'Trip details'}).or(page.getByRole('button',{name:'Trip details'})).first().click();
+   await page.locator('#sheet textarea[name=notes]').waitFor();
+   assert.match(await page.locator('#sheet textarea[name=notes]').inputValue(),/Open decisions[\s\S]*Room not booked/);
+   assert.equal(await page.locator('#sheet input[name=timezone]').inputValue(),'Asia/Manila');
+   await page.locator('#sheet textarea[name=notes]').fill('Call the lodge on day 1.');await page.locator('#sheet input[name=timezone]').fill('Asia/Tokyo');
+   await page.locator('#sheet').getByRole('button',{name:'Save',exact:true}).click();await page.locator('#sheet').waitFor({state:'hidden'});
+   await page.getByRole('link',{name:'Today',exact:true}).click();await page.locator('.trip-notes').getByText('Call the lodge on day 1.').waitFor({state:'attached'});
+   const saved=await page.evaluate(async()=>JSON.parse((await window.keepItAppFiles.capture()).payload).records.find(r=>r.type==='trip').data);
+   assert.equal(saved.timezone,'Asia/Tokyo');assert.equal(saved.notes,'Call the lodge on day 1.');
+   const records=async()=>JSON.parse((await page.evaluate(()=>window.keepItAppFiles.capture())).payload).records;
+   const cafe=(await records()).find(r=>r.type==='place'&&r.data.name==='Sample café');
+   const editPlace=()=>page.evaluate(id=>{const b=document.createElement('button');b.dataset.act='edit-place';b.dataset.id=id;document.body.append(b);b.click();b.remove();},cafe.id);
+   await editPlace();await page.locator('#sheet select[name=stage]').selectOption('Visited');await page.locator('#sheet select[name=category]').selectOption('Restaurant');
+   await page.locator('#sheet').getByRole('button',{name:'Save place'}).click();await page.locator('#sheet').waitFor({state:'hidden'});
+   let place=(await records()).find(r=>r.id===cafe.id).data;assert.equal(place.stage,'Visited');assert.equal(place.category,'Restaurant');
+   assert.ok((await records()).some(r=>r.type==='stop'&&r.data.placeId===cafe.id),'stops point at the café before it is deleted');
+   await editPlace();await page.locator('#sheet').getByRole('button',{name:'Delete place'}).click();await page.locator('#sheet').waitFor({state:'hidden'});
+   const after=await records();assert.ok(!after.some(r=>r.id===cafe.id),'place deleted');
+   assert.ok(after.filter(r=>r.type==='stop').every(r=>r.data.placeId!==cafe.id),'no stop is left pointing at the deleted place');
+   assert.equal(after.filter(r=>r.type==='stop').length,16,'the stops themselves are kept');
    assert.deepEqual(errors,[]);await context.close();
   }finally{await browser.close();}
   console.log(`TRAVELIT_BUSY_DAY_WRAPS_IN_TIME_ORDER_${engine.name().toUpperCase()}_PASS`);
