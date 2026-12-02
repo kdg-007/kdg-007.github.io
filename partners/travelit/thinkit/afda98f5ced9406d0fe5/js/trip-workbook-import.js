@@ -27,7 +27,7 @@ function table(sheet,aliases={}){
   const at=best>=2?scores.indexOf(best):0;
   const head=sheet.rows[at],rows=sheet.rows.slice(at+1);
   const cols=Object.entries(head.cells).map(([c,cell])=>[c,clean(cell.value)]).filter(([,h])=>h).map(([c,h])=>[c,aliases[key(h)]||h]);
-  return rows.map(r=>{const o={};for(const [c,h] of cols){const cell=r.cells[c];o[h]=cell?cell.value:null;o[h+'#format']=cell?.format||'';}return o;})
+  return rows.map(r=>{const o={};for(const [c,h] of cols){const cell=r.cells[c];o[h]=cell?cell.value:null;o[h+'#format']=cell?.format||'';o[h+'#formula']=cell?.formula||'';}return o;})
     .filter(o=>cols.some(([,h])=>clean(o[h])!==''));
 }
 const sheetLike=(wb,...names)=>wb.sheets.find(s=>names.some(n=>s.name.trim().toLowerCase()===n.toLowerCase()));
@@ -87,7 +87,12 @@ export function readTripWorkbook(bytes,{now=new Date().toISOString(),uid=()=>cry
     const q=Math.max(1,Math.min(999,Math.round(num(r.Quantity)??1)));
     return normalizePacking({id:uid(),label:clean(r.Item),group:clean(r.Category),unit:clean(r.Unit),quantity:q,owner:clean(r.Owner),packed:/^packed$/i.test(clean(r.Status)),notes:clean(r.Notes)},trip,now);
   });
-  const expenses=table(sheetLike(wb,'Cost Estimate','Budget'),ALIASES.costs).map(r=>{
+  // Summary lines under the list (TOTAL PLANNED, CONFIRMED PAID, REMAINING … usually =SUM formulas, no category)
+  // are totals of the costs above, not costs: counting them would double or triple the budget.
+  const isTotal=r=>!clean(r.Category)&&(/^(sub[- ]?)?totals?\b|grand total|^confirmed paid|^paid to date|^remaining|^balance|^provision|^variance|^difference/i.test(clean(r.Item))||/(SUM|SUBTOTAL)\s*\(|^[A-Z]{1,3}\d+\s*[-+]/i.test(clean(r['Planned PHP#formula'])));
+  const costRows=table(sheetLike(wb,'Cost Estimate','Budget'),ALIASES.costs),totals=costRows.filter(isTotal).length;
+  if(totals)report.warnings.push(`${totals} total line${totals===1?'':'s'} in the cost sheet ${totals===1?'was':'were'} left out (the app adds up the costs itself).`);
+  const expenses=costRows.filter(r=>!isTotal(r)).map(r=>{
     const group=clean(r.Category),date=toDate(r.Date,wb),stop=codeToStop.get(clean(r['Activity Code']));
     const planned=num(r['Planned PHP']),actual=num(r['Actual PHP']);
     return normalizeExpense({id:uid(),label:clean(r.Item),category:COST[group]||(EXPENSE_CATEGORIES.includes(group)?group:'Other'),group,date:date>=trip.startDate&&date<=trip.endDate?date:null,plannedPhp:planned,actualPhp:actual,amountPending:planned===null&&actual===null,stopId:stop?.id||'',notes:clean(r.Notes)},trip,now);
@@ -95,7 +100,7 @@ export function readTripWorkbook(bytes,{now=new Date().toISOString(),uid=()=>cry
   const year=Number(trip.startDate.slice(0,4));
   const bookings=table(sheetLike(wb,'Hotels & Bookings','Bookings'),ALIASES.bookings).map(r=>{const span=dayRange(r.Dates,year);return {id:uid(),name:clean(r.Property),placeId:placeById.get(clean(r['Place ID']))?.id||null,checkIn:toDate(r['Check-in'],wb)||span[0],checkOut:toDate(r['Check-out'],wb)||span[1],status:clean(r.Status),confirmation:clean(r.Confirmation),notes:[clean(r.Notes),clean(r.Location),clean(r.Contact)].filter(Boolean).join(' · ')};});
   const shopSheet=wb.sheets.find(s=>/shopping/i.test(s.name));
-  const shopping=table(shopSheet).map(r=>[r,Object.keys(r).filter(k=>!k.endsWith('#format'))]).filter(([r,keys])=>clean(r['Item ID'])&&clean(r[keys[1]])).map(([r,keys])=>{
+  const shopping=table(shopSheet).map(r=>[r,Object.keys(r).filter(k=>!/#(format|formula)$/.test(k))]).filter(([r,keys])=>clean(r['Item ID'])&&clean(r[keys[1]])).map(([r,keys])=>{
     return {id:uid(),name:clean(r[keys[1]]),group:shopSheet.name.replace(/\s*shopping/i,'').trim(),unit:'kg',lowPhp:num(r['Low PHP/kg']),highPhp:num(r['High PHP/kg']),pricePhp:num(r['Budget PHP/kg']),plannedQty:num(r['Planned kg']),boughtQty:num(r['Actual kg']),paidPhp:num(r['Actual PHP'])};});
   const finalTrip=normalizeTrip({...trip,bookings,shopping},now);
   report.counts={stops:stops.length,places:placeById.size,packing:packing.length,expenses:expenses.length,bookings:bookings.length,shopping:shopping.length};
