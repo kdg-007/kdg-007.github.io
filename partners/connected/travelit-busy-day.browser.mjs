@@ -1,0 +1,47 @@
+// A busy day (fourteen stops with notes) stays readable: stops pack in time order, wrap onto further lines
+// when they do not fit across, never overlap, and each sits clear of its own time line. Synthetic workbook only.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:https';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,readFileSync,rmSync,statSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {resolve,join,extname,sep} from 'node:path';
+import {createRequire} from 'node:module';
+const require=createRequire(resolve(process.cwd(),'package.json')),{chromium,webkit}=require('playwright');
+const root=resolve('.'),temp=mkdtempSync(join(tmpdir(),'busy-day-')),book=join(temp,'busy.xlsx');
+execFileSync('python3',['partners/travelit/thinkit/afda98f5ced9406d0fe5/tests/trip-workbook-variants.py',book,'busy']);
+execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(temp,'key'),'-out',join(temp,'cert'),'-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'});
+const mime={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
+const server=createServer({key:readFileSync(join(temp,'key')),cert:readFileSync(join(temp,'cert'))},(req,res)=>{
+ const pathname=decodeURIComponent(new URL(req.url,'https://127.0.0.1').pathname),file=resolve(root,'.'+pathname+(pathname.endsWith('/')?'index.html':''));
+ try{assert.ok(file.startsWith(root+sep));assert.ok(statSync(file).isFile());res.writeHead(200,{'Content-Type':mime[extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(readFileSync(file));}catch{res.writeHead(404);res.end();}
+});
+await new Promise(ok=>server.listen(0,'127.0.0.1',ok));const origin='https://127.0.0.1:'+server.address().port;
+try{
+ for(const engine of process.env.STABILITY_CHROMIUM_ONLY?[chromium]:[chromium,webkit]){
+  const browser=await engine.launch({headless:true});
+  try{
+   const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
+   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+   await page.goto(origin+'/partners/travelit/thinkit/afda98f5ced9406d0fe5/trips.html');
+   const chooser=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import spreadsheet'}).first().click();await (await chooser).setFiles(book);
+   await page.locator('.dayc-stage .unit').first().waitFor();await page.waitForTimeout(600);
+   const day=await page.evaluate(()=>{const st=document.querySelector('.dayc-stage'),box=n=>{const r=n.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom];};
+     const axes=[...st.querySelectorAll('.dayc-axis')].map(a=>{const r=a.getBoundingClientRect();return [r.top+20,r.bottom-4];});
+     return {axes,stage:box(st),units:[...st.querySelectorAll('.unit')].map(u=>({start:+u.dataset.start,box:box(u),side:u.dataset.side})),lines:st.querySelectorAll('.dayc-lines path').length,scale:getComputedStyle(st).getPropertyValue('--s')};});
+   assert.equal(day.units.length,14,'all fourteen stops on day 1');assert.equal(day.lines,14,'each stop has its leader line');
+   assert.ok(day.axes.length>=2,'a day this busy wraps onto a second line');assert.ok(parseFloat(day.scale)>=0.88,'text stays readable');
+   const order=[...day.units].sort((a,b)=>a.start-b.start);
+   for(const [i,u] of day.units.entries()){const b=u.box;
+     assert.ok(b[0]>=day.stage[0]-1&&b[2]<=day.stage[2]+1,'stop within the page width');
+     assert.ok(day.axes.every(a=>b[3]<=a[0]+1||b[1]>=a[1]-1),'stop clear of every time line');
+     for(const v of day.units.slice(i+1)){const c=v.box;assert.ok(b[2]<=c[0]+1||c[2]<=b[0]+1||b[3]<=c[1]+1||c[3]<=b[1]+1,'stops do not overlap');}}
+   // Reading order: along each line left to right, then the next line.
+   const lineOf=u=>day.axes.findIndex(a=>u.side==='above'?u.box[3]<=a[0]+1:u.box[1]>=a[1]-1&&(day.axes.indexOf(a)===day.axes.length-1||u.box[3]<=day.axes[day.axes.indexOf(a)+1][0]));
+   const keys=order.map(u=>[lineOf(u),u.box[0]]);for(let k=1;k<keys.length;k++)assert.ok(keys[k][0]>keys[k-1][0]||(keys[k][0]===keys[k-1][0]&&keys[k][1]>keys[k-1][1]),'stops read in time order');
+   assert.deepEqual(errors,[]);await context.close();
+  }finally{await browser.close();}
+  console.log(`TRAVELIT_BUSY_DAY_WRAPS_IN_TIME_ORDER_${engine.name().toUpperCase()}_PASS`);
+ }
+}finally{server.close();rmSync(temp,{recursive:true,force:true});}

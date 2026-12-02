@@ -349,3 +349,11 @@ body.dock-open .fab{right:calc(min(440px,42vw) + 18px)}
 .qc-save{min-height:50px;font-size:17px}
 .m-pending{outline:2px dashed var(--coral);outline-offset:-2px}.m-wait{position:absolute;left:6px;bottom:6px;padding:2px 8px;border-radius:999px;background:#000b;color:#fff;font-size:11px;font-weight:700}
 img.pending{opacity:.85}
+/* Busy days: pictures and links sit under the words, so each stop is only as wide as its text. */
+.dayc-stage[data-media=under] .unit{flex-direction:column;align-items:stretch}
+.dayc-stage[data-media=under] .u-media,.dayc-stage[data-media=under] .unit.m1 .u-media,.dayc-stage[data-media=under] .unit.m2 .u-media{grid-template-columns:repeat(2,calc(110px * var(--s)))!important;grid-auto-flow:row}
+.dayc-stage[data-media=under] .unit.m1 .u-media{grid-template-columns:calc(228px * var(--s))!important}
+.dayc-stage[data-media=under] .m-tile.big{grid-column:auto!important}
+.dayc-stage[data-media=under] .m-web{aspect-ratio:auto;flex-direction:row;align-items:center;justify-content:flex-start;gap:6px;padding:6px 8px;min-height:0}
+.dayc-stage[data-media=under] .m-web .m-globe{position:static;flex:none;transform:none}
+.dayc-stage[data-media=under] .m-web b{font-size:12.5px;min-width:0}.dayc-stage[data-media=under] .m-web small{display:none}

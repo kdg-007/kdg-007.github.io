@@ -56,3 +56,21 @@ test('a view piece downloads every street in its box',async()=>{
   assert.match(query,/way\["highway"\]\["highway"!~"\^\(footway\|path[^"]*service\)\$"\]\(14\.540000,121\.040000,14\.560000,121\.060000\)/);assert.match(query,/way\["highway"="service"\]\["name"\]/);
   assert.ok(JSON.stringify(atlas).includes('Mabini St'));
 });
+
+test('a workbook laid out by hand imports: title banner, other column names, day ranges and day headings',async()=>{
+  const {execFileSync}=await import('node:child_process'),{mkdtempSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'trip-variants-')),file=join(dir,'variants.xlsx');
+  execFileSync('python3',[new URL('./trip-workbook-variants.py',import.meta.url).pathname,file]);
+  const r=readTripWorkbook(new Uint8Array(readFileSync(file)));
+  assert.equal(r.trip.title,'Sample Valley | Rev 2');assert.equal(r.trip.startDate,'2026-12-05');assert.equal(r.trip.endDate,'2026-12-07');
+  assert.deepEqual(r.stops.map(s=>[s.code,s.date,s.time,s.durationMinutes,s.kind]),[['1.01','2026-12-05','03:30',240,'Travel'],['1.02','2026-12-05','07:30',45,'Meal'],['2.01','2026-12-06','09:00',120,'Activity'],['3.01','2026-12-07','08:00',300,'Travel']]);
+  assert.match(r.stops[0].notes,/^Leave early/);
+  assert.deepEqual(r.trip.bookings.map(b=>[b.name,b.checkIn,b.checkOut,b.status]),[['Sample Inn','2026-12-05','2026-12-06','CONFIRMED'],['Sample Lodge','2026-12-06','2026-12-07','NOT BOOKED']]);
+  assert.deepEqual(r.expenses.map(e=>[e.label,e.category,e.plannedPhp,e.actualPhp]),[['Guided walk','Activities',1200,600],['Breakfast stop','Food',500,0]]);
+  assert.deepEqual(r.places.map(p=>[p.code,p.lat,p.navigationUrl,p.sourceUrl]),[['PX01',null,'https://example.org/p1',''],['PX02',15.5,'https://example.org/p2','https://example.org/s2']]);
+  assert.equal(r.stops[1].placeId,r.places[1].id);assert.deepEqual(r.report.warnings,[]);
+  // The suite's older synthetic workbook: banner plus "DAY n" heading rows with no date.
+  const older=join(dir,'older.xlsx');execFileSync('python3',[new URL('./excel-fixture.py',import.meta.url).pathname,older]);
+  const o=readTripWorkbook(new Uint8Array(readFileSync(older)));
+  assert.equal(o.trip.startDate,'2026-12-05');assert.equal(o.stops.length,48);assert.match(o.report.warnings[0],/8 heading or note rows/);
+});
