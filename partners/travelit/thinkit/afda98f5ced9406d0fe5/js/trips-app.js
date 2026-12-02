@@ -14,6 +14,7 @@ import {normalizeTrip,normalizeStop,normalizePlace,normalizePacking,tripDateAt,v
 import {DISCOVERY_STAGES} from './travel-planning.js';
 import {normalizeExpense,EXPENSE_CATEGORIES} from './trip-costs.js';
 import {readTripWorkbook} from './trip-workbook-import.js';
+import {tripPackageHtml,PACKAGE_SECTIONS} from './trip-package.js';
 import {ownedTravelItHooks} from './owned-keepit-hooks.js';
 import {prepareOfflineShell} from './offline-shell.js';
 import {leaderPaths,lightItem} from '/partners/design/spread-layout.js?v=1';
@@ -347,7 +348,7 @@ function viewPlan(t){
 }
 function dayTools(t,d,l){
   const first=l.find(s=>!s.done&&s.time),undo=state.ui.lastShift?.trip===t.id&&state.ui.lastShift.day===d;
-  return `<span class="row"><span class="muted small nowrap">${l.filter(s=>s.time).length?`${l.find(s=>s.time).time}–${hhmm(Math.max(...l.filter(s=>s.time).map(endOf)))}`:''}</span>${undo?`<button class="btn sm" data-act="late-undo">Undo time change</button>`:''}${first?`<button class="btn sm" data-act="late-open" data-day="${d}" data-from="${esc(first.id)}">Shift times</button>`:''}<button class="btn sm teal" data-act="new-stop" data-day="${d}">Add stop</button></span>`;
+  return `<span class="row"><span class="muted small nowrap">${l.filter(s=>s.time).length?`${l.find(s=>s.time).time}–${hhmm(Math.max(...l.filter(s=>s.time).map(endOf)))}`:''}</span>${undo?`<button class="btn sm" data-act="late-undo">Undo time change</button>`:''}${first?`<button class="btn sm" data-act="late-open" data-day="${d}" data-from="${esc(first.id)}">Shift times</button>`:''}<button class="btn sm" data-act="package" data-day="${d}" title="Save this day as a PDF">PDF</button><button class="btn sm teal" data-act="new-stop" data-day="${d}">Add stop</button></span>`;
 }
 function boardHtml(t){
   const st=stopsOf(t),timed=st.filter(s=>s.time),days=daysOf(t),mo=moment(t);
@@ -959,8 +960,8 @@ function tripEditor(t){
     <datalist id="tzlist">${(()=>{try{return Intl.supportedValuesOf('timeZone')}catch{return ['Asia/Manila','Asia/Tokyo','Asia/Singapore','Asia/Hong_Kong','Asia/Seoul','Europe/London','America/Los_Angeles']}})().map(z=>`<option value="${esc(z)}">`).join('')}</datalist>
     <label class="field">Trip notes<textarea name="notes" rows="6" placeholder="Open decisions, contacts, reminders">${esc(t.notes||'')}</textarea></label>
     ${isNew?'':`<div><b>Share and export</b><p class="small muted" style="margin:4px 0 8px">The Excel file uses the same layout as the import, so it can be edited and imported again.</p>
-    <div class="row"><button class="btn sm" data-sact="share-itinerary">Share itinerary</button><button class="btn sm" data-sact="export-xlsx">Excel file</button><button class="btn sm" data-sact="export-keepit">Save Excel to KeepIt</button></div></div>`}`,
-    onAction:async(act,b)=>shareOrExport(t,act,b),
+    <div class="row"><button class="btn sm teal" data-sact="package">Trip package (PDF)</button><button class="btn sm" data-sact="share-itinerary">Share itinerary</button><button class="btn sm" data-sact="export-xlsx">Excel file</button><button class="btn sm" data-sact="export-keepit">Save Excel to KeepIt</button></div></div>`}`,
+    onAction:async(act,b)=>act==='package'?packageSheet(t):shareOrExport(t,act,b),
     footer:`${isNew?'':'<button class="btn danger" value="delete" formnovalidate>Delete trip</button>'}<span class="grow"></span><button class="btn teal" value="save">Save</button>`,
     onSubmit:async(fd,v)=>{
       if(v==='delete'){if(!confirm(`Delete “${t.title}” with all its stops, packing and costs? This cannot be undone.`))return false;
@@ -972,6 +973,26 @@ function tripEditor(t){
 /* ---------- Share and export ---------- */
 function tripBundle(t){return {trip:t,stops:stopsOf(t),places:of('place'),packing:packingOf(t),expenses:expensesOf(t)}}
 function saveBlob(blob,filename){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+/* ---------- Trip information package (PDF) ---------- */
+// Choose what goes in, then the print sheet saves it as a PDF (Share → Save to Files on iPad and iPhone).
+function packageSheet(t,{day=''}={}){
+  const days=daysOf(t),pick=state.ui.packageSections?new Set(state.ui.packageSections):new Set(PACKAGE_SECTIONS.map(s=>s[0]));
+  openSheet({title:day?'Day as PDF':'Trip package (PDF)',
+    body:`<p class="small muted" style="margin:0">Everything in the trip, ready to print or keep offline as a PDF. Links stay tappable in the PDF.</p>
+    <label class="field">Days<select name="day"><option value="">The whole trip (${days.length} days)</option>${opt(days.map((d,i)=>[d,`Day ${i+1} only · ${dayName(d)}`]),day)}</select></label>
+    <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="small muted">Include</legend>${PACKAGE_SECTIONS.map(([k,l])=>`<label class="row" style="gap:8px;margin:4px 0"><input type="checkbox" name="s-${k}" ${pick.has(k)?'checked':''} style="width:20px;height:20px">${esc(l)}</label>`).join('')}
+    <p class="small muted" style="margin:4px 0 0">For a single day, bookings, budget and packing are left out.</p></fieldset>
+    <label class="field">Paper<select name="paper">${opt([['A4','A4'],['Letter','US Letter'],['A5','A5 (pocket)']],state.ui.packagePaper||'A4')}</select></label>`,
+    footer:`<span class="grow"></span><button class="btn teal" value="make">Make PDF</button>`,
+    onSubmit:async fd=>{const sections=new Set(PACKAGE_SECTIONS.map(s=>s[0]).filter(k=>fd['s-'+k]==='on'));if(!sections.size){toast('Choose at least one part.',true);return false}
+      state.ui.packageSections=[...sections];state.ui.packagePaper=fd.paper;keepUi();sheet.close();printPackage(t,{day:fd.day,sections,paper:fd.paper});return false}});
+}
+function printPackage(t,options){
+  const root=$('#print-package');root.innerHTML=tripPackageHtml(tripBundle(t),options);
+  const title=document.title;document.title=`${t.title}${options.day?' · '+dayName(options.day):''} · TravelIt`.replace(/[\\/:*?"<>|]+/g,'-');
+  const done=()=>{document.title=title;root.innerHTML='';removeEventListener('afterprint',done)};addEventListener('afterprint',done);
+  setTimeout(()=>{try{window.print()}catch{toast('Printing is not available here.',true);done()}},60);
+}
 async function shareOrExport(t,act,button){
   try{
     if(act==='export-xlsx'){const {blob,filename}=exportTripWorkbook(tripBundle(t));saveBlob(blob,filename);toast('Excel file ready')}
@@ -1009,6 +1030,7 @@ document.addEventListener('click',async e=>{
   if(el.tagName==='BUTTON'||el.tagName==='A')e.preventDefault();
   if(a==='new-trip')tripEditor();
   else if(a==='edit-trip')tripEditor(t);
+  else if(a==='package'&&t)packageSheet(t,{day:el.dataset.day||''});
   else if(a==='import-xlsx'){const i=$('#pick-xlsx');i.value='';i.onchange=()=>i.files[0]&&importWorkbook(i.files[0]);i.click()}
   else if(a==='offline'){el.disabled=true;el.textContent='Saving…';
     try{const r=await prepareOfflineShell({scope:new URL('./',location.href).href});toast(r.ready?'TravelIt will open without signal on this device. Open the Map once online to keep its street map.':r.reason,!r.ready)}catch(err){toast(err.message,true)}finally{el.disabled=false;el.textContent='Save for offline'}}
