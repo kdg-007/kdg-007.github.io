@@ -68,7 +68,13 @@ test('a workbook laid out by hand imports: title banner, other column names, day
   assert.deepEqual(r.trip.bookings.map(b=>[b.name,b.checkIn,b.checkOut,b.status]),[['Sample Inn','2026-12-05','2026-12-06','CONFIRMED'],['Sample Lodge','2026-12-06','2026-12-07','NOT BOOKED']]);
   assert.deepEqual(r.expenses.map(e=>[e.label,e.category,e.plannedPhp,e.actualPhp]),[['Guided walk','Activities',1200,600],['Breakfast stop','Food',500,0]]);
   assert.deepEqual(r.places.map(p=>[p.code,p.lat,p.navigationUrl,p.sourceUrl]),[['PX01',null,'https://example.org/p1',''],['PX02',15.5,'https://example.org/p2','https://example.org/s2']]);
-  assert.equal(r.stops[1].placeId,r.places[1].id);assert.deepEqual(r.report.warnings,[]);
+  assert.equal(r.stops[1].placeId,r.places[1].id);
+  // Nothing in the workbook is dropped where the app has a place for it, and all of it stays editable.
+  assert.equal(r.places[1].notes,'Opens 07:00\nAddress: Main road\nContact: 0900 000 0000\nHours: 07:00–21:00');
+  assert.deepEqual(r.trip.bookings.map(b=>b.amountPhp),[3000,2500]);
+  assert.equal(r.trip.notes,'Open decisions\n[HIGH] Lodge Room not booked. → Reserve a family room. (OPEN)\n\nSources\nLodge — Sample listing — https://example.org/lodge');
+  // Total lines under the costs are not costs themselves.
+  assert.deepEqual(r.report.warnings,['2 total lines in the cost sheet were left out (the app adds up the costs itself).']);
   // The suite's older synthetic workbook: banner plus "DAY n" heading rows with no date.
   const older=join(dir,'older.xlsx');execFileSync('python3',[new URL('./excel-fixture.py',import.meta.url).pathname,older]);
   const o=readTripWorkbook(new Uint8Array(readFileSync(older)));
