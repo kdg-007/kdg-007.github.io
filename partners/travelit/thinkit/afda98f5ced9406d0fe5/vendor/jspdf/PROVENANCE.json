@@ -1,0 +1,12 @@
+{
+  "package": "jspdf",
+  "version": "2.5.2",
+  "resolved": "https://registry.npmjs.org/jspdf/-/jspdf-2.5.2.tgz",
+  "integrity": "sha512-myeX9c+p7znDWPk0eTrujCzNjT+CXdXyk7YmJq5nD5V7uLLKmSXnlQ/Jn/kuo3X09Op70Apm0rQSnFWyGK8uEQ==",
+  "license": "MIT",
+  "files": {
+    "jspdf.umd.min.js": "85ba2cc3ff858a20fa49fe6e457bec863ea40b55a9f3725e58a940e62f6f61a4"
+  },
+  "copiedFrom": "node_modules/jspdf/dist/ (unmodified)",
+  "use": "TravelIt trip package PDF; loaded only when a PDF is made"
+}

@@ -1,0 +1,10 @@
+{
+  "family": "Roboto",
+  "files": {
+    "Roboto-Regular.ttf": "ab9c18a75da1636435afd2398ffce325496644a8f258f918c92c4baf34a68625",
+    "Roboto-Medium.ttf": "4cb9d8a346d7d9190ef145daad9a85d58e2592043b199cdb8ed52ff535c64047"
+  },
+  "license": "Apache-2.0",
+  "source": "extracted unmodified from pdfmake 0.2.23 build/vfs_fonts.js (Roboto by Google)",
+  "use": "Text in TravelIt PDFs (covers \u20b1)"
+}
