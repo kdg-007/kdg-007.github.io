@@ -98,3 +98,18 @@ test('the trip package holds every part of the trip, one page per day, and escap
   assert.ok(!one.includes('Packing checklist')&&!one.includes('<h2>Budget</h2>'),'trip-wide lists stay out of a single day');assert.match(one,/size:A5/);
   const some=tripPackageHtml(bundle,{sections:new Set(['days'])});assert.ok(!some.includes('Days at a glance')&&some.includes('<section class="day">'));
 });
+
+test('the PDF package: same parts as the printable one, a page per day, tappable links, safe symbols',async()=>{
+  const {tripPackageDoc}=await import('../js/trip-package-pdf.js');
+  const {execFileSync}=await import('node:child_process'),{mkdtempSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+  const file=join(mkdtempSync(join(tmpdir(),'trip-pdf-')),'v.xlsx');execFileSync('python3',[new URL('./trip-workbook-variants.py',import.meta.url).pathname,file]);
+  const r=readTripWorkbook(new Uint8Array(readFileSync(file))),bundle={trip:r.trip,stops:r.stops,places:r.places,packing:r.packing,expenses:r.expenses};
+  const doc=tripPackageDoc(bundle,{made:new Date('2026-12-01T00:00:00Z')}),flat=JSON.stringify(doc.content);
+  assert.equal(doc.pageSize,'A4');assert.equal(typeof doc.footer,'function');
+  assert.equal(doc.content.filter(n=>n.pageBreak==='before').length,8,'after the cover: bookings, notes, three days, places, budget, packing, each on a new page');
+  for(const part of ['Days at a glance','Bookings','Trip notes','Places and contacts','Budget','Packing checklist','Sample Inn','Guided walk','Contact: 0900 000 0000'])assert.ok(flat.includes(part),part);
+  assert.ok(flat.includes('"link":"https://example.org/m1"'),'links in notes stay tappable');
+  assert.ok(!flat.includes('→')&&flat.includes('›'),'arrows the font lacks are swapped');
+  const one=tripPackageDoc(bundle,{day:'2026-12-06',paper:'A5',sections:new Set(['days','budget'])}),oneFlat=JSON.stringify(one.content);
+  assert.equal(one.pageSize,'A5');assert.ok(oneFlat.includes('Heritage walk')&&!oneFlat.includes('Drive home')&&!oneFlat.includes('Every cost'));
+});
