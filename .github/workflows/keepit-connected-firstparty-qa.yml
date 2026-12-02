@@ -264,6 +264,8 @@ jobs:
         run: node partners/design/thinkit-timeline.browser.mjs
       - name: Verify saved work from earlier versions still opens intact (ThinkIt, TravelIt, LiveIt) in Chromium and WebKit
         run: node partners/connected/saved-work-survives.browser.mjs
+      - name: Verify a busy TravelIt day wraps in time order without overlaps in Chromium and WebKit
+        run: node partners/connected/travelit-busy-day.browser.mjs
       - name: Verify committed TravelIt startup bundle matches source
         shell: bash
         run: |

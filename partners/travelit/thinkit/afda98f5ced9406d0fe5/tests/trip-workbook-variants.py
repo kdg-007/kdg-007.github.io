@@ -15,6 +15,9 @@ plan=[('1.01','Drive to the first town',4/24,46361,3.5/24,'Transport','PX01','Le
       ('1.02','Breakfast stop',0.75/24,46361,7.5/24,'Meal','PX02','Cash only.'),
       ('2.01','Heritage walk',2/24,46362,9/24,'Tour','PX02','Guide-led.'),
       ('3.01','Drive home',5/24,46363,8/24,'Transport','PX01','')]
+if len(sys.argv)>2 and sys.argv[2]=='busy':  # one long day: fourteen stops, each with a few lines of notes
+    long='Sample note about parking and timing; check opening hours; carry cash; keep the child seat ready | Map: https://example.org/busy'
+    plan=[(f'1.{k+1:02d}',f'Busy day stop {k+1}',0.75/24,46361,(4+k)/24,['Transport','Meal','Tour'][k%3],'PX02',long) for k in range(14)]+plan[2:]
 for i,(code,title,d,day,start,kind,place,notes) in enumerate(plan,3):
     activity.append(row(i,[code,title,d,day,start,start+d,kind,'',place,'OK',notes,0],{2:3,3:1,4:2,5:2}))
 sheets={

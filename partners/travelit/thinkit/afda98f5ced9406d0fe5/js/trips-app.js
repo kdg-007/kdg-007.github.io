@@ -15,7 +15,7 @@ import {normalizeExpense,EXPENSE_CATEGORIES} from './trip-costs.js';
 import {readTripWorkbook} from './trip-workbook-import.js';
 import {ownedTravelItHooks} from './owned-keepit-hooks.js';
 import {prepareOfflineShell} from './offline-shell.js';
-import {placeSpread,leaderPaths,lightItem} from '/partners/design/spread-layout.js?v=1';
+import {leaderPaths,lightItem} from '/partners/design/spread-layout.js?v=1';
 /* Follow the suite's Appearance choice (Light, Dark or Automatic); other schemes read as Light. */
 const followAppearance=()=>{let v='light';try{v=localStorage.getItem('app_appearance_v2')||'light'}catch{}
   document.documentElement.style.colorScheme=v==='auto'?'light dark':['dark','midnight','forest'].includes(v)?'dark':'light'};
@@ -405,23 +405,58 @@ function dockHtml(t){
 /** Places each day's boxes: alternate above/below, in rows that fit the screen, as wide as space allows. */
 /** Lays out each day across the whole screen: the time line floats where the day needs it, and each stop's words and pictures settle
     as close to their time as they can without touching anything else. Sizes shrink together only when the day is busy. */
+/* Each day reads like a line of text: stops in time order, alternating above and below the time line, packed as close
+   as their words and pictures allow. The line's spacing follows the stops, not the clock, so a busy afternoon gets the
+   room it needs; when a day has more than fits across, it wraps onto another line. Spare room is shared out evenly. */
+const FIT={gap:16,step:26,mark:14};
+function packRow(sizes){
+  const right=[-Infinity,-Infinity],out=[];let prev=-Infinity;
+  for(const [w,h] of sizes){const side=right[0]<=right[1]?0:1,left=Math.max(right[side]+FIT.gap,prev+FIT.step-FIT.mark,0);
+    right[side]=left+w;prev=left+FIT.mark;out.push({side,left,w,h})}
+  return {out,width:Math.max(0,...right.filter(Number.isFinite))};
+}
+function wrapRows(sizes,room){const rows=[];let start=0;
+  for(let i=1;i<=sizes.length;i++)if(i===sizes.length||packRow(sizes.slice(start,i+1)).width>room){rows.push([start,i]);start=i}
+  return rows}
 function layoutCanvas(root=document){
   for(const stage of root.querySelectorAll('.dayc-stage')){
-    const W=stage.clientWidth,units=[...stage.querySelectorAll('.unit')];if(!W)continue;
-    const t0=+stage.dataset.t0,t1=+stage.dataset.t1,pad=14,x=m=>pad+(Math.max(t0,Math.min(t1,m))-t0)/(t1-t0)*(W-2*pad);
+    const W=stage.clientWidth,units=[...stage.querySelectorAll('.unit')].sort((a,b)=>+a.dataset.start-+b.dataset.start);if(!W)continue;
+    const pad=14,band=48,gap=12,lineGap=22,room=W-2*pad-10;
     // The day fills what is left of the screen below the headers.
-    stage.style.minHeight='';const H=Math.max(480,Math.floor(innerHeight-(stage.getBoundingClientRect().top+scrollY)-10));stage.style.height=H+'px';const band=48,gap=14;
-    // Pictures beside the words in a column when there is height to spare, in a row when the day is busy.
-    const plan=placeSpread({W,H,units,anchor:u=>x(+u.dataset.start),steps:[[1.15,'col'],[1.05,'col'],[1,'row'],[0.94,'row'],[0.87,'row'],[0.8,'row'],[0.74,'row'],[0.68,'row']],
-      apply:(sc,mode)=>{stage.style.setProperty('--s',sc);stage.dataset.media=mode},pad,band,gap});
-    const HH=plan.HH,mid=plan.mid;if(HH>H)stage.style.minHeight=HH+'px';
-    const ax=stage.querySelector('.dayc-axis');ax.style.top=(mid-band/2)+'px';
-    const step=[1,2,3,4].find(h=>(W-2*pad)/((t1-t0)/60)*h>=60)||4;let axis='<div class="dca-line"></div>';
-    for(let m=t0;m<=t1;m+=step*60)axis+=`<span class="dca-tick${m===t0?' first':m+step*60>t1?' last':''}" style="left:${x(m)}px">${hhmm(m)}</span>`;
-    for(const u of units)axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${x(+u.dataset.start)}px;width:${Math.max(5,x(+u.dataset.end)-x(+u.dataset.start)-2)}px;background:${u.style.getPropertyValue('--c')}"></button>`;
-    if(stage.dataset.now)axis+=`<i class="dca-now" style="left:${x(+stage.dataset.now)}px"></i>`;
-    ax.innerHTML=axis;
-    const lines=leaderPaths(plan,{textWidth:u=>u.querySelector('.u-text').offsetWidth});
+    stage.style.minHeight='';const H=Math.max(480,Math.floor(innerHeight-(stage.getBoundingClientRect().top+scrollY)-10));stage.style.height=H+'px';
+    for(const a of stage.querySelectorAll('.dayc-axis.more'))a.remove();
+    // Largest size that keeps the day on one line and on screen; else the fewest lines; pictures go beside the words when there is room.
+    let best=null;
+    for(const [sc,mode] of [[1.15,'col'],[1.05,'col'],[1,'under'],[0.94,'under'],[0.88,'under']]){
+      stage.style.setProperty('--s',sc);stage.dataset.media=mode;for(const u of units){u.style.left='0px';u.style.top='0px'}
+      const sizes=units.map(u=>[u.offsetWidth,u.offsetHeight]),rows=wrapRows(sizes,room).map(([a,b])=>{const pk=packRow(sizes.slice(a,b));
+        return {a,b,pk,up:Math.max(0,...pk.out.filter(o=>!o.side).map(o=>o.h)),dn:Math.max(0,...pk.out.filter(o=>o.side).map(o=>o.h))}});
+      const need=2*pad+rows.reduce((t,r)=>t+r.up+r.dn+band+2*gap,0)+lineGap*(rows.length-1),cand={sc,mode,rows,need};
+      if(!best||rows.length<best.rows.length||(rows.length===best.rows.length&&best.need>H&&need<best.need))best=cand;
+      if(rows.length===1&&need<=H)break;
+    }
+    if(!units.length)continue;
+    stage.style.setProperty('--s',best.sc);stage.dataset.media=best.mode;
+    const HH=Math.max(H,best.need);if(HH>H)stage.style.minHeight=HH+'px';
+    let y=Math.max(0,(H-best.need)/2)+pad,lines='';const axes=[stage.querySelector('.dayc-axis')];
+    best.rows.forEach((r,li)=>{
+      const n=r.b-r.a,extra=Math.max(0,room-r.pk.width),shift=i=>n>1?extra*i/(n-1):extra/2,axisTop=y+r.up+gap,mid=axisTop+band/2;
+      const out=r.pk.out.map((o,i)=>{const u=units[r.a+i],x=pad+o.left+shift(i),top=o.side?axisTop+band+gap:axisTop-gap-o.h;
+        u.style.left=x+'px';u.style.top=top+'px';u.dataset.side=o.side?'below':'above';return {u,w:o.w,h:o.h,side:o.side,x,top,a:x+FIT.mark}});
+      // The line's own clock: each stop's start sits at its marker, times in between are placed in proportion.
+      const at=out.map(o=>[+o.u.dataset.start,o.a]),xOf=m=>{if(m<=at[0][0])return at[0][1];for(let k=1;k<at.length;k++)if(m<=at[k][0]){const [m0,x0]=at[k-1],[m1,x1]=at[k];return m1===m0?x1:x0+(m-m0)/(m1-m0)*(x1-x0)}
+        const [m0,x0]=at.at(-1),slope=at.length>1?(at.at(-1)[1]-at[0][1])/Math.max(1,at.at(-1)[0]-at[0][0]):2;return Math.min(W-pad,x0+(m-m0)*slope)};
+      const ax=axes[li]||(()=>{const a=document.createElement('div');a.className='dayc-axis more';stage.insertBefore(a,stage.querySelector('.unit'));axes[li]=a;return a})();
+      ax.style.top=(mid-band/2)+'px';
+      let axis=`<div class="dca-line" style="left:${at[0][1]-6}px;right:auto;width:${Math.max(12,Math.min(W-pad,xOf(+out.at(-1).u.dataset.end))-at[0][1]+12)}px"></div>`,last=-1e9;
+      const m0=+out[0].u.dataset.start,m1=+out.at(-1).u.dataset.end;
+      for(let m=Math.ceil(m0/60)*60;m<=m1;m+=60){const x=xOf(m);if(x-last<56)continue;last=x;axis+=`<span class="dca-tick" style="left:${x}px">${hhmm(m)}</span>`}
+      out.forEach((o,k)=>{const u=o.u,next=out[k+1],end=Math.min(xOf(+u.dataset.end),next?next.a-4:W-pad);
+        axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${o.a}px;width:${Math.max(5,end-o.a)}px;background:${u.style.getPropertyValue('--c')}" aria-label="${esc(u.querySelector('.u-title')?.textContent||'Stop')}"></button>`});
+      const now=+stage.dataset.now;if(stage.dataset.now&&now>=m0&&now<=m1)axis+=`<i class="dca-now" style="left:${xOf(now)}px"></i>`;
+      ax.innerHTML=axis;lines+=leaderPaths({mid,band,out},{textWidth:u=>u.querySelector('.u-text').offsetWidth});
+      y=axisTop+band+gap+r.dn+lineGap;
+    });
     const svg=stage.querySelector('.dayc-lines');svg.setAttribute('viewBox',`0 0 ${W} ${HH}`);svg.innerHTML=lines;
   }
 }
