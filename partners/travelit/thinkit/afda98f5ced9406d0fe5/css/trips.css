@@ -357,3 +357,6 @@ img.pending{opacity:.85}
 .dayc-stage[data-media=under] .m-web{aspect-ratio:auto;flex-direction:row;align-items:center;justify-content:flex-start;gap:6px;padding:6px 8px;min-height:0}
 .dayc-stage[data-media=under] .m-web .m-globe{position:static;flex:none;transform:none}
 .dayc-stage[data-media=under] .m-web b{font-size:12.5px;min-width:0}.dayc-stage[data-media=under] .m-web small{display:none}
+/* Trip package: only the package prints; on screen it stays out of sight. */
+#print-package{display:none}
+@media print{body>*:not(#print-package){display:none!important}#print-package{display:block!important}body{background:#fff!important}}

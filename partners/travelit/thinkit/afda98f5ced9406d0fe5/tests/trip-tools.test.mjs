@@ -80,3 +80,21 @@ test('a workbook laid out by hand imports: title banner, other column names, day
   const o=readTripWorkbook(new Uint8Array(readFileSync(older)));
   assert.equal(o.trip.startDate,'2026-12-05');assert.equal(o.stops.length,48);assert.match(o.report.warnings[0],/8 heading or note rows/);
 });
+
+test('the trip package holds every part of the trip, one page per day, and escapes text',async()=>{
+  const {tripPackageHtml}=await import('../js/trip-package.js');
+  const {execFileSync}=await import('node:child_process'),{mkdtempSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+  const file=join(mkdtempSync(join(tmpdir(),'trip-package-')),'v.xlsx');execFileSync('python3',[new URL('./trip-workbook-variants.py',import.meta.url).pathname,file]);
+  const r=readTripWorkbook(new Uint8Array(readFileSync(file)));r.stops[0].notes+=' <script>x</script>';
+  const bundle={trip:r.trip,stops:r.stops,places:r.places,packing:r.packing,expenses:r.expenses};
+  const full=tripPackageHtml(bundle,{made:new Date('2026-12-01T00:00:00Z')});
+  assert.equal((full.match(/<section class="day">/g)||[]).length,3,'a page per day');
+  for(const part of ['Days at a glance','Bookings','Trip notes','Places and contacts','Budget','Packing checklist','Sample Inn','Room not booked','Guided walk','Contact: 0900 000 0000'])assert.ok(full.includes(part),part);
+  assert.ok(!full.includes('<script>x</script>')&&full.includes('&lt;script&gt;'),'notes are escaped');
+  assert.match(full,/<a href="https:\/\/example.org\/m1">example.org<\/a>/,'links in notes stay tappable');
+  assert.match(full,/@page\{size:A4 portrait/);
+  const one=tripPackageHtml(bundle,{day:'2026-12-06',paper:'A5'});
+  assert.equal((one.match(/<section class="day">/g)||[]).length,1,'one day only');assert.ok(one.includes('Heritage walk')&&!one.includes('Drive home'));
+  assert.ok(!one.includes('Packing checklist')&&!one.includes('<h2>Budget</h2>'),'trip-wide lists stay out of a single day');assert.match(one,/size:A5/);
+  const some=tripPackageHtml(bundle,{sections:new Set(['days'])});assert.ok(!some.includes('Days at a glance')&&some.includes('<section class="day">'));
+});

@@ -40,6 +40,18 @@ try{
    // Reading order: along each line left to right, then the next line.
    const lineOf=u=>day.axes.findIndex(a=>u.side==='above'?u.box[3]<=a[0]+1:u.box[1]>=a[1]-1&&(day.axes.indexOf(a)===day.axes.length-1||u.box[3]<=day.axes[day.axes.indexOf(a)+1][0]));
    const keys=order.map(u=>[lineOf(u),u.box[0]]);for(let k=1;k<keys.length;k++)assert.ok(keys[k][0]>keys[k-1][0]||(keys[k][0]===keys[k-1][0]&&keys[k][1]>keys[k-1][1]),'stops read in time order');
+   // A day saves as a PDF from the Plan, and the whole trip package from Trip details; only the package prints.
+   await page.evaluate(()=>{window.__prints=[];window.print=()=>window.__prints.push(document.querySelector('#print-package').innerHTML);});
+   await page.locator('.dayc-stage').first().evaluate(()=>{});await page.locator('[data-act=package][data-day="2026-12-05"]').first().click();
+   await page.locator('#sheet select[name=day]').waitFor();assert.equal(await page.locator('#sheet select[name=day]').inputValue(),'2026-12-05');
+   await page.locator('#sheet').getByRole('button',{name:'Make PDF'}).click();await page.waitForFunction(()=>window.__prints.length===1);
+   const dayPdf=await page.evaluate(()=>window.__prints[0]);assert.equal((dayPdf.match(/<section class="day">/g)||[]).length,1);assert.match(dayPdf,/Busy day stop 14/);
+   assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('#print-package')).display),'none','the package stays off screen');
+   await page.emulateMedia({media:'print'});assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('main')).display),'none','only the package prints');await page.emulateMedia({media:'screen'});
+   await page.getByRole('link',{name:'Trip details'}).click();await page.locator('#sheet').getByRole('button',{name:'Trip package (PDF)'}).click();
+   await page.locator('#sheet').getByRole('button',{name:'Make PDF'}).click();await page.waitForFunction(()=>window.__prints.length===2);
+   const tripPdf=await page.evaluate(()=>window.__prints[1]);assert.equal((tripPdf.match(/<section class="day">/g)||[]).length,3);
+   for(const part of ['Days at a glance','Bookings','Trip notes','Places and contacts','Budget','Packing checklist'])assert.ok(tripPdf.includes(part),part);
    // Every trip detail stays editable on the trip: trip notes and time zone, places (kind, stage, delete).
    await page.getByRole('link',{name:'Trip details'}).or(page.getByRole('button',{name:'Trip details'})).first().click();
    await page.locator('#sheet textarea[name=notes]').waitFor();
