@@ -15,6 +15,7 @@ import {DISCOVERY_STAGES} from './travel-planning.js';
 import {normalizeExpense,EXPENSE_CATEGORIES} from './trip-costs.js';
 import {readTripWorkbook} from './trip-workbook-import.js';
 import {tripPackageHtml,PACKAGE_SECTIONS} from './trip-package.js';
+import {makePackagePdf} from './trip-package-pdf.js';
 import {ownedTravelItHooks} from './owned-keepit-hooks.js';
 import {prepareOfflineShell} from './offline-shell.js';
 import {leaderPaths,lightItem} from '/partners/design/spread-layout.js?v=1';
@@ -735,14 +736,36 @@ function mountMap(t){
   if(navigator.onLine===false)useOffline();
   const pts=[],all=list.filter(x=>x.n).map(x=>x.p);
   state.ui.tripBounds=all.length?{minLat:Math.min(...all.map(p=>p.lat)),maxLat:Math.max(...all.map(p=>p.lat)),minLng:Math.min(...all.map(p=>p.lng)),maxLng:Math.max(...all.map(p=>p.lng))}:null;
+  const marks=[];
   list.forEach(({p,n})=>{if(!n)return;pts.push([p.lat,p.lng]);
-    const m=L.marker([p.lat,p.lng],{icon:L.divIcon({className:'',html:`<div class="pin${p.id===state.ui.mapSel?' sel':''}">${n}</div>`,iconSize:[28,28],iconAnchor:[14,14]}),title:p.name,keyboard:true}).addTo(map);
+    const short=p.name.length>28?p.name.slice(0,26).trim()+'…':p.name;
+    const m=L.marker([p.lat,p.lng],{icon:L.divIcon({className:'pin-icon',html:`<div class="pin${p.id===state.ui.mapSel?' sel':''}">${n}</div><span class="plab" hidden>${esc(short)}</span>`,iconSize:[28,28],iconAnchor:[14,14]}),title:p.name,keyboard:true}).addTo(map);
+    marks.push({m,p,n,at:L.latLng(p.lat,p.lng)});
     const tip=document.createElement('span');tip.textContent=p.name;m.bindTooltip(tip,{direction:'top',offset:[0,-14]});
     m.on('click',()=>{state.ui.mapSel=p.id;keepUi();document.querySelector(`.place[data-id="${CSS.escape(p.id)}"]`)?.scrollIntoView({block:'nearest',behavior:'smooth'});document.querySelectorAll('.place').forEach(x=>x.classList.toggle('sel',x.dataset.id===p.id))})});
   const sel=placeById(state.ui.mapSel);
   if(sel&&hasPin(sel)&&ids.includes(sel.id))map.setView([sel.lat,sel.lng],14);else if(pts.length>1)map.fitBounds(pts,{padding:[36,36],maxZoom:14});else if(pts.length)map.setView(pts[0],13);else map.setView([14.6,121.2],9);
   map.on('click',e=>{const id=state.ui.pinFor;if(!id)return;const p=placeById(id);state.ui.pinFor=null;keepUi();
     commit(()=>put('place',normalizePlace({...p,lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6),coordinateStatus:'Pinned in TravelIt'})),'Pin saved')});
+  // Pins that would sit on top of each other fan out around their spot, with a thin line back to the real place;
+  // each pin gets its name beside it wherever there is room (right, left, above or below), else just the number.
+  const leaders=L.layerGroup().addTo(map);
+  const declutter=()=>{if(disposed||!marks.length)return;leaders.clearLayers();const size=map.getSize();
+    const at=marks.map(k=>map.latLngToContainerPoint(k.at)),group=marks.map((_,i)=>i),root=i=>group[i]===i?i:(group[i]=root(group[i]));
+    for(let i=0;i<at.length;i++)for(let j=i+1;j<at.length;j++)if(at[i].distanceTo(at[j])<30)group[root(j)]=root(i);
+    const pos=at.map(q=>q.clone()),groups=new Map();marks.forEach((_,i)=>{const r=root(i);groups.set(r,[...(groups.get(r)||[]),i])});
+    for(const ids of groups.values()){if(ids.length<2)continue;ids.sort((a,b)=>marks[a].n-marks[b].n);
+      const c=ids.reduce((s,i)=>s.add(at[i]),L.point(0,0)).divideBy(ids.length),r=Math.max(28,19/Math.sin(Math.PI/ids.length));  // neighbours on the ring sit a pin and a gap apart
+      ids.forEach((i,k)=>{const a=-Math.PI/2+k*2*Math.PI/ids.length;pos[i]=L.point(c.x+r*Math.cos(a),c.y+r*Math.sin(a));
+        const ll=map.containerPointToLatLng(pos[i]);L.polyline([marks[i].at,ll],{color:'#0d5c66',weight:1.5,opacity:.75,interactive:false}).addTo(leaders);
+        L.circleMarker(marks[i].at,{radius:3,color:'#fff',weight:1,fillColor:'#0d5c66',fillOpacity:1,interactive:false}).addTo(leaders)})}
+    marks.forEach((k,i)=>k.m.setLatLng(root(i)===i&&groups.get(i).length<2?k.at:map.containerPointToLatLng(pos[i])));
+    const taken=pos.map(q=>[q.x-15,q.y-15,q.x+15,q.y+15]),clash=b=>b[0]<4||b[1]<4||b[2]>size.x-4||b[3]>size.y-4||taken.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1]);
+    const order=marks.map((k,i)=>i).sort((a,b)=>(marks[b].p.id===state.ui.mapSel)-(marks[a].p.id===state.ui.mapSel)||marks[a].n-marks[b].n);
+    for(const i of order){const lab=marks[i].m.getElement()?.querySelector('.plab');if(!lab)continue;lab.hidden=false;const w=lab.offsetWidth,h=lab.offsetHeight||18,q=pos[i];
+      const spot=[[q.x+17,q.y-h/2],[q.x-17-w,q.y-h/2],[q.x-w/2,q.y-17-h],[q.x-w/2,q.y+17]].map(([x,y])=>[x,y,x+w,y+h]).find(b=>!clash(b));
+      if(!spot){lab.hidden=true;continue}taken.push(spot);lab.style.left=(spot[0]-q.x+14)+'px';lab.style.top=(spot[1]-q.y+14)+'px'}};
+  map.on('zoomend moveend resize',declutter);map.whenReady(()=>requestAnimationFrame(declutter));
   drawSavedAreas();resumeBanner();
   const ro=new ResizeObserver(()=>map.invalidateSize({pan:false}));ro.observe(el);
   mapDispose=()=>{disposed=true;ro.disconnect();map.remove();state.leaflet=null};
@@ -978,14 +1001,32 @@ function saveBlob(blob,filename){const a=document.createElement('a');a.href=URL.
 function packageSheet(t,{day=''}={}){
   const days=daysOf(t),pick=state.ui.packageSections?new Set(state.ui.packageSections):new Set(PACKAGE_SECTIONS.map(s=>s[0]));
   openSheet({title:day?'Day as PDF':'Trip package (PDF)',
-    body:`<p class="small muted" style="margin:0">Everything in the trip, ready to print or keep offline as a PDF. Links stay tappable in the PDF.</p>
+    body:`<p class="small muted" style="margin:0">Everything in the trip as a PDF file: saved in KeepIt, and ready to share or save to Files. Links stay tappable.</p>
     <label class="field">Days<select name="day"><option value="">The whole trip (${days.length} days)</option>${opt(days.map((d,i)=>[d,`Day ${i+1} only · ${dayName(d)}`]),day)}</select></label>
     <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="small muted">Include</legend>${PACKAGE_SECTIONS.map(([k,l])=>`<label class="row" style="gap:8px;margin:4px 0"><input type="checkbox" name="s-${k}" ${pick.has(k)?'checked':''} style="width:20px;height:20px">${esc(l)}</label>`).join('')}
     <p class="small muted" style="margin:4px 0 0">For a single day, bookings, budget and packing are left out.</p></fieldset>
     <label class="field">Paper<select name="paper">${opt([['A4','A4'],['Letter','US Letter'],['A5','A5 (pocket)']],state.ui.packagePaper||'A4')}</select></label>`,
     footer:`<span class="grow"></span><button class="btn teal" value="make">Make PDF</button>`,
     onSubmit:async fd=>{const sections=new Set(PACKAGE_SECTIONS.map(s=>s[0]).filter(k=>fd['s-'+k]==='on'));if(!sections.size){toast('Choose at least one part.',true);return false}
-      state.ui.packageSections=[...sections];state.ui.packagePaper=fd.paper;keepUi();sheet.close();printPackage(t,{day:fd.day,sections,paper:fd.paper});return false}});
+      state.ui.packageSections=[...sections];state.ui.packagePaper=fd.paper;keepUi();sheet.close();makePackage(t,{day:fd.day,sections,paper:fd.paper});return false}});
+}
+// A real PDF file (the print sheet does not open inside the Home Screen app): kept in KeepIt, then shared or opened.
+async function makePackage(t,options){
+  const name=`${t.title.replace(/[\\/:*?"<>|]+/g,'-').slice(0,80).trim()||'Trip'} · ${options.day?dayName(options.day):'trip package'}.pdf`;
+  toast('Making the PDF…');let file,saved=null,why='';
+  try{const blob=await makePackagePdf(tripBundle(t),options);file=new File([blob],name,{type:'application/pdf'})}
+  catch(e){toast(e.message||'The PDF could not be made.',true);return}
+  if(bridge()?.addFile){try{saved=await bridge().addFile(file,{title:name})}catch(e){why=e.message||'KeepIt did not take the file.'}}else why='Open TravelIt from KeepIt to keep a copy there.';
+  const url=URL.createObjectURL(file),kb=Math.max(1,Math.round(file.size/1024));
+  openSheet({title:'PDF ready',
+    body:`<p style="margin:0"><b>${esc(name)}</b><br><span class="small muted">${kb>1024?(kb/1024).toFixed(1)+' MB':kb+' KB'}</span></p>
+    <p class="small" style="margin:0">${saved?`A copy is saved in your KeepIt library as “${esc(saved.title)}” (search KeepIt for it; it syncs to OneDrive).`:`Not saved in KeepIt: ${esc(why)}`}</p>`,
+    footer:`<button class="btn" value="print" formnovalidate>Print instead</button><a class="btn" href="${url}" target="_blank" rel="noopener">Open</a><span class="grow"></span><button class="btn teal" value="share">Share or save to Files</button>`,
+    onSubmit:async(fd,v)=>{
+      if(v==='print'){sheet.close();printPackage(t,options);return false}
+      if(v==='share'){if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:name}).catch(e=>{if(e.name!=='AbortError')toast(e.message,true)})}else{saveBlob(file,name);toast('PDF downloaded')}return false}
+      return false}});
+  sheet.addEventListener('close',()=>setTimeout(()=>URL.revokeObjectURL(url),60000),{once:true});
 }
 function printPackage(t,options){
   const root=$('#print-package');root.innerHTML=tripPackageHtml(tripBundle(t),options);

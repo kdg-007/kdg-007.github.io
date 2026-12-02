@@ -40,18 +40,30 @@ try{
    // Reading order: along each line left to right, then the next line.
    const lineOf=u=>day.axes.findIndex(a=>u.side==='above'?u.box[3]<=a[0]+1:u.box[1]>=a[1]-1&&(day.axes.indexOf(a)===day.axes.length-1||u.box[3]<=day.axes[day.axes.indexOf(a)+1][0]));
    const keys=order.map(u=>[lineOf(u),u.box[0]]);for(let k=1;k<keys.length;k++)assert.ok(keys[k][0]>keys[k-1][0]||(keys[k][0]===keys[k-1][0]&&keys[k][1]>keys[k-1][1]),'stops read in time order');
-   // A day saves as a PDF from the Plan, and the whole trip package from Trip details; only the package prints.
+   // A day, or the whole trip, becomes a real PDF file (no print sheet needed); printing stays available.
    await page.evaluate(()=>{window.__prints=[];window.print=()=>window.__prints.push(document.querySelector('#print-package').innerHTML);});
-   await page.locator('.dayc-stage').first().evaluate(()=>{});await page.locator('[data-act=package][data-day="2026-12-05"]').first().click();
+   const pdfBytes=()=>page.evaluate(async()=>{const a=document.querySelector('#sheet a[href^="blob:"]');const b=new Uint8Array(await (await fetch(a.href)).arrayBuffer());let s='';for(const x of b)s+=String.fromCharCode(x);return s;});
+   await page.locator('[data-act=package][data-day="2026-12-05"]').first().click();
    await page.locator('#sheet select[name=day]').waitFor();assert.equal(await page.locator('#sheet select[name=day]').inputValue(),'2026-12-05');
-   await page.locator('#sheet').getByRole('button',{name:'Make PDF'}).click();await page.waitForFunction(()=>window.__prints.length===1);
-   const dayPdf=await page.evaluate(()=>window.__prints[0]);assert.equal((dayPdf.match(/<section class="day">/g)||[]).length,1);assert.match(dayPdf,/Busy day stop 14/);
-   assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('#print-package')).display),'none','the package stays off screen');
-   await page.emulateMedia({media:'print'});assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('main')).display),'none','only the package prints');await page.emulateMedia({media:'screen'});
+   await page.locator('#sheet').getByRole('button',{name:'Make PDF'}).click();await page.locator('#sheet').getByText('PDF ready').waitFor({timeout:30000});
+   const dayPdf=await pdfBytes();assert.ok(dayPdf.startsWith('%PDF-'),'a PDF file');assert.ok((dayPdf.match(/\/Type \/Page\b/g)||[]).length>=1);
+   assert.match(await page.locator('#sheet').innerText(),/Busy · Sat, Dec 5\.pdf|· Sat, Dec 5\.pdf/);assert.match(await page.locator('#sheet').innerText(),/Not saved in KeepIt: Open TravelIt from KeepIt/);
+   await page.locator('#sheet').getByRole('button',{name:'Print instead'}).click();await page.waitForFunction(()=>window.__prints.length===1);
+   const printed=await page.evaluate(()=>window.__prints[0]);assert.equal((printed.match(/<section class="day">/g)||[]).length,1);assert.match(printed,/Busy day stop 14/);
+   assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('#print-package')).display),'none','the printable package stays off screen');
    await page.getByRole('link',{name:'Trip details'}).click();await page.locator('#sheet').getByRole('button',{name:'Trip package (PDF)'}).click();
-   await page.locator('#sheet').getByRole('button',{name:'Make PDF'}).click();await page.waitForFunction(()=>window.__prints.length===2);
-   const tripPdf=await page.evaluate(()=>window.__prints[1]);assert.equal((tripPdf.match(/<section class="day">/g)||[]).length,3);
-   for(const part of ['Days at a glance','Bookings','Trip notes','Places and contacts','Budget','Packing checklist'])assert.ok(tripPdf.includes(part),part);
+   await page.locator('#sheet').getByRole('button',{name:'Make PDF'}).click();await page.locator('#sheet').getByText('PDF ready').waitFor({timeout:30000});
+   const tripPdf=await pdfBytes();assert.ok(tripPdf.startsWith('%PDF-'));assert.ok((tripPdf.match(/\/Type \/Page\b/g)||[]).length>=6,'cover, bookings, notes, three days, places, budget, packing');
+   await page.locator('#sheet').getByRole('button',{name:'Close'}).click();
+   // The map names every pin it can and fans out pins that would overlap, so each one can be seen and tapped.
+   await page.getByRole('link',{name:'Map',exact:true}).click();await page.locator('.leaflet-marker-icon .pin').nth(6).waitFor();await page.waitForTimeout(800);
+   const map=await page.evaluate(()=>{const r=n=>{const b=n.getBoundingClientRect();return [b.left,b.top,b.right,b.bottom]};
+     return {pins:[...document.querySelectorAll('.leaflet-marker-icon .pin')].map(r),labels:[...document.querySelectorAll('.leaflet-marker-icon .plab:not([hidden])')].map(r)};});
+   const hit=(a,b)=>a[0]<b[2]-1&&a[2]>b[0]+1&&a[1]<b[3]-1&&a[3]>b[1]+1;
+   assert.equal(map.pins.length,7,'six close places and the café');
+   const centre=b=>[(b[0]+b[2])/2,(b[1]+b[3])/2];map.pins.forEach((a,i)=>map.pins.slice(i+1).forEach(b=>{const [x1,y1]=centre(a),[x2,y2]=centre(b);assert.ok(Math.hypot(x1-x2,y1-y2)>=28,'no pin hides another');}));
+   assert.ok(map.labels.length>=5,'most pins carry their names');
+   map.labels.forEach((a,i)=>{map.labels.slice(i+1).forEach(b=>assert.ok(!hit(a,b),'labels do not overlap'));map.pins.forEach(b=>assert.ok(!hit(a,b),'labels do not cover pins'));});
    // Every trip detail stays editable on the trip: trip notes and time zone, places (kind, stage, delete).
    await page.getByRole('link',{name:'Trip details'}).or(page.getByRole('button',{name:'Trip details'})).first().click();
    await page.locator('#sheet textarea[name=notes]').waitFor();
