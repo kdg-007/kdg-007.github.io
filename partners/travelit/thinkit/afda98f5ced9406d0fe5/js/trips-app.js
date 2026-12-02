@@ -14,8 +14,8 @@ import {normalizeTrip,normalizeStop,normalizePlace,normalizePacking,tripDateAt,v
 import {DISCOVERY_STAGES} from './travel-planning.js';
 import {normalizeExpense,EXPENSE_CATEGORIES} from './trip-costs.js';
 import {readTripWorkbook} from './trip-workbook-import.js';
-import {tripPackageHtml,PACKAGE_SECTIONS} from './trip-package.js';
-import {makePackagePdf} from './trip-package-pdf.js';
+import {tripPackageHtml} from './trip-package.js';
+import {makePackagePdf,PACKAGE_SECTIONS} from './trip-package-pdf.js';
 import {ownedTravelItHooks} from './owned-keepit-hooks.js';
 import {prepareOfflineShell} from './offline-shell.js';
 import {leaderPaths,lightItem} from '/partners/design/spread-layout.js?v=1';
@@ -1004,17 +1004,25 @@ function packageSheet(t,{day=''}={}){
     body:`<p class="small muted" style="margin:0">Everything in the trip as a PDF file: saved in KeepIt, and ready to share or save to Files. Links stay tappable.</p>
     <label class="field">Days<select name="day"><option value="">The whole trip (${days.length} days)</option>${opt(days.map((d,i)=>[d,`Day ${i+1} only · ${dayName(d)}`]),day)}</select></label>
     <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="small muted">Include</legend>${PACKAGE_SECTIONS.map(([k,l])=>`<label class="row" style="gap:8px;margin:4px 0"><input type="checkbox" name="s-${k}" ${pick.has(k)?'checked':''} style="width:20px;height:20px">${esc(l)}</label>`).join('')}
-    <p class="small muted" style="margin:4px 0 0">For a single day, bookings, budget and packing are left out.</p></fieldset>
-    <label class="field">Paper<select name="paper">${opt([['A4','A4'],['Letter','US Letter'],['A5','A5 (pocket)']],state.ui.packagePaper||'A4')}</select></label>`,
+    <p class="small muted" style="margin:4px 0 0">For a single day, the trip-wide pages (things to bring, budget, bookings, notes) are left out.</p></fieldset>
+    <label class="field">Paper (landscape, like the iPad)<select name="paper">${opt([['A4','A4'],['A3','A3 (large print)'],['Letter','US Letter']],['A4','A3','Letter'].includes(state.ui.packagePaper)?state.ui.packagePaper:'A4')}</select></label>`,
     footer:`<span class="grow"></span><button class="btn teal" value="make">Make PDF</button>`,
     onSubmit:async fd=>{const sections=new Set(PACKAGE_SECTIONS.map(s=>s[0]).filter(k=>fd['s-'+k]==='on'));if(!sections.size){toast('Choose at least one part.',true);return false}
       state.ui.packageSections=[...sections];state.ui.packagePaper=fd.paper;keepUi();sheet.close();makePackage(t,{day:fd.day,sections,paper:fd.paper});return false}});
 }
 // A real PDF file (the print sheet does not open inside the Home Screen app): kept in KeepIt, then shared or opened.
 async function makePackage(t,options){
+  // Photos attached to stops come from this device's cache (or KeepIt), as JPEG for the PDF.
+  const photo=async ref=>{const u=await thumbUrl(ref,640);if(!u)return null;const img=await createImageBitmap(await (await fetch(u)).blob());
+    const c=document.createElement('canvas'),k=Math.min(1,800/Math.max(img.width,img.height));c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/jpeg',0.8)};
   const name=`${t.title.replace(/[\\/:*?"<>|]+/g,'-').slice(0,80).trim()||'Trip'} · ${options.day?dayName(options.day):'trip package'}.pdf`;
   toast('Making the PDF…');let file,saved=null,why='';
-  try{const blob=await makePackagePdf(tripBundle(t),options);file=new File([blob],name,{type:'application/pdf'})}
+  // Roads saved for offline use, for the map page when street tiles cannot load.
+  const roads=async b=>{const hit=x=>x.minLat<=b.maxLat&&x.maxLat>=b.minLat&&x.minLng<=b.maxLng&&x.maxLng>=b.minLng,out=[];
+    for(const m of (state.atlases||[]).filter(m=>hit(m.bounds))){const want=m.tiles.filter(d=>!d.bounds||hit(d.bounds));
+      for(const row of await getAtlasTiles(state.db,m.id,want))for(const f of row?.features||[])for(const g of f.groups||[]){out.push({kind:f.kind,coords:g.coords});if(out.length>40000)return out}}
+    return out};
+  try{const blob=await makePackagePdf(tripBundle(t),options,{photo,roads});file=new File([blob],name,{type:'application/pdf'})}
   catch(e){toast(e.message||'The PDF could not be made.',true);return}
   if(bridge()?.addFile){try{saved=await bridge().addFile(file,{title:name})}catch(e){why=e.message||'KeepIt did not take the file.'}}else why='Open TravelIt from KeepIt to keep a copy there.';
   const url=URL.createObjectURL(file),kb=Math.max(1,Math.round(file.size/1024));
@@ -1023,7 +1031,7 @@ async function makePackage(t,options){
     <p class="small" style="margin:0">${saved?`A copy is saved in your KeepIt library as “${esc(saved.title)}” (search KeepIt for it; it syncs to OneDrive).`:`Not saved in KeepIt: ${esc(why)}`}</p>`,
     footer:`<button class="btn" value="print" formnovalidate>Print instead</button><a class="btn" href="${url}" target="_blank" rel="noopener">Open</a><span class="grow"></span><button class="btn teal" value="share">Share or save to Files</button>`,
     onSubmit:async(fd,v)=>{
-      if(v==='print'){sheet.close();printPackage(t,options);return false}
+      if(v==='print'){sheet.close();const map={overview:'cover',packing:'packing'};printPackage(t,{...options,paper:options.paper==='A3'?'A4':options.paper,sections:new Set([...options.sections].map(x=>map[x]||x))});return false}
       if(v==='share'){if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:name}).catch(e=>{if(e.name!=='AbortError')toast(e.message,true)})}else{saveBlob(file,name);toast('PDF downloaded')}return false}
       return false}});
   sheet.addEventListener('close',()=>setTimeout(()=>URL.revokeObjectURL(url),60000),{once:true});

@@ -99,17 +99,34 @@ test('the trip package holds every part of the trip, one page per day, and escap
   const some=tripPackageHtml(bundle,{sections:new Set(['days'])});assert.ok(!some.includes('Days at a glance')&&some.includes('<section class="day">'));
 });
 
-test('the PDF package: same parts as the printable one, a page per day, tappable links, safe symbols',async()=>{
-  const {tripPackageDoc}=await import('../js/trip-package-pdf.js');
+test('the PDF package: drawn like the app, map, things to bring, budget table, tappable links',async()=>{
+  const {buildPackagePdf,PACKAGE_SECTIONS}=await import('../js/trip-package-pdf.js');
+  const vendor=new URL('../vendor/',import.meta.url),mod={exports:{}};
+  new Function('module','exports','window','globalThis',readFileSync(new URL('jspdf/jspdf.umd.min.js',vendor),'utf8'))(mod,mod.exports,undefined,globalThis);
+  const JsPDF=mod.exports.jsPDF,fonts={regular:readFileSync(new URL('fonts/Roboto-Regular.ttf',vendor)).toString('base64'),medium:readFileSync(new URL('fonts/Roboto-Medium.ttf',vendor)).toString('base64')};
   const {execFileSync}=await import('node:child_process'),{mkdtempSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
   const file=join(mkdtempSync(join(tmpdir(),'trip-pdf-')),'v.xlsx');execFileSync('python3',[new URL('./trip-workbook-variants.py',import.meta.url).pathname,file]);
   const r=readTripWorkbook(new Uint8Array(readFileSync(file))),bundle={trip:r.trip,stops:r.stops,places:r.places,packing:r.packing,expenses:r.expenses};
-  const doc=tripPackageDoc(bundle,{made:new Date('2026-12-01T00:00:00Z')}),flat=JSON.stringify(doc.content);
-  assert.equal(doc.pageSize,'A4');assert.equal(typeof doc.footer,'function');
-  assert.equal(doc.content.filter(n=>n.pageBreak==='before').length,8,'after the cover: bookings, notes, three days, places, budget, packing, each on a new page');
-  for(const part of ['Days at a glance','Bookings','Trip notes','Places and contacts','Budget','Packing checklist','Sample Inn','Guided walk','Contact: 0900 000 0000'])assert.ok(flat.includes(part),part);
-  assert.ok(flat.includes('"link":"https://example.org/m1"'),'links in notes stay tappable');
-  assert.ok(!flat.includes('→')&&flat.includes('›'),'arrows the font lacks are swapped');
-  const one=tripPackageDoc(bundle,{day:'2026-12-06',paper:'A5',sections:new Set(['days','budget'])}),oneFlat=JSON.stringify(one.content);
-  assert.equal(one.pageSize,'A5');assert.ok(oneFlat.includes('Heritage walk')&&!oneFlat.includes('Drive home')&&!oneFlat.includes('Every cost'));
+  assert.deepEqual(PACKAGE_SECTIONS.map(s=>s[0]),['overview','days','packing','budget','bookings','places','notes']);
+  const doc=buildPackagePdf(JsPDF,bundle,{made:new Date('2026-12-01T00:00:00Z'),fonts});
+  const pdf=doc.output(),pages=doc.getNumberOfPages();
+  assert.ok(pages>=8,`overview, three days, things to bring, budget, bookings, places, notes (${pages})`);
+  assert.ok(Math.abs(doc.internal.pageSize.getWidth()-841.89)<1,'A4 landscape');
+  assert.ok(pdf.includes('/URI (https://example.org/m1)'),'links in notes stay tappable');
+  assert.ok(pdf.includes('/FontName /'),'the Roboto font is embedded (covers ₱)');
+  const one=buildPackagePdf(JsPDF,bundle,{day:'2026-12-06',paper:'A3',sections:new Set(['days','budget','packing']),fonts});
+  assert.equal(one.getNumberOfPages(),1,'a single day leaves out the trip-wide pages');
+  assert.ok(Math.abs(one.internal.pageSize.getWidth()-1190.55)<1,'A3 landscape');
+  const none=buildPackagePdf(JsPDF,bundle,{sections:new Set(),fonts});assert.equal(none.getNumberOfPages(),1);
+  // Offline: the roads saved on the device are drawn under the pins.
+  const pins=bundle.places.filter(p=>p.lat!=null&&p.lat!=='');const c=[+pins[0].lng,+pins[0].lat];
+  const roads=[{kind:'road-major',coords:[[c[0]-0.05,c[1]-0.05],[c[0]+0.05,c[1]+0.05]]},{kind:'road-local',coords:[[c[0]-0.05,c[1]+0.05],[c[0]+0.05,c[1]-0.05]]}];
+  const plain=buildPackagePdf(JsPDF,bundle,{sections:new Set(['overview']),fonts}).output(),withRoads=buildPackagePdf(JsPDF,bundle,{sections:new Set(['overview']),fonts,roads}).output();
+  assert.ok(withRoads.length>plain.length+50,'roads are drawn under the pins');
+  // A very busy day still comes out as one page.
+  const busy=join(mkdtempSync(join(tmpdir(),'trip-pdf-')),'b.xlsx');execFileSync('python3',[new URL('./trip-workbook-variants.py',import.meta.url).pathname,busy,'busy']);
+  const rb=readTripWorkbook(new Uint8Array(readFileSync(busy))),bb={trip:rb.trip,stops:rb.stops,places:rb.places,packing:rb.packing,expenses:rb.expenses};
+  const full=[...new Set(bb.stops.map(s=>s.date))].sort((a,b)=>bb.stops.filter(s=>s.date===b).length-bb.stops.filter(s=>s.date===a).length)[0];
+  bb.stops.push(...bb.stops.filter(s=>s.date===full).map((s,i)=>({...s,id:s.id+'x'+i,title:s.title+' (again)',notes:(s.notes||'')+'\n'+'Extra line of notes. '.repeat(6)})));
+  assert.equal(buildPackagePdf(JsPDF,bb,{day:full,sections:new Set(['days']),fonts}).getNumberOfPages(),1,'a day with many stops fits one page');
 });
