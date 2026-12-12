@@ -96,3 +96,7 @@ body.dock-open .spreads{margin-right:min(400px,44vw)}
 .dk label.pick,.pick{display:block;color:#fff;font-size:15px;letter-spacing:0;text-transform:none;text-align:center;padding:14px;border-radius:14px;background:var(--accent,#0f5f5c);color:#fff;font-weight:700;cursor:pointer;margin:4px 0 6px}
 .plan{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}.plan ul{margin:6px 0;padding-left:18px}.plan footer{display:flex;gap:8px;margin-top:8px}
 .hint.warn{color:var(--danger)}.or{margin:16px 0 4px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+/* Apple Pencil: the date an event will get while its marker is dragged along the line. */
+.ax-drag{position:absolute;top:-30px;transform:translateX(-50%);background:#0d4f5a;color:#fff;font:600 12px/1 system-ui,-apple-system,sans-serif;padding:5px 8px;border-radius:6px;white-space:nowrap;pointer-events:none;z-index:5}
+.ax-drag[hidden]{display:none}
+.ax-mark{touch-action:none}

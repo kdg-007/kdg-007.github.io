@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:https';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { extname, join, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+
+const require=createRequire(resolve('package.json'));
+const { chromium,webkit }=require('playwright');
+const root=resolve('.'),temp=mkdtempSync(join(tmpdir(),'thinkit-tl-'));
+const key=join(temp,'key.pem'),cert=join(temp,'cert.pem');
+execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,
+ '-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'});
+const mime={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.webmanifest':'application/manifest+json'};
+const server=createServer({key:readFileSync(key),cert:readFileSync(cert)},async(req,res)=>{
+ try{
+  const url=new URL(req.url,'https://127.0.0.1');
+  const path=resolve(root,'.'+url.pathname+(url.pathname.endsWith('/')?'index.html':''));
+  assert.ok(path.startsWith(root+sep));
+  const bytes=await readFile(path);
+  res.writeHead(200,{'Content-Type':mime[extname(path)]||'application/octet-stream','Cache-Control':'no-store'});
+  res.end(bytes);
+ }catch{res.writeHead(404).end();}
+});
+await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+const origin='https://127.0.0.1:'+server.address().port;
+const image={name:"proof.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8SsAAAAASUVORK5CYII=","base64")};
+const paths=['/thinkit/','/partners/connected/?connected-app=thinkit'];
+
+
+// Pencil strokes as the iPad sends them: pointer events with pointerType "pen", in screen coordinates.
+const ink=(frame,strokes,{type='pen',id=7}={})=>frame.evaluate(({strokes,type,id})=>{
+ const svg=document.getElementById('diagramSvg'),r=svg.getBoundingClientRect();
+ const fire=(kind,p,extra={})=>svg.dispatchEvent(new PointerEvent(kind,{pointerType:type,pointerId:id,isPrimary:true,clientX:r.left+p.x,clientY:r.top+p.y,pressure:kind==='pointerup'?0:.5,buttons:kind==='pointerup'?0:1,bubbles:true,cancelable:true,composed:true,...extra}));
+ for(const s of strokes){fire('pointerdown',s[0]);for(const p of s.slice(1))fire('pointermove',p);fire('pointerup',s.at(-1));}
+},{strokes,type,id});
+const touchTap=(frame,n)=>frame.evaluate(n=>{const svg=document.getElementById('diagramSvg'),r=svg.getBoundingClientRect();
+ for(let i=0;i<n;i++)svg.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',pointerId:40+i,clientX:r.left+600+i*30,clientY:r.top+500,bubbles:true,cancelable:true}));
+ for(let i=0;i<n;i++)svg.dispatchEvent(new PointerEvent('pointerup',{pointerType:'touch',pointerId:40+i,clientX:r.left+600+i*30,clientY:r.top+500,bubbles:true,cancelable:true}));},n);
+const wob=(i)=>Math.sin(i*1.7)*1.5;
+const along=(pts,per=14)=>pts.flatMap((p,i)=>i?Array.from({length:per},(_,k)=>({x:pts[i-1].x+(p.x-pts[i-1].x)*(k+1)/per+wob(i*per+k),y:pts[i-1].y+(p.y-pts[i-1].y)*(k+1)/per+wob(i*per+k+3)})):[p]);
+const box=(x,y,w,h)=>along([{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h},{x:x+4,y:y+3}]);
+const diamond=(cx,cy,w,h)=>along([{x:cx,y:cy-h/2},{x:cx+w/2,y:cy},{x:cx,y:cy+h/2},{x:cx-w/2,y:cy},{x:cx+3,y:cy-h/2+2}]);
+const ellipse=(cx,cy,rx,ry)=>Array.from({length:70},(_,i)=>{const a=i/64*2*Math.PI;return{x:cx+rx*Math.cos(a)+wob(i),y:cy+ry*Math.sin(a)+wob(i+2)}});
+const line=(a,b)=>along([a,b],30);
+const zigzag=(x,y,w,h)=>along(Array.from({length:7},(_,i)=>({x:x+(i%2?w:0),y:y+i*h/6})),10);
+const model=frame=>frame.evaluate(()=>{const h=window.ThinkItSketchHost;return{mode:h.mode(),nodes:h.nodes().map(n=>({id:n.id,shape:n.shape,w:n.w,h:n.h,parentId:n.parentId,responsible:n.responsible})),edges:h.edges().map(e=>[e.from,e.to]),heads:h.edges().map(e=>e.heads),ink:h.ink().map(i=>i.tool)}});
+
+async function check(browser,engine){
+ const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
+ try{
+  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  const page=await context.newPage(),errors=[];page.on('pageerror',e=>{if(!/setPointerCapture|object can not be found/.test(e.message))errors.push(e.message);});  // test-made touches have no real pointer to capture (Chromium and WebKit word it differently)
+  await page.goto(origin+'/partners/connected/?connected-app=thinkit',{waitUntil:'domcontentloaded'});
+  const shell=page.frameLocator('iframe[title="ThinkIt diagramming and Mind Map workspace"]');
+  await shell.locator('#diStartCreate').click();await shell.locator('[data-project-mode=flow]').click();
+  await shell.getByRole('button',{name:'Create blank project',exact:true}).click();
+  const frame=page.frames().find(f=>f.url().includes('/thinkit/ae77075fb58b3483a94b/'));
+  await frame.waitForFunction(()=>window.ThinkItSketchHost?.mode()==='flow');
+  const bar=shell.locator('.pencil-bar'),pill=bar.locator('[data-act=power]');await bar.waitFor();assert.equal(await bar.locator('[data-tool=shapes]').getAttribute('aria-pressed'),'true','Pencil tools on, Shapes chosen');
+  const start=(await model(frame)).nodes.length;
+  // A box becomes a process step at the size drawn, with its label box open for the Pencil (or keyboard).
+  await ink(frame,[box(120,140,200,90)]);
+  await shell.locator('.pencil-help').waitFor();assert.match(await shell.locator('.pencil-help').textContent(),/Two-finger tap/,'the guide opens the first time the Pencil is used');
+  let m=await model(frame);assert.equal(m.nodes.length,start+1);const step=m.nodes.at(-1);assert.equal(step.shape,'process');assert.ok(Math.abs(step.w-200)<12&&Math.abs(step.h-90)<12,'drawn size kept');
+  await shell.locator('textarea.editing-text').waitFor();await shell.locator('textarea.editing-text').fill('Collect data');await shell.locator('textarea.editing-text').press('Enter');
+  await shell.locator('#nodeLayer').getByText('Collect data').waitFor();
+  // A diamond is a decision; a circle is a start / end.
+  await page.waitForTimeout(1600);await ink(frame,[diamond(560,185,190,120)]);await shell.locator('textarea.editing-text').press('Escape');
+  assert.ok(await shell.locator('.pencil-help').isHidden(),'drawing again puts the guide away');
+  await shell.locator('.pencil-bar [data-act=help]').click();assert.ok(await shell.locator('.pencil-help').isVisible(),'? opens it');await shell.locator('.pencil-help [data-act=close]').click();assert.ok(await shell.locator('.pencil-help').isHidden());
+  await ink(frame,[ellipse(860,185,80,45)]);await shell.locator('textarea.editing-text').press('Escape');
+  m=await model(frame);assert.deepEqual(m.nodes.slice(-3).map(n=>n.shape),['process','decision','terminator']);
+  const [a,d,t]=m.nodes.slice(-3).map(n=>n.id);
+  // A line from one shape to another connects them; a line out into space adds the next step there.
+  await ink(frame,[line({x:250,y:185},{x:540,y:190})]);
+  m=await model(frame);assert.ok(m.edges.some(([f,to])=>f===a&&to===d),'box connected to diamond');
+  await ink(frame,[line({x:560,y:230},{x:565,y:430})]);
+  m=await model(frame);const grown=m.nodes.find(n=>![a,d,t].includes(n.id)&&m.edges.some(([f,to])=>f===d&&to===n.id));assert.ok(grown,'a new step grew out of the decision');
+  await shell.locator('textarea.editing-text').fill('Fix it');await shell.locator('textarea.editing-text').press('Enter');
+  // From a decision, the connector's label opens for the answer.
+  await ink(frame,[line({x:640,y:185},{x:800,y:185})]);
+  await shell.locator('textarea.editing-text').waitFor();await shell.locator('textarea.editing-text').fill('Yes');await shell.locator('textarea.editing-text').press('Enter');
+  await shell.locator('#edgeLayer').getByText('Yes').waitFor();
+  // A small V at a connector's start adds an arrowhead there (two-way arrow).
+  const geo=await frame.evaluate(id=>{const h=window.ThinkItSketchHost,e=h.edges().find(e=>e.from===id),v=h.view();const p=e.points[0];return{x:p.x*v.k+v.x,y:p.y*v.k+v.y,id:e.id};},a);
+  await ink(frame,[along([{x:geo.x+14,y:geo.y-12},{x:geo.x+2,y:geo.y},{x:geo.x+14,y:geo.y+12}],6)]);
+  assert.equal((await frame.evaluate(id=>window.ThinkItSketchHost.edges().find(e=>e.id===id).heads.start,geo.id)),'filled','arrowhead added at the start');
+  // Scribbling over the circle removes it; a two-finger tap brings it back, a three-finger tap removes it again.
+  const before=(await model(frame)).nodes.length;
+  await ink(frame,[zigzag(810,150,100,70)]);assert.equal((await model(frame)).nodes.length,before-1,'scribbled-out shape removed');
+  await touchTap(frame,2);assert.equal((await model(frame)).nodes.length,before,'two-finger tap undoes');
+  await touchTap(frame,3);assert.equal((await model(frame)).nodes.length,before-1,'three-finger tap redoes');
+  // A Pencil tap selects; two taps open the label.
+  await ink(frame,[[{x:200,y:180}]]);await ink(frame,[[{x:200,y:180}]]);await shell.locator('textarea.editing-text').waitFor();
+  assert.equal(await shell.locator('textarea.editing-text').inputValue(),'');await shell.locator('textarea.editing-text').press('Escape');
+  assert.match(await shell.locator('#nodeLayer').textContent(),/Collect data/,'escaping keeps the label');
+  // A finger is not ink; and with Sketch off, the Pencil works as before.
+  const n0=(await model(frame)).nodes.length;
+  await ink(frame,[box(150,450,160,80)],{type:'touch',id:30});assert.equal((await model(frame)).nodes.length,n0,'finger strokes do not draw');
+  await pill.click();assert.match(await bar.getAttribute('class'),/off/);
+  await ink(frame,[box(150,450,160,80)]);assert.equal((await model(frame)).nodes.length,n0,'Sketch off: no shapes from the Pencil');
+  await pill.click();
+  // Pen and highlighter ink stays on the page; the eraser removes it; it can be hidden.
+  await bar.locator('[data-tool=pen]').click();await bar.locator('.pb-color').nth(1).click();
+  await ink(frame,[along([{x:120,y:600},{x:200,y:640},{x:300,y:610},{x:380,y:650}],10)]);
+  await bar.locator('[data-tool=highlighter]').click();await ink(frame,[line({x:110,y:700},{x:420,y:700})]);
+  let mm=await model(frame);assert.deepEqual(mm.ink,['pen','highlighter']);assert.equal(await shell.locator('#inkLayer path').count(),2);
+  const shapes=mm.nodes.length;assert.equal(shapes,(await model(frame)).nodes.length,'ink never becomes shapes');
+  await bar.locator('[data-tool=eraser]').click();await ink(frame,[line({x:260,y:690},{x:262,y:712})]);
+  assert.deepEqual((await model(frame)).ink,['pen'],'the eraser took the highlight');
+  await touchTap(frame,2);assert.deepEqual((await model(frame)).ink,['pen','highlighter'],'undo brings ink back');
+  await bar.locator('[data-act=ink]').click();assert.equal(await shell.locator('#inkLayer').evaluate(g=>getComputedStyle(g).display),'none','ink hidden');
+  await bar.locator('[data-act=ink]').click();await bar.locator('[data-tool=shapes]').click();
+  // The ink goes into SVG / PNG exports and the print sheet, unless it is hidden.
+  const exportSvg=async()=>{await shell.locator('#diMenuTabs').getByText('File',{exact:true}).click();await shell.locator('#diMenuPopup').getByText('Export…').click();
+    const [d]=await Promise.all([page.waitForEvent('download'),shell.locator('[data-export=svg]').click()]);return readFileSync(await d.path(),'utf8');};
+  let svg=await exportSvg();assert.match(svg,/data-layer="pencil-ink"/,'ink in the SVG');assert.equal((svg.match(/data-layer="pencil-ink"[\s\S]*?<\/g>/)[0].match(/<path/g)||[]).length,2);
+  await shell.locator('#diMenuTabs').getByText('File',{exact:true}).click();await shell.locator('#diMenuPopup').getByText('Export…').click();
+  const [sheet]=await Promise.all([context.waitForEvent('page'),shell.locator('[data-export=pdf]').click()]);await sheet.waitForLoadState();
+  assert.match(await sheet.content(),/data-layer="pencil-ink"/,'ink on the print sheet');await sheet.close();
+  await bar.locator('[data-act=ink]').click();svg=await exportSvg();assert.doesNotMatch(svg,/pencil-ink/,'hidden ink stays out of exports');await bar.locator('[data-act=ink]').click();
+  // Saved like any edit: it comes back after reopening.
+  const saved=(await model(frame)).nodes.length;
+  await frame.waitForFunction(()=>!/Unsaved/.test(document.body.textContent),null,{timeout:15000}).catch(()=>{});await page.waitForTimeout(1500);
+  await page.reload({waitUntil:'domcontentloaded'});
+  let again;for(let i=0;i<100&&!again;i++){again=page.frames().find(f=>f.url().includes('/thinkit/ae77075fb58b3483a94b/'));if(!again)await page.waitForTimeout(100);}
+  await again.waitForFunction(()=>window.ThinkItSketchHost);await page.waitForTimeout(800);
+  if(await shell.locator('#diStartResume').isVisible().catch(()=>false))await shell.locator('#diStartResume').click();
+  await again.waitForFunction(n=>window.ThinkItSketchHost?.mode()==='flow'&&window.ThinkItSketchHost.nodes().length===n,saved,{timeout:15000});
+  await shell.locator('#nodeLayer').getByText('Collect data').waitFor();
+  assert.deepEqual((await model(again)).ink,['pen','highlighter'],'ink saved with the page');
+  // Outline view: Pencil marks in the WBS column.
+  await shell.locator('#t22OutlineBtn').click();await shell.locator('#t22OutlineRows [data-row-id]').first().waitFor();
+  const rows=()=>again.evaluate(()=>[...document.querySelectorAll('#t22OutlineRows [data-row-id]')].map(r=>{const b=r.querySelector('.t22-code').getBoundingClientRect(),i=r.querySelector('input[data-field=label]');return{id:r.dataset.rowId,level:+r.getAttribute('aria-level'),name:i.value,x:b.left,y:b.top+b.height/2,w:b.width};}));
+  const mark=(pts)=>again.evaluate(pts=>{const el=document.getElementById('t22OutlineScroll');const f=(k,p)=>document.elementFromPoint(p.x,p.y).dispatchEvent(new PointerEvent(k,{pointerType:'pen',pointerId:11,clientX:p.x,clientY:p.y,pressure:.5,buttons:k==='pointerup'?0:1,bubbles:true,cancelable:true}));
+    f('pointerdown',pts[0]);for(const p of pts.slice(1))el.dispatchEvent(new PointerEvent('pointermove',{pointerType:'pen',pointerId:11,clientX:p.x,clientY:p.y,buttons:1,bubbles:true,cancelable:true}));el.dispatchEvent(new PointerEvent('pointerup',{pointerType:'pen',pointerId:11,clientX:pts.at(-1).x,clientY:pts.at(-1).y,bubbles:true,cancelable:true}));},pts);
+  let r=await rows();const second=r[1];
+  await mark(along([{x:second.x+40,y:second.y},{x:second.x+120,y:second.y+2}],8));
+  r=await rows();assert.equal(r.find(x=>x.id===second.id).level,2,'→ indents');
+  const moved=r.find(x=>x.id===second.id);await mark(along([{x:moved.x+150,y:moved.y},{x:moved.x+60,y:moved.y-1}],8));
+  r=await rows();assert.equal(r.find(x=>x.id===second.id).level,1,'← outdents');
+  const count=r.length,gapY=(r[0].y+r[1].y)/2+4;await mark(along([{x:r[0].x+60,y:gapY+10},{x:r[0].x+75,y:gapY-8},{x:r[0].x+90,y:gapY+10}],5));
+  r=await rows();assert.equal(r.length,count+1,'^ inserts a row');assert.equal(r[1].name,'New activity');
+  await shell.locator(`#t22OutlineRows input[data-field=label][data-node-id="${r[1].id}"]`).fill('Inserted step');await shell.locator(`#t22OutlineRows input[data-field=label][data-node-id="${r[1].id}"]`).press('Enter');
+  r=await rows();const doomed=r[1];await mark(along([{x:doomed.x+20,y:doomed.y},{x:doomed.x+560,y:doomed.y+4}],20));
+  r=await rows();assert.equal(r.length,count,'a line across deletes the row');assert.ok(!r.some(x=>x.id===doomed.id));
+  // Swimlanes: drag an activity into another lane with the Pencil to change who is responsible.
+  const ids=(await model(again)).nodes.map(n=>n.id);
+  await again.evaluate(id=>window.ThinkItSketchHost.setResponsible(id,'Warehouse'),ids[0]);
+  await shell.locator('#t22SwimlaneBtn').click();await shell.locator('#sw1Panel rect[data-sw1-lane="Warehouse"]').waitFor();
+  const drop=await again.evaluate(id=>{const g=document.querySelector(`#sw1Panel g[data-sw1-id="${id}"]`).getBoundingClientRect(),l=document.querySelector('#sw1Panel rect[data-sw1-lane="Warehouse"]').getBoundingClientRect();
+    return{from:{x:g.left+g.width/2,y:g.top+g.height/2},to:{x:l.left+l.width*0.6,y:l.top+l.height/2}};},ids[1]);
+  await again.evaluate(({id,from,to})=>{const g=document.querySelector(`#sw1Panel g[data-sw1-id="${id}"]`),o={pointerType:'pen',pointerId:12,bubbles:true,cancelable:true};
+    g.querySelector('*').dispatchEvent(new PointerEvent('pointerdown',{...o,clientX:from.x,clientY:from.y,buttons:1}));
+    for(let i=1;i<=10;i++)g.dispatchEvent(new PointerEvent('pointermove',{...o,clientX:from.x+(to.x-from.x)*i/10,clientY:from.y+(to.y-from.y)*i/10,buttons:1}));
+    g.dispatchEvent(new PointerEvent('pointerup',{...o,clientX:to.x,clientY:to.y}));},{id:ids[1],...drop});
+  assert.equal((await model(again)).nodes.find(n=>n.id===ids[1]).responsible,'Warehouse','dragged into the Warehouse lane');
+  assert.deepEqual(errors,[],errors.join('\n'));
+ }finally{await context.close();}
+}
+
+async function checkMind(browser){
+ const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
+ try{
+  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  const page=await context.newPage();
+  await page.goto(origin+'/partners/connected/?connected-app=thinkit',{waitUntil:'domcontentloaded'});
+  const shell=page.frameLocator('iframe[title="ThinkIt diagramming and Mind Map workspace"]');
+  await shell.locator('#diStartCreate').click();await shell.locator('[data-project-mode=mind]').click();
+  await shell.getByRole('button',{name:'Create blank project',exact:true}).click();
+  const frame=page.frames().find(f=>f.url().includes('/thinkit/ae77075fb58b3483a94b/'));
+  await frame.waitForFunction(()=>window.ThinkItSketchHost?.mode()==='mind');
+  const start=await model(frame),hasTopic=start.nodes.some(n=>n.shape==='topic');
+  await ink(frame,[ellipse(250,520,90,50)]);await shell.locator('textarea.editing-text').press('Escape');
+  await ink(frame,[box(600,470,160,70)]);await shell.locator('textarea.editing-text').press('Escape');
+  let m=await model(frame);const [c,b]=m.nodes.slice(-2);
+  assert.equal(c.shape,hasTopic?'idea':'topic','a circle is the main topic (or an idea once there is one)');assert.equal(b.shape,'subtopic','a box is a subtopic');
+  await ink(frame,[line({x:300,y:520},{x:640,y:505})]);
+  m=await model(frame);assert.equal(m.nodes.find(n=>n.id===b.id).parentId,c.id,'a line puts the second shape under the first');
+  await ink(frame,[line({x:640,y:505},{x:300,y:520})]);
+  m=await model(frame);assert.equal(m.nodes.find(n=>n.id===c.id).parentId,start.nodes.find(n=>n.id===c.id)?.parentId??null,'no loops: a shape cannot go under its own branch');
+ }finally{await context.close();}
+}
+
+async function checkTimeline(browser){
+ const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
+ try{
+  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  const page=await context.newPage();
+  await page.goto(origin+'/partners/connected/?connected-app=thinkit',{waitUntil:'domcontentloaded'});
+  const shell=page.frameLocator('iframe[title="ThinkIt diagramming and Mind Map workspace"]');
+  await shell.locator('#diStartCreate').click();await shell.locator('[data-project-mode=timeline]').click();
+  await shell.getByRole('button',{name:'Create blank project',exact:true}).click();
+  const tl=shell.frameLocator('#tlFrame');await tl.locator('#status').getByText('Ready').waitFor();
+  await tl.getByRole('button',{name:'Import',exact:true}).click();
+  await tl.locator('#dock textarea').fill('1817\tRunning machine\n1885\tSafety bicycle\n1903\tFirst long stage race');
+  await tl.getByRole('button',{name:'Add',exact:true}).click();await tl.locator('.spread .unit').nth(2).waitFor();
+  const frame=page.frames().find(f=>f.url().includes('/timeline.html'));
+  const whenOf=title=>tl.locator('.unit',{hasText:title}).first().locator('.u-time').textContent();
+  const dragMark=(title,toFraction)=>frame.evaluate(({title,toFraction})=>{const unit=[...document.querySelectorAll('.spread .unit')].find(u=>u.textContent.includes(title)),mark=document.querySelector(`.spread .axis .ax-mark[data-id="${unit.dataset.id}"]`),axis=mark.closest('.axis').getBoundingClientRect(),m=mark.getBoundingClientRect();
+    const o={pointerType:'pen',pointerId:13,bubbles:true,cancelable:true},x0=m.left+m.width/2,y=m.top+m.height/2,x1=axis.left+axis.width*toFraction;
+    mark.dispatchEvent(new PointerEvent('pointerdown',{...o,clientX:x0,clientY:y,buttons:1}));let label='';
+    for(let i=1;i<=12;i++){mark.dispatchEvent(new PointerEvent('pointermove',{...o,clientX:x0+(x1-x0)*i/12,clientY:y,buttons:1}));label=document.querySelector('.ax-drag')?.textContent||label;}
+    mark.dispatchEvent(new PointerEvent('pointerup',{...o,clientX:x1,clientY:y}));return label;},{title,toFraction});
+  // Evenly spaced: the event lands between its new neighbours.
+  const xs=await frame.evaluate(()=>{const a=document.querySelector('.spread .axis').getBoundingClientRect();return [...document.querySelectorAll('.spread .axis .ax-mark')].map(m=>(m.getBoundingClientRect().left+7-a.left)/a.width);});
+  const label=await dragMark('First long stage race',(xs[0]+xs[1])/2);
+  assert.equal(label,'1851','the date shows while dragging');await tl.locator('.unit',{hasText:'First long stage race'}).getByText('1851').waitFor();
+  // A two-finger tap puts the old date back.
+  await frame.evaluate(()=>{for(const k of ['pointerdown','pointerup'])for(const i of [0,1])document.querySelector('#spreads').dispatchEvent(new PointerEvent(k,{pointerType:'touch',pointerId:30+i,clientX:300+i*30,clientY:300,bubbles:true}));});
+  await tl.locator('.unit',{hasText:'First long stage race'}).getByText('1903').waitFor();
+  // To scale: the date follows the line.
+  await tl.getByRole('button',{name:'To scale'}).click();await tl.locator('.spread').first().locator('.ax-tick').first().waitFor();
+  const scaled=await dragMark('Safety bicycle',0.25);
+  assert.match(scaled,/^18[2-5]\d$/,`to scale, a quarter of the way along is in the 1800s (${scaled})`);
+  await tl.locator('.unit',{hasText:'Safety bicycle'}).getByText(scaled).waitFor();
+ }finally{await context.close();}
+}
+const engines=process.env.STABILITY_CHROMIUM_ONLY?[['chromium',chromium]]:[['chromium',chromium],['webkit',webkit]];
+try{for(const [name,engine] of engines){const browser=await engine.launch({headless:true});try{await check(browser,name);await checkMind(browser);await checkTimeline(browser);console.log(`THINKIT_SKETCH_TO_DIAGRAM_${name.toUpperCase()}_PASS`);}finally{await browser.close();}}}
+finally{server.close();rmSync(temp,{recursive:true,force:true});}

@@ -3,7 +3,7 @@
    the line (the same layout engine as TravelIt's day spread) and print one A3 landscape sheet per era.
    The page model lives in the ThinkIt project (page.timelineData) and is edited here through the host. */
 import {placeSpread, leaderPaths, lightItem} from '/partners/design/spread-layout.js?v=1';
-import {parseWhen, describeWhen, timeScale, byWhen} from './timeline-dates.js?v=tl-5';
+import {parseWhen, describeWhen, timeScale, byWhen, whenText} from './timeline-dates.js?v=tl-6';
 
 const CHANNEL = 'thinkit-timeline-v1', MAX = 8 * 1024 * 1024;
 const PALETTE = ['#2f5fb3', '#2e8a5b', '#c0661c', '#7a4fb0', '#c2413b', '#13838a', '#8a6d1d', '#566573'];
@@ -162,12 +162,13 @@ function unitHtml(e) {
 /** Lays out one page's stage: the scale, the line with its markers and the floating events. */
 function layoutStage(stage, p, height) {
   const W = stage.clientWidth;if (!W) return null;
+  stage._events = p.events;stage._sc = null;
   const H = height || Math.max(360, Math.floor(innerHeight - stage.getBoundingClientRect().top - (stage.parentElement.querySelector('.ef')?.offsetHeight || 0) - 18));
   if (!height) stage.style.height = H + 'px';
   stage.style.minHeight = '';
   if (model.scale === 'even' && !p.erasView) { const fit = layoutFit(stage, p, W, H, !!height);if (fit) return fit; }
   const pad = 16, band = 50, units = [...stage.querySelectorAll('.unit')], byId = new Map(p.events.map(e => [e.id, e]));
-  const sc = timeScale(p.events, model.scale, pad + 12, W - pad - 22, model.squeeze);
+  const sc = timeScale(p.events, model.scale, pad + 12, W - pad - 22, model.squeeze);stage._sc = sc;
   const anchor = u => { const e = byId.get(u.dataset.id); return e?.when.ok ? sc.x(e) : pad + 12; };
   const plan = placeSpread({W, H, units, anchor, pad, band, gap: 14,
     // Notes always stay. Busy pages shrink a little, then the page grows taller and scrolls rather than hiding anything.
@@ -484,6 +485,52 @@ document.addEventListener('toggle', ev => { const d = ev.target.closest?.('detai
 $('#squeeze').addEventListener('input', ev => { model.squeeze = +ev.target.value;changed(); });
 let lastW = innerWidth, lastH = innerHeight;
 addEventListener('resize', () => { if (Math.abs(innerWidth - lastW) > 2 || Math.abs(innerHeight - lastH) > 40) { lastW = innerWidth;lastH = innerHeight;relayout(); } });
+
+/* ---------- Apple Pencil: drag an event's marker along the line to give it a new date ---------- */
+// To scale (or compressed), the date follows the line. Evenly spaced, the event goes between its new neighbours.
+// The old date is kept for a two-finger tap (undo); a finger still scrolls.
+const moves = [];let drag = null;
+function dateAt(stage, x, id) {
+  const sc = stage._sc, events = stage._events || [], self = events.find(e => e.id === id);
+  if (sc?.t && model.scale !== 'even') { const t = sc.t(x), perPx = Math.abs(sc.t(x + 1) - t);return whenText(t, perPx < 1 / 12); }
+  const marks = [...stage.querySelectorAll('.axis .ax-mark')].filter(m => m.dataset.id !== id).map(m => ({x: parseFloat(m.style.left), e: events.find(v => v.id === m.dataset.id)})).filter(m => m.e?.when.ok).sort((a, b) => a.x - b.x);
+  const after = marks.findIndex(m => m.x > x), prev = after < 0 ? marks.at(-1) : marks[after - 1], next = after < 0 ? null : marks[after];
+  if (!prev && !next) return self?.whenText || '';
+  if (!prev) return whenText(next.e.when.start - 1);
+  if (!next) return whenText(prev.e.when.end);
+  const a = prev.e.when.start, b = next.e.when.start, fine = b - a < 2;
+  return whenText(fine ? (a + b) / 2 : Math.round((a + b) / 2), fine);
+}
+document.addEventListener('pointerdown', ev => {
+  const mark = ev.target.closest?.('#spreads .axis .ax-mark');if (!mark || ev.pointerType !== 'pen') return;
+  const e = model.events.find(x => x.id === mark.dataset.id);if (!e) return;
+  ev.preventDefault();try { mark.setPointerCapture(ev.pointerId); } catch {}
+  const stage = mark.closest('.stage'), axis = stage.querySelector('.axis');
+  const tip = document.createElement('span');tip.className = 'ax-drag';axis.append(tip);
+  drag = {id: ev.pointerId, mark, e, stage, axis, tip, x0: ev.clientX, left: parseFloat(mark.style.left), moved: false, when: ''};
+}, true);
+document.addEventListener('pointermove', ev => {
+  if (!drag || ev.pointerId !== drag.id) return;ev.preventDefault();
+  const w = drag.axis.clientWidth, x = Math.max(8, Math.min(w - 8, drag.left + ev.clientX - drag.x0));
+  if (Math.abs(ev.clientX - drag.x0) > 5) drag.moved = true;
+  drag.mark.style.left = x + 'px';drag.when = dateAt(drag.stage, x, drag.e.id) + (drag.e.when.endsWith?.('*') ? '*' : '');
+  drag.tip.style.left = x + 'px';drag.tip.textContent = drag.when;drag.tip.hidden = !drag.moved;
+}, true);
+const endDrag = ev => {
+  if (!drag || ev.pointerId !== drag.id) return;
+  const d = drag;drag = null;d.tip.remove();
+  if (ev.type === 'pointercancel' || !d.moved || !d.when || d.when === d.e.when) { d.mark.style.left = d.left + 'px';return; }
+  moves.push({id: d.e.id, when: d.e.when});
+  notice(`Moved “${d.e.title || 'event'}” to ${d.when}. Two-finger tap to undo.`);
+  setEvent(d.e.id, {when: d.when});
+};
+document.addEventListener('pointerup', endDrag, true);document.addEventListener('pointercancel', endDrag, true);
+{ const touch = new Map();let tap = null;
+  document.addEventListener('pointerdown', ev => { if (ev.pointerType !== 'touch') return;touch.set(ev.pointerId, [ev.clientX, ev.clientY]);if (touch.size === 1) tap = {t: ev.timeStamp, n: 0, moved: false};if (tap) tap.n = Math.max(tap.n, touch.size); }, true);
+  document.addEventListener('pointermove', ev => { const p = touch.get(ev.pointerId);if (p && tap && Math.hypot(ev.clientX - p[0], ev.clientY - p[1]) > 12) tap.moved = true; }, true);
+  const lift = ev => { if (!touch.delete(ev.pointerId) || touch.size || !tap) return;const t = tap;tap = null;
+    if (t.n === 2 && !t.moved && ev.timeStamp - t.t < 350 && ev.type !== 'pointercancel' && moves.length) { const m = moves.pop();setEvent(m.id, {when: m.when});notice('Date move undone.'); } };
+  document.addEventListener('pointerup', lift, true);document.addEventListener('pointercancel', lift, true); }
 
 /* ---------- Print: one A3 landscape sheet per era (or one sheet when there are no eras) ---------- */
 async function requestPrint() {
