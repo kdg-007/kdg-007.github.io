@@ -338,6 +338,17 @@ async function checkEdits(browser){
   // Delete key removes a selected sketched shape; undo brings it back.
   await ink(frame,[[{x:t3.x,y:t3.y}]]);await shell.locator('#diagramSvg').press('Delete').catch(()=>page.keyboard.press('Delete'));
   assert.ok(!(await model(frame)).nodes.some(n=>n.id===p3),'deleted');await touchTap(frame,2);assert.ok((await model(frame)).nodes.some(n=>n.id===p3),'undo restores');
+  // Second strokes finish flowchart shapes the way they are drawn on paper.
+  await ink(frame,[box(150,560,180,80)]);const sp=(await model(frame)).nodes.at(-1).id;
+  await ink(frame,[line({x:170,y:566},{x:171,y:634})]);assert.equal((await node(sp)).shape,'subprocess','a side line inside a box: subprocess');
+  await ink(frame,[box(420,560,180,90)]);const db=(await model(frame)).nodes.at(-1).id;
+  await ink(frame,[Array.from({length:30},(_,i)=>({x:425+170*i/29,y:575+Math.sin(i/29*Math.PI)*14}))]);assert.equal((await node(db)).shape,'database','a curve across the top: database');
+  await ink(frame,[box(700,560,180,80)]);const dc=(await model(frame)).nodes.at(-1).id;
+  await ink(frame,[Array.from({length:40},(_,i)=>({x:705+170*i/39,y:625+Math.sin(i/39*2*Math.PI)*9}))]);assert.equal((await node(dc)).shape,'document','a wave along the bottom: document');
+  // Drawn in one stroke: an annotation (cut corner) and a document (wavy bottom).
+  await ink(frame,[along([{x:150,y:720},{x:300,y:720},{x:340,y:760},{x:340,y:820},{x:150,y:820},{x:152,y:722}],14)]);assert.equal((await model(frame)).nodes.at(-1).shape,'note','cut corner: annotation');
+  await ink(frame,[[...along([{x:450,y:720},{x:640,y:720},{x:640,y:800}],14),...Array.from({length:30},(_,i)=>({x:640-190*i/29,y:800+Math.sin(i/29*2*Math.PI)*14})),...along([{x:450,y:800},{x:451,y:722}],10)]]);
+  assert.equal((await model(frame)).nodes.at(-1).shape,'document','wavy bottom: document');
   assert.deepEqual(errors,[],errors.join('\n'));
  }finally{await context.close();}
 }

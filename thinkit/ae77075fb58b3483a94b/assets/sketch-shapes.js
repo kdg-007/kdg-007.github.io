@@ -91,10 +91,11 @@
     const turns = reversals(r);
     // Closed when the end comes back near the start, or crosses back over the beginning of the stroke.
     let closeAt = -1;
-    if (dist(start, end) < 0.2 * diag) closeAt = r.length - 1;
+    if (dist(start, end) < 0.3 * diag) closeAt = r.length - 1;
     else for (let i = Math.floor(r.length * 0.72); i < r.length; i++) if (dist(r[i], start) < 0.1 * diag) { closeAt = i; break; }
     // A scribble-out doubles back again and again; a triangle turns sharply too, but only three times and closes.
-    if (turns >= (closeAt < 0 ? 3 : 5) && L > 2 * diag) return {type: 'scratch', box: b};
+    // (A closed shape's outline is under about three times its box's diagonal; a zigzag back and forth is longer.)
+    if (turns >= 3 && L > 2 * diag && (closeAt < 0 || turns >= 5 || L > 3.3 * diag)) return {type: 'scratch', box: b};
     if (closeAt < 0) {
       const straight = dist(start, end) / L;
       if (straight > 0.9) return {type: 'line', from: start, to: end, box: b};
@@ -106,20 +107,56 @@
       return {type: 'curve', from: start, to: end, points: r, box: b};
     }
     if (Math.min(b.w, b.h) < 0.12 * Math.max(b.w, b.h)) return {type: 'line', from: start, to: r[Math.floor(r.length / 2)], box: b};
-    const loop = r.slice(0, closeAt + 1), fill = area(loop) / (b.w * b.h || 1);
-    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-    const radial = loop.map(q => Math.hypot((q.x - cx) / (b.w / 2 || 1), (q.y - cy) / (b.h / 2 || 1)));
-    const mean = radial.reduce((s, v) => s + v, 0) / radial.length, spread = Math.sqrt(radial.reduce((s, v) => s + (v - mean) ** 2, 0) / radial.length) / mean;
-    const c = corners(loop, 0.08 * diag);
-    const result = type => ({type, box: b, fill, spread, corners: c.length});
-    // Measured on the loop: how much of its box it fills, and how evenly it keeps its distance from the centre
-    // (a circle is even; corners stick out). Corners settle the near cases.
-    if (fill < 0.62) return result(spread > 0.2 || c.length === 3 ? 'triangle' : 'diamond');
-    if (spread < 0.05) return result('ellipse');
-    if (spread < 0.09) return result(fill > 0.8 ? 'roundbox' : 'ellipse');
-    if (fill > 0.85) return result('box');
-    if (c.length === 3 && spread > 0.2) return result('triangle');
-    return result('slanted');
+    return closedShape(resample(pts.slice(0, Math.max(2, Math.round((closeAt + 1) / r.length * pts.length))), 160), b);
+  }
+
+  /* A closed stroke is read the way a person would: how close the drawing comes to each corner of its box
+     (a box reaches all four; a slanted box only two opposite ones; an annotation misses one; a circle, pill or
+     diamond none), whether its top and bottom run flat, and whether the bottom waves (a document). */
+  function features(loop, b) {
+    const m = Math.min(b.w, b.h) || 1, corners = [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]];
+    const c = corners.map(([x, y]) => Math.min(...loop.map(q => Math.hypot(q.x - x, q.y - y))) / m);
+    const edge = (top) => { const cols = 24, out = [];
+      for (let i = 1; i < cols; i++) { const x = b.x + b.w * i / cols, band = loop.filter(q => Math.abs(q.x - x) <= b.w / cols);
+        if (band.length) out.push(top ? Math.min(...band.map(q => q.y)) : Math.max(...band.map(q => q.y))); else out.push(null); }
+      return out; };
+    const top = edge(true), bottom = edge(false);
+    const flat = (vals, ref) => vals.filter(v => v !== null && Math.abs(v - ref) < 0.09 * b.h).length / vals.length;
+    // Waviness of the bottom: after removing its overall tilt, does it go down and up again by a fair amount?
+    const bv = bottom.slice(2, -2).map((v, i, arr) => v ?? arr[i - 1] ?? b.y + b.h), n = bv.length;
+    const slope = (bv[n - 1] - bv[0]) / (n - 1), de = bv.map((v, i) => v - (bv[0] + slope * i));
+    const sm = de.map((v, i) => (de[Math.max(0, i - 1)] + v + de[Math.min(n - 1, i + 1)]) / 3);
+    let turns = 0, dir = 0;for (let i = 1; i < n; i++) { const d = sm[i] - sm[i - 1];if (Math.abs(d) < 0.006 * b.h) continue;const sgn = Math.sign(d);if (dir && sgn !== dir) turns++;dir = sgn; }
+    const wave = (Math.max(...sm) - Math.min(...sm)) / b.h;
+    // How much the sides lean, against how much the whole drawing is tilted (top and bottom edges):
+    // a slanted box leans its sides but keeps top and bottom level; a tilted box tilts everything alike.
+    const fit = (pts, ux, uy) => { if (pts.length < 4) return 0;const mx = pts.reduce((s, q) => s + ux(q), 0) / pts.length, my = pts.reduce((s, q) => s + uy(q), 0) / pts.length;
+      let num = 0, den = 0;for (const q of pts) { num += (ux(q) - mx) * (uy(q) - my);den += (ux(q) - mx) ** 2; }return den ? Math.atan(num / den) * 180 / Math.PI : 0; };
+    const midY = q => q.y > b.y + 0.2 * b.h && q.y < b.y + 0.8 * b.h, midX = q => q.x > b.x + 0.2 * b.w && q.x < b.x + 0.8 * b.w;
+    const leanL = fit(loop.filter(q => q.x < b.x + 0.35 * b.w && midY(q)), q => q.y, q => q.x), leanR = fit(loop.filter(q => q.x > b.x + 0.65 * b.w && midY(q)), q => q.y, q => q.x);
+    const tiltT = fit(loop.filter(q => q.y < b.y + 0.3 * b.h && midX(q)), q => q.x, q => q.y), tiltB = fit(loop.filter(q => q.y > b.y + 0.7 * b.h && midX(q)), q => q.x, q => q.y);
+    const lean = Math.sign(leanL) === Math.sign(leanR) ? Math.min(Math.abs(leanL), Math.abs(leanR)) : 0, tilt = (Math.abs(tiltT) + Math.abs(tiltB)) / 2;
+    return {c, topFlat: flat(top, b.y), bottomFlat: flat(bottom, b.y + b.h), wave, turns, lean, tilt};
+  }
+  function closedShape(loop, b0) {
+    const b = bounds(loop), fill = area(loop) / (b.w * b.h || 1), f = features(loop, b), c = f.c;
+    const near = c.map(v => v < 0.15), nNear = near.filter(Boolean).length, out = type => ({type, box: b0, fill, ...f});
+    // Pointed shapes fill about half their box.
+    if (fill < 0.68) {
+      if (near[2] && near[3] && !near[0] && !near[1] || near[0] && near[1] && !near[2] && !near[3]) return out('triangle');
+      if (nNear === 0) return out(c.every(v => v > 0.22) ? 'diamond' : 'ellipse');
+    }
+    if (near[0] && near[1] && f.wave > 0.075 && f.turns >= 2 && f.topFlat > 0.55) return out('document');
+    const order = [0, 1, 2, 3].sort((i, j) => c[j] - c[i]), sc = order.map(i => c[i]);
+    // A slanted box reaches two opposite corners and misses the other two by a good way.
+    const leans = f.lean > 8 && f.lean - f.tilt > 5;
+    if (sc[1] > 0.18 && sc[3] < 0.13 && (order[0] + order[1]) % 2 === 0 && leans) return out('slanted');
+    if (f.lean > 10 && f.lean - f.tilt > 8 && sc[3] < 0.2 && sc[1] > 0.15) return out('slanted');
+    // Missing every corner: rounded all round. A pill fills more of its box and runs flat along top and bottom.
+    if (sc[3] >= 0.12) return out(fill < 0.79 || (fill < 0.82 && (f.topFlat + f.bottomFlat) / 2 < 0.7) ? 'ellipse' : 'roundbox');
+    // Missing just one corner, clearly: an annotation (a folded or cut corner).
+    if (sc[0] > 0.15 && sc[0] - sc[1] > 0.065) return out('note');
+    return out('box');
   }
 
   const api = {classify, resample, simplify, bounds, length};

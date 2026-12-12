@@ -13,11 +13,11 @@
   'use strict';
   const SVG = 'http://www.w3.org/2000/svg', KEY = 'thinkit.sketch.v1', PREFS = 'thinkit.pencil.v1', MODES = new Set(['flow', 'mind', 'org']);
   const SHAPE = {
-    flow: {box: 'process', roundbox: 'terminator', ellipse: 'terminator', diamond: 'decision', slanted: 'data', triangle: 'process'},
-    org: {box: 'person', roundbox: 'team', ellipse: 'team', diamond: 'vacancy', slanted: 'department', triangle: 'person'},
-    mind: {box: 'subtopic', roundbox: 'subtopic', ellipse: 'idea', diamond: 'milestone', slanted: 'idea', triangle: 'idea'},
+    flow: {box: 'process', roundbox: 'terminator', ellipse: 'terminator', diamond: 'decision', slanted: 'data', triangle: 'process', document: 'document', note: 'note'},
+    org: {box: 'person', roundbox: 'team', ellipse: 'team', diamond: 'vacancy', slanted: 'department', triangle: 'person', document: 'person', note: 'person'},
+    mind: {box: 'subtopic', roundbox: 'subtopic', ellipse: 'idea', diamond: 'milestone', slanted: 'idea', triangle: 'idea', document: 'subtopic', note: 'idea'},
   };
-  const NAME = {process: 'process step', terminator: 'start / end', decision: 'decision', data: 'input / output', person: 'person', team: 'team', vacancy: 'vacancy', department: 'department', subtopic: 'subtopic', idea: 'idea', milestone: 'milestone', topic: 'topic'};
+  const NAME = {process: 'process step', terminator: 'start / end', decision: 'decision', data: 'input / output', document: 'document', subprocess: 'subprocess', database: 'database', note: 'annotation', person: 'person', team: 'team', vacancy: 'vacancy', department: 'department', subtopic: 'subtopic', idea: 'idea', milestone: 'milestone', topic: 'topic'};
   const COLORS = {pen: ['#1f2a2e', '#d1432b', '#2563eb', '#0d7a6e'], highlighter: ['#facc15', '#4ade80', '#f472b6', '#60a5fa']};
   const TOOLS = [['shapes', 'Shapes', '<path d="M3 4h8v6H3zM17 3l4 4-4 4-4-4z"/><circle cx="7" cy="17" r="3.5"/><path d="M14 17h7"/>'],
     ['pen', 'Pen', '<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'],
@@ -219,6 +219,26 @@
     let far = 0, side = 0;for (const p of pts) { const d = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / L;if (Math.abs(d) > Math.abs(far)) far = d;side += Math.sign(d); }
     return Math.abs(far) > 0.25 * L && Math.abs(side) > pts.length * 0.6;
   }
+  /* Flowchart shapes finished with a second stroke, the way they are drawn on paper:
+     two side lines inside a box → subprocess; a curve across the top → database; a wave along the bottom → document. */
+  function addOn(r, s) {
+    if (host.mode() !== 'flow') return false;
+    const b = r.box, n = host.nodes().reverse().find(n => b.x >= n.x - 0.1 * n.w && b.x + b.w <= n.x + n.w * 1.1 && b.y >= n.y - 0.25 * n.h && b.y + b.h <= n.y + n.h * 1.25);
+    if (!n || !['process', 'subprocess', 'document', 'database', 'data'].includes(n.shape)) return false;
+    let kind = null;const cy = b.y + b.h / 2, wide = b.w > 0.72 * n.w && b.x < n.x + 0.18 * n.w && b.x + b.w > n.x + 0.82 * n.w;  // edge to edge, unlike writing
+    if ((r.type === 'line' || r.type === 'curve') && b.h > 0.55 * n.h && b.w < 0.25 * b.h && (b.x + b.w / 2 < n.x + 0.25 * n.w || b.x + b.w / 2 > n.x + 0.75 * n.w)) kind = 'subprocess';
+    else if (wide && cy < n.y + 0.35 * n.h && b.h < 0.6 * n.h && ['curve', 'ellipse', 'roundbox', 'line'].includes(r.type) && (r.type !== 'line' || b.h > 0.08 * n.h)) kind = 'database';
+    else if (wide && cy > n.y + 0.65 * n.h && b.h < 0.5 * n.h && b.h > 0.12 * n.h && (r.type === 'curve' || r.type === 'line') && waves(s.pts)) kind = 'document';
+    if (!kind) return false;
+    fade(s.path);
+    if (n.shape !== kind && host.setShape(n.id, kind)) host.toast(`Changed to ${NAME[kind] || kind}. Two-finger tap to undo.`);
+    return true;
+  }
+  function waves(pts) {
+    let turns = 0, dir = 0;const step = Math.max(1, Math.floor(pts.length / 24));
+    for (let i = step; i < pts.length; i += step) { const d = pts[i].y - pts[i - step].y;if (Math.abs(d) < 1) continue;const g = Math.sign(d);if (dir && g !== dir) turns++;dir = g; }
+    return turns >= 1;
+  }
   function keepWriting(s) {
     const q = v => Math.round(v * 10) / 10, home = holder(window.ThinkItSketchShapes.bounds(s.pts));
     const pts = s.pts.map(p => [q(p.x), q(p.y), Math.round((p.p ?? 0.5) * 100) / 100]);
@@ -248,6 +268,7 @@
       fade(s.path);host.remove({nodes, edges});
       return;
     }
+    if (addOn(r, s)) return;
     // Writing inside a shape (strokes smaller than the shape, wholly within it) stays as handwriting on that shape.
     if (r.type !== 'scratch' && holder(r.box)) { keepWriting(s);return; }
     if (r.type === 'line' || r.type === 'curve') {
@@ -411,7 +432,7 @@
   }
   // A short guide: opens by itself the first time the Pencil touches ThinkIt, and from the ? button.
   let help = null;
-  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name inside it, or tap it twice to type'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw a shape over another', 'changes its kind (words and connections stay)'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words'], ['Press and hold, then move', 'moves a shape; near a line\'s end, drags that end to another shape'], ['Selected: drag a round handle', 'resize, reconnect an end, or move a bend']]],
+  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name inside it, or tap it twice to type'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw a shape over another', 'changes its kind (words and connections stay)'], ['Add a stroke inside a box', 'two side lines: subprocess · a curve across the top: database · a wave along the bottom: document'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words'], ['Press and hold, then move', 'moves a shape; near a line\'s end, drags that end to another shape'], ['Selected: drag a round handle', 'resize, reconnect an end, or move a bend']]],
     ['Pen, Highlight, Erase', [['Pen and Highlight', 'write and mark over the diagram; saved with the page'], ['Erase', 'rub out ink'], ['Hide ink', 'shows the clean diagram']]],
     ['Outline, Swimlanes, Timeline', [['Outline (WBS column)', '→ indent · ← outdent · ^ insert · line across = delete'], ['Swimlanes', 'drag an activity into another person\'s lane'], ['Timeline', 'drag an event\'s dot along the line to change its date']]],
     ['Fingers', [['One finger', 'scrolls, zooms, selects and moves; it never draws'], ['Two-finger tap', 'undo'], ['Three-finger tap', 'redo']]]];
