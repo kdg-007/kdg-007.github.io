@@ -119,7 +119,8 @@ async function check(browser,engine){
   await touchTap(frame,2);assert.equal((await model(frame)).nodes.length,before,'two-finger tap undoes');
   await touchTap(frame,3);assert.equal((await model(frame)).nodes.length,before-1,'three-finger tap redoes');
   // A Pencil tap selects; two taps open the label.
-  await ink(frame,[[{x:200,y:180}]]);await ink(frame,[[{x:200,y:180}]]);await shell.locator('textarea.editing-text').waitFor();
+  const ac=await screenOf(frame,a);  // where the first shape is now (it was moved above)
+  await ink(frame,[[{x:ac.x,y:ac.y}]]);await ink(frame,[[{x:ac.x,y:ac.y}]]);await shell.locator('textarea.editing-text').waitFor();
   assert.equal(await shell.locator('textarea.editing-text').inputValue(),'');await shell.locator('textarea.editing-text').press('Escape');
   assert.match(await shell.locator('#nodeLayer').textContent(),/Collect data/,'escaping keeps the label');
   // A finger is not ink; and with Sketch off, the Pencil works as before.
