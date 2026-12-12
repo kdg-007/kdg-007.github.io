@@ -2022,7 +2022,7 @@ function validateDocument(d){if(!d||!((d.format==='DIAGRAMIT'&&(d.version===2||d
  // Invalid outline metadata must not partially rewrite imported rich content.
  if(window.ThinkItOutline){for(const p of d.pages){if(p&&['mind','flow','org'].includes(p.mode))window.ThinkItOutline.auditPage(p);}}
  else if(d.pages.some(p=>p?.outlineSettings!==undefined||p?.nodes?.some(n=>n.dependencies!==undefined||n.outlineParentId!==undefined)))throw Error('Outline/WBS module unavailable: cannot safely open this project.');
- const pageIds=new Set();let count=0;for(const p of d.pages){if(!p?.id||!MODES[p.mode]||!Array.isArray(p.nodes)||!Array.isArray(p.edges))throw Error('Invalid page structure.');if(pageIds.has(p.id))throw Error('Duplicate page ID.');pageIds.add(p.id);if(p.mode==='bmc'&&(typeof p.id!=='string'||p.id.length>256||(p.bmcData!==undefined&&!businessModel.validModel(p.bmcData))))throw Error('Invalid Business Model Canvas page.');if(p.mode==='timeline'&&(typeof p.id!=='string'||p.id.length>256||(p.timelineData!==undefined&&!timelineDoc.validModel(p.timelineData))))throw Error('Invalid Timeline page.');if(p.responsibilityCatalog!==undefined){if(p.mode!=='flow'||!window.ThinkItResponsibilityCatalog)throw Error('Responsibility catalog can only be opened on a Flowchart with its validator available.');window.ThinkItResponsibilityCatalog.validate(p.responsibilityCatalog,p);}if(p.mode==='bubble'&&p.bubbleData){const b=p.bubbleData;if(!Array.isArray(b.spaces)||b.spaces.length>750||!b.relations||typeof b.relations!=='object'||!Array.isArray(b.flows)||b.flows.length>5000)throw Error('Invalid Bubble Diagram page.');}const ids=new Set();for(const n of p.nodes){if(!n.id||ids.has(n.id)||!Number.isFinite(n.x)||!Number.isFinite(n.y)||!(n.w>5&&n.w<20000)||!(n.h>5&&n.h<20000)||typeof n.label!=='string')throw Error('Invalid or duplicate node in '+p.name+'.');if(p.mode==='flow'&&n.flowActivity!==undefined){
+ const pageIds=new Set();let count=0;for(const p of d.pages){if(!p?.id||!MODES[p.mode]||!Array.isArray(p.nodes)||!Array.isArray(p.edges))throw Error('Invalid page structure.');if(pageIds.has(p.id))throw Error('Duplicate page ID.');pageIds.add(p.id);if(p.mode==='bmc'&&(typeof p.id!=='string'||p.id.length>256||(p.bmcData!==undefined&&!businessModel.validModel(p.bmcData))))throw Error('Invalid Business Model Canvas page.');if(p.mode==='timeline'&&(typeof p.id!=='string'||p.id.length>256||(p.timelineData!==undefined&&!timelineDoc.validModel(p.timelineData))))throw Error('Invalid Timeline page.');if(p.responsibilityCatalog!==undefined){if(p.mode!=='flow'||!window.ThinkItResponsibilityCatalog)throw Error('Responsibility catalog can only be opened on a Flowchart with its validator available.');window.ThinkItResponsibilityCatalog.validate(p.responsibilityCatalog,p);}if(p.sketchInk!==undefined&&(!Array.isArray(p.sketchInk)||p.sketchInk.length>5000||p.sketchInk.some(k=>!k||typeof k.id!=='string'||!Array.isArray(k.pts)||k.pts.length>6000||k.pts.some(q=>!Array.isArray(q)||!q.every(Number.isFinite)))))throw Error('Invalid ink on page '+p.name+'.');if(p.mode==='bubble'&&p.bubbleData){const b=p.bubbleData;if(!Array.isArray(b.spaces)||b.spaces.length>750||!b.relations||typeof b.relations!=='object'||!Array.isArray(b.flows)||b.flows.length>5000)throw Error('Invalid Bubble Diagram page.');}const ids=new Set();for(const n of p.nodes){if(!n.id||ids.has(n.id)||!Number.isFinite(n.x)||!Number.isFinite(n.y)||!(n.w>5&&n.w<20000)||!(n.h>5&&n.h<20000)||typeof n.label!=='string')throw Error('Invalid or duplicate node in '+p.name+'.');if(p.mode==='flow'&&n.flowActivity!==undefined){
  const v=n.flowActivity,fields=['responsible','participants','inputs','outputs','approvals','remarks'];
  if(!v||typeof v!=='object'||Array.isArray(v)||
     Object.keys(v).some(k=>!fields.includes(k)||typeof v[k]!=='string'||v[k].length>6000))
@@ -2966,13 +2966,13 @@ $('diStartOpen').onclick=()=>$('fileInput').click();$('diStartRecent').onclick=(
 window.ThinkItSketchHost={canvas,camera,
  mode:()=>projectIsReady&&page&&!activeModal&&($('diStartScreen')?.hidden??true)?page.mode:null,
  view:()=>({...view}),worldPoint,isEditing:()=>!!editing,finishEdit:()=>finishEdit(true),
- nodes:()=>visibleNodes().map(n=>{const p=nodePos(n);return{id:n.id,shape:n.shape,parentId:n.parentId||null,x:p.x,y:p.y,w:p.w,h:p.h};}),
- edges:()=>effectiveEdges().filter(e=>byId(e.from)&&byId(e.to)).map(e=>{const g=getEdgeGeom(e,byId(e.from),byId(e.to));return{id:e.id,from:e.from,to:e.to,points:g.points||[g.a,g.label,g.b]};}),
+ nodes:()=>visibleNodes().map(n=>{const p=nodePos(n);return{id:n.id,shape:n.shape,parentId:n.parentId||null,responsible:n.flowActivity?.responsible??'',x:p.x,y:p.y,w:p.w,h:p.h};}),
+ edges:()=>effectiveEdges().filter(e=>byId(e.from)&&byId(e.to)).map(e=>{const g=getEdgeGeom(e,byId(e.from),byId(e.to));return{id:e.id,from:e.from,to:e.to,kind:e.kind,heads:edgeHeads(e),points:g.points||[g.a,g.label,g.b]};}),
  addShape(shape,box){let id=null;transact(()=>{const n=addNode(shape,Math.round(box.x),Math.round(box.y));n.w=Math.round(box.w);n.h=Math.round(box.h);id=n.id;});return id;},
- connect(from,to){if(!byId(from)||!byId(to)||from===to)return false;
-  if(page.mode==='flow'){if(page.edges.some(e=>e.from===from&&e.to===to))return false;transact(()=>{page.edges.push(edge(from,to));});return true;}
+ connect(from,to,opt){if(!byId(from)||!byId(to)||from===to)return false;
+  if(page.mode==='flow'){if(page.edges.some(e=>e.from===from&&e.to===to))return false;const e=edge(from,to,'flow',opt||{});transact(()=>{page.edges.push(e);});return e.id;}
   if(descendants(to).has(from)){toast('That would make a loop: a shape cannot sit under its own branch.');return false;}
-  transact(()=>{const n=byId(to);n.parentId=from;n.collapsed=false;});return true;},
+  transact(()=>{const n=byId(to);n.parentId=from;n.collapsed=false;});return `tree_${to}`;},
  grow(from,at){const src=byId(from);if(!src)return null;let id=null;transact(()=>{
   const shape=page.mode==='flow'?(['decision','terminator'].includes(src.shape)?'process':src.shape):page.mode==='mind'?(src.shape==='topic'?'subtopic':src.shape):src.shape==='department'?'team':'person';
   const size=initialShapeSize(shape,src),n=addNode(shape,Math.round(at.x-size.w/2),Math.round(at.y-size.h/2),undefined,{w:size.w,h:size.h});n.w=size.w;n.h=size.h;
@@ -2980,7 +2980,23 @@ window.ThinkItSketchHost={canvas,camera,
  remove({nodes=[],edges=[]}){let done=false;const tree=edges.filter(id=>id.startsWith('tree_')).map(id=>id.slice(5)),plain=new Set(edges.filter(id=>!id.startsWith('tree_')));
   if(tree.length||plain.size)transact(()=>{for(const id of tree){const n=byId(id);if(n)n.parentId=null;}page.edges=page.edges.filter(e=>!plain.has(e.id));done=true;});
   if(nodes.length){selectedAnnotation=null;edgeSelected=null;selected=new Set(nodes.filter(id=>byId(id)));done=removeSelection()||done;}return done;},
+ setEdge(id,patch){const e=page.edges.find(x=>x.id===id);if(!e)return false;transact(()=>Object.assign(e,patch));return true;},editEdge:id=>startEdit(id,'edge'),
+ shapeOf:id=>byId(id)?.shape||null,
+ // Ink drawn over the page (pen and highlighter), kept with the page and undone like any edit.
+ ink:()=>page?.sketchInk||[],setInk(fn){transact(()=>{const next=fn((page.sketchInk||[]).slice());if(next.length)page.sketchInk=next;else delete page.sketchInk;});},
+ // Outline view: Pencil marks in the WBS column.
+ outlineActive:()=>t22IsOutline(),outlineDepth:(id,dir)=>t22ChangeDepth(id,dir),
+ outlineDelete(id){if(!byId(id))return false;selectedAnnotation=null;edgeSelected=null;selected=new Set([id]);return removeSelection();},
+ outlineInsertAfter(id){const ref=byId(id);if(!ref)return null;const prop=page.mode==='flow'?'outlineParentId':'parentId',parentId=t22ParentKey(ref),parent=parentId?byId(parentId):null;
+  const shape=page.mode==='flow'?'process':page.mode==='org'?'person':parent?'subtopic':'topic',size=initialShapeSize(shape,ref),preferred={x:ref.x,y:ref.y+ref.h+40};
+  const n=node(shape,preferred.x,preferred.y,page.mode==='org'?'New position':page.mode==='mind'?'New topic':'New activity',['mind','flow'].includes(page.mode)?{w:size.w,h:size.h}:{});
+  n[prop]=parentId;n.dependencies=[];n.wbsCodeOverride=null;
+  const sibs=page.nodes.filter(x=>t22ParentKey(x)===parentId).sort((a,b)=>(a.outlineOrder||0)-(b.outlineOrder||0)),at=sibs.findIndex(x=>x.id===id);sibs.splice(at+1,0,n);
+  transact(()=>{page.nodes.push(n);sibs.forEach((x,i)=>{x.outlineOrder=i+1;});arrangeInserted(n,preferred,'down');selected=new Set([n.id]);edgeSelected=null;});t22Revealing=n.id;render();return n.id;},
+ swimlaneActive:()=>t22IsSwimlane(),
+ setResponsible(id,who){const n=byId(id);if(!n||page.mode!=='flow')return false;const prev=n.flowActivity?.responsible??'';if(prev===who)return false;transact(()=>{n.flowActivity={...(n.flowActivity||{}),responsible:who};});return true;},
  select:(id,extend=false)=>selectNode(id,extend),selectEdge,clear:clearSelection,edit:id=>startEdit(id,'node',''),undo,redo,toast,render:renderCanvas};
+{const plainRenderCanvas=renderCanvas;renderCanvas=function(){const out=plainRenderCanvas.apply(this,arguments);try{window.ThinkItSketchHost.afterRender?.();}catch(err){console.error(err);}return out;};}
 
 $('shapeLibrary').addEventListener('click',e=>{const b=e.target.closest('[data-shape]');if(b)addAtCenter(b.dataset.shape);});$('shapeLibrary').addEventListener('dragstart',e=>{const b=e.target.closest('[data-shape]');if(b)e.dataTransfer.setData('application/diagramit-shape',b.dataset.shape);});$('canvasWrap').addEventListener('dragover',e=>e.preventDefault());$('canvasWrap').addEventListener('drop',e=>{e.preventDefault();const shape=e.dataTransfer?.getData('application/diagramit-shape');if(shape)dropShape(shape,worldPoint(e));});
 $('pageTabs').addEventListener('click',e=>{const c=e.target.closest('[data-close-page]');if(c){e.preventDefault();e.stopPropagation();diCloseTab(c.dataset.closePage);return;}if(e.target.closest('#tabNewPage'))promptNewPage();else if(e.target.closest('#diReopenPage'))diShowOpenTabChooser();else{const t=e.target.closest('[data-page-id]');if(t)selectPage(t.dataset.pageId);}});$('diEmptyOpen').onclick=diShowOpenTabChooser;

@@ -1,124 +1,306 @@
-/* ThinkIt: sketch with Apple Pencil and the sketch becomes the diagram.
-   - Draw a box, rounded box, circle, diamond or slanted box: it becomes that kind of shape, at the size drawn,
-     and a label box opens (write in it with the Pencil, or type).
-   - Draw a line from one shape to another: they are connected (in mind maps and org charts, the second shape
-     goes under the first). A line from a shape out into space adds the next shape there.
-   - Scribble over shapes or connectors: they are removed. Circle existing shapes: they are selected.
-   - Tap with the Pencil to select; tap twice to edit the label. Your finger still pans, zooms, selects and moves.
-   - Two-finger tap undoes, three-finger tap redoes. Hovering the Pencil shows where ink will land.
+/* ThinkIt with Apple Pencil. A small bar at the bottom left picks what the Pencil does; a finger always pans,
+   zooms, selects and moves, and never draws.
+   Shapes (default): draw a box, rounded box, circle, diamond or slanted box and it becomes that shape at the
+     size drawn, with its label box open for handwriting. A line from shape to shape connects them (curved if
+     drawn curved; from a decision, its label opens for "Yes" / "No"); a line out of a shape adds the next one.
+     A small "V" at a connector's end puts an arrowhead there. Scribble over things to remove them; circle shapes
+     to select them. Tap selects; two taps open the label of a shape or connector.
+   Pen / Highlighter: freehand ink over the diagram, pressure-sensitive, kept with the page. Eraser removes ink.
+   Outline view: in the WBS column, → indents, ← outdents, ^ between rows inserts one, a line across deletes.
+   Everywhere: two-finger tap undoes, three-finger tap redoes; hovering the Pencil shows where it will touch.
    Every change goes through the editor (ThinkItSketchHost), so it is saved and undoable like any other edit. */
 (() => {
   'use strict';
-  const SVG = 'http://www.w3.org/2000/svg', KEY = 'thinkit.sketch.v1', MODES = new Set(['flow', 'mind', 'org']);
+  const SVG = 'http://www.w3.org/2000/svg', KEY = 'thinkit.sketch.v1', PREFS = 'thinkit.pencil.v1', MODES = new Set(['flow', 'mind', 'org']);
   const SHAPE = {
     flow: {box: 'process', roundbox: 'terminator', ellipse: 'terminator', diamond: 'decision', slanted: 'data', triangle: 'process'},
     org: {box: 'person', roundbox: 'team', ellipse: 'team', diamond: 'vacancy', slanted: 'department', triangle: 'person'},
     mind: {box: 'subtopic', roundbox: 'subtopic', ellipse: 'idea', diamond: 'milestone', slanted: 'idea', triangle: 'idea'},
   };
   const NAME = {process: 'process step', terminator: 'start / end', decision: 'decision', data: 'input / output', person: 'person', team: 'team', vacancy: 'vacancy', department: 'department', subtopic: 'subtopic', idea: 'idea', milestone: 'milestone', topic: 'topic'};
-  let host = null, layer = null, pill = null, stroke = null, hover = null, lastTap = null, hintAt = 0;
+  const COLORS = {pen: ['#1f2a2e', '#d1432b', '#2563eb', '#0d7a6e'], highlighter: ['#facc15', '#4ade80', '#f472b6', '#60a5fa']};
+  const TOOLS = [['shapes', 'Shapes', '<path d="M3 4h8v6H3zM17 3l4 4-4 4-4-4z"/><circle cx="7" cy="17" r="3.5"/><path d="M14 17h7"/>'],
+    ['pen', 'Pen', '<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'],
+    ['highlighter', 'Highlight', '<path d="M9 14l-4 4v2h4l4-4"/><path d="M9 14l6-10 5 5-10 6z"/>'],
+    ['eraser', 'Erase', '<path d="M8 20h12"/><path d="M4 15l8-9 7 7-6 7H9z"/>']];
+  let host = null, layer = null, inkLayer = null, bar = null, stroke = null, hover = null, lastTap = null, hintAt = 0;
+  const load = () => { try { return JSON.parse(localStorage.getItem(PREFS) || '{}'); } catch { return {}; } };
+  const prefs = Object.assign({tool: 'shapes', pen: COLORS.pen[0], highlighter: COLORS.highlighter[0], showInk: true}, load());
   let enabled = (() => { try { return localStorage.getItem(KEY) !== '0'; } catch { return true; } })();
-  const live = () => host && MODES.has(host.mode());
+  const save = () => { try { localStorage.setItem(PREFS, JSON.stringify(prefs));localStorage.setItem(KEY, enabled ? '1' : '0'); } catch {} };
+  const live = () => host && MODES.has(host.mode()) && !host.outlineActive();
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-
-  function ensureLayer() {
-    if (layer?.isConnected && layer.parentNode === host.camera && host.camera.lastChild === layer) return layer;
-    layer ||= document.createElementNS(SVG, 'g');
-    layer.id = 'sketchLayer';layer.setAttribute('pointer-events', 'none');host.camera.appendChild(layer);
-    return layer;
-  }
   const k = () => host.view().k || 1;
+  const uid = () => 'ink_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   function hint(text, force = false) { if (!force && Date.now() - hintAt < 4000) return;hintAt = Date.now();host.toast(text); }
+  const once = (key, text) => { try { if (localStorage.getItem('thinkit.pencil.tip.' + key)) return;localStorage.setItem('thinkit.pencil.tip.' + key, '1'); } catch {} hint(text, true); };
 
-  /* ---------- Hover: a dot where the ink will land ---------- */
+  function ensureLayers() {
+    const cam = host.camera;
+    if (!inkLayer) { inkLayer = document.createElementNS(SVG, 'g');inkLayer.id = 'inkLayer';inkLayer.setAttribute('pointer-events', 'none'); }
+    if (!layer) { layer = document.createElementNS(SVG, 'g');layer.id = 'sketchLayer';layer.setAttribute('pointer-events', 'none'); }
+    if (cam.lastChild !== layer || layer.previousSibling !== inkLayer) { cam.appendChild(inkLayer);cam.appendChild(layer); }
+  }
+
+  /* ---------- Ink kept with the page ---------- */
+  function inkPath(s) {
+    const p = s.pts, el = document.createElementNS(SVG, 'path');
+    if (s.tool === 'highlighter') {
+      el.setAttribute('class', 'ink-hl');el.setAttribute('stroke', s.c);el.setAttribute('stroke-width', s.w);
+      el.setAttribute('d', p.length < 2 ? `M${p[0][0]} ${p[0][1]}l0.1 0` : 'M' + p.map(q => `${q[0]} ${q[1]}`).join('L'));return el;
+    }
+    el.setAttribute('class', 'ink-pen');el.setAttribute('fill', s.c);
+    if (p.length < 2) { const r = s.w * 0.6;el.setAttribute('d', `M${p[0][0] - r} ${p[0][1]}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`);return el; }
+    // A filled outline whose width follows the pressure, like a real pen.
+    const left = [], right = [];
+    for (let i = 0; i < p.length; i++) {
+      const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)];let nx = -(b[1] - a[1]), ny = b[0] - a[0];const L = Math.hypot(nx, ny) || 1;nx /= L;ny /= L;
+      const w = s.w * (0.35 + 0.9 * (p[i][2] ?? 0.5)) / 2;
+      left.push(`${(p[i][0] + nx * w).toFixed(1)} ${(p[i][1] + ny * w).toFixed(1)}`);right.push(`${(p[i][0] - nx * w).toFixed(1)} ${(p[i][1] - ny * w).toFixed(1)}`);
+    }
+    el.setAttribute('d', `M${left.join('L')}L${right.reverse().join('L')}Z`);return el;
+  }
+  function paintInk() {
+    if (!host || !host.camera) return;ensureLayers();
+    inkLayer.replaceChildren();inkLayer.style.display = prefs.showInk ? '' : 'none';
+    if (!MODES.has(host.mode())) return;
+    for (const s of host.ink()) { const el = inkPath(s);el.dataset.inkId = s.id;inkLayer.appendChild(el); }
+  }
+
+  /* ---------- Hover: where the Pencil will touch ---------- */
   function showHover(p) {
-    ensureLayer();
-    if (!hover) { hover = document.createElementNS(SVG, 'circle');hover.setAttribute('class', 'sketch-hover'); }
+    ensureLayers();
+    if (!hover) hover = document.createElementNS(SVG, 'circle');
     if (hover.parentNode !== layer) layer.appendChild(hover);
-    hover.setAttribute('cx', p.x);hover.setAttribute('cy', p.y);hover.setAttribute('r', 3.2 / k());hover.style.display = '';
+    const tool = enabled ? prefs.tool : 'shapes', r = tool === 'eraser' ? 12 : tool === 'highlighter' ? 8 : 3.2;
+    hover.setAttribute('class', 'sketch-hover ' + tool);hover.setAttribute('cx', p.x);hover.setAttribute('cy', p.y);hover.setAttribute('r', r / k());
+    hover.style.fill = tool === 'pen' ? prefs.pen : tool === 'highlighter' ? prefs.highlighter : '';hover.style.display = '';
   }
   const hideHover = () => { if (hover) hover.style.display = 'none'; };
 
-  /* ---------- Ink ---------- */
+  /* ---------- Drawing ---------- */
   function pointsOf(e) {
     const list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-    return (list.length ? list : [e]).map(ev => host.worldPoint(ev));
+    return (list.length ? list : [e]).map(ev => ({...host.worldPoint(ev), p: ev.pressure || 0.5}));
   }
   function paint() {
-    const p = stroke.pts;let d = `M${p[0].x.toFixed(1)} ${p[0].y.toFixed(1)}`;
+    const p = stroke.pts;
+    if (stroke.tool === 'pen' || stroke.tool === 'highlighter') {
+      const el = inkPath({tool: stroke.tool, c: stroke.color, w: stroke.width, pts: p.map(q => [q.x, q.y, q.p])});
+      stroke.path.setAttribute('d', el.getAttribute('d'));return;
+    }
+    let d = `M${p[0].x.toFixed(1)} ${p[0].y.toFixed(1)}`;
     for (let i = 1; i < p.length - 1; i++) { const mx = (p[i].x + p[i + 1].x) / 2, my = (p[i].y + p[i + 1].y) / 2;d += `Q${p[i].x.toFixed(1)} ${p[i].y.toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)}`; }
     if (p.length > 1) d += `L${p.at(-1).x.toFixed(1)} ${p.at(-1).y.toFixed(1)}`;
     stroke.path.setAttribute('d', d);
   }
   function fade(path, miss) { path.classList.add(miss ? 'sketch-miss' : 'sketch-done');setTimeout(() => path.remove(), miss ? 700 : 260); }
+  function segDist(p, a, b) { const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L));return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); }
+  function eraseAt(p) {
+    const tol = 12 / k();
+    for (const s of host.ink()) {
+      if (stroke.erase.has(s.id)) continue;
+      const pts = s.pts.map(q => ({x: q[0], y: q[1]})), pad = tol + (s.w || 2) / 2;
+      if (pts.some((q, i) => (i ? segDist(p, pts[i - 1], q) : dist(p, q)) < pad)) { stroke.erase.add(s.id);inkLayer.querySelector(`[data-ink-id="${s.id}"]`)?.classList.add('ink-erasing'); }
+    }
+  }
 
   function down(e) {
     if (!enabled || e.pointerType !== 'pen' || !live() || e.button > 0) return;
-    e.preventDefault();e.stopImmediatePropagation();
+    e.preventDefault();e.stopImmediatePropagation();settleHelp();firstUse();
     if (host.isEditing()) host.finishEdit();
-    hideHover();ensureLayer();
+    hideHover();ensureLayers();
     try { host.canvas.setPointerCapture(e.pointerId); } catch {}
-    const path = document.createElementNS(SVG, 'path');path.setAttribute('class', 'sketch-ink');
-    path.setAttribute('stroke-width', ((1.6 + 2.2 * (e.pressure || 0.5)) / k()).toFixed(2));layer.appendChild(path);
-    stroke = {id: e.pointerId, pts: [host.worldPoint(e)], t0: e.timeStamp, path};paint();
+    const tool = prefs.tool, first = {...host.worldPoint(e), p: e.pressure || 0.5};
+    stroke = {id: e.pointerId, tool, pts: [first], t0: e.timeStamp};
+    if (tool === 'eraser') { stroke.erase = new Set();showHover(first);eraseAt(first);return; }
+    const path = document.createElementNS(SVG, 'path');
+    if (tool === 'pen' || tool === 'highlighter') {
+      if (!prefs.showInk) { prefs.showInk = true;save();paintInk();syncBar(); }
+      stroke.color = prefs[tool];stroke.width = (tool === 'pen' ? 3.2 : 18) / k();
+      path.setAttribute('class', tool === 'pen' ? 'ink-pen' : 'ink-hl');
+      if (tool === 'pen') path.setAttribute('fill', stroke.color);else { path.setAttribute('stroke', stroke.color);path.setAttribute('stroke-width', stroke.width); }
+    } else { path.setAttribute('class', 'sketch-ink');path.setAttribute('stroke-width', ((1.6 + 2.2 * (e.pressure || 0.5)) / k()).toFixed(2)); }
+    layer.appendChild(path);stroke.path = path;paint();
   }
   function move(e) {
-    if (stroke && e.pointerId === stroke.id) { e.preventDefault();e.stopImmediatePropagation();stroke.pts.push(...pointsOf(e));paint();return; }
-    if (e.pointerType === 'pen' && !e.buttons && enabled && live()) showHover(host.worldPoint(e));
+    if (stroke && e.pointerId === stroke.id) {
+      e.preventDefault();e.stopImmediatePropagation();const pts = pointsOf(e);stroke.pts.push(...pts);
+      if (stroke.tool === 'eraser') { showHover(pts.at(-1));pts.forEach(eraseAt); } else paint();
+      return;
+    }
+    if (e.pointerType === 'pen' && !e.buttons && enabled && live()) { showHover(host.worldPoint(e));firstUse(); }
   }
   function up(e) {
     if (!stroke || e.pointerId !== stroke.id) { if (e.pointerType === 'pen') hideHover();return; }
     e.preventDefault();e.stopImmediatePropagation();
     const s = stroke;stroke = null;
-    if (e.type === 'pointercancel') { s.path.remove();return; }
-    try { act(s); } catch (err) { console.error(err);fade(s.path, true); }
+    if (e.type === 'pointercancel') { s.path?.remove();paintInk();return; }
+    try {
+      if (s.tool === 'eraser') { hideHover();if (s.erase.size) host.setInk(list => list.filter(x => !s.erase.has(x.id)));else hint('The eraser removes pen and highlighter ink. To remove a shape, scribble over it in Shapes.');return; }
+      if (s.tool === 'pen' || s.tool === 'highlighter') { keepInk(s);return; }
+      act(s);
+    } catch (err) { console.error(err);if (s.path) fade(s.path, true); }
+  }
+  function keepInk(s) {
+    const r = window.ThinkItSketchShapes.classify(s.pts, {scale: k()});
+    if (r.type === 'tap' && s.tool === 'highlighter') { s.path.remove();return; }
+    const step = Math.max(1, Math.floor(s.pts.length / 1500)), q = v => Math.round(v * 10) / 10;
+    const pts = s.pts.filter((_, i) => i % step === 0 || i === s.pts.length - 1).map(p => [q(p.x), q(p.y), Math.round((p.p ?? 0.5) * 100) / 100]);
+    host.setInk(list => [...list, {id: uid(), tool: s.tool, c: s.color, w: q(s.width), pts}]);
+    s.path.remove();
   }
 
-  /* ---------- Turning the stroke into the diagram ---------- */
+  /* ---------- Shapes: turning the stroke into the diagram ---------- */
   function nodeAt(p, pad = 0) { return host.nodes().reverse().find(n => p.x >= n.x - pad && p.x <= n.x + n.w + pad && p.y >= n.y - pad && p.y <= n.y + n.h + pad) || null; }
-  function segDist(p, a, b) { const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L));return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy); }
   function edgeAt(p, tol) { return host.edges().find(e => e.points.some((q, i) => i && segDist(p, e.points[i - 1], q) < tol)) || null; }
+  // A small "V" drawn at a connector's end: an arrowhead there.
+  function arrowhead(pts) {
+    if (host.mode() !== 'flow' || pts.length < 4) return false;
+    const b = window.ThinkItSketchShapes.bounds(pts);
+    if (Math.hypot(b.w, b.h) * k() > 80) return false;
+    const a = pts[0], c = pts.at(-1), chord = dist(a, c) || 1;
+    let apex = pts[0], far = 0;for (const p of pts) { const d = segDist(p, a, c);if (d > far) { far = d;apex = p; } }
+    if (far < 0.35 * chord || chord * k() < 8) return false;
+    const tol = 28 / k();
+    for (const e of host.edges()) {
+      if (e.kind === 'primary') continue;
+      const s = e.points[0], t = e.points.at(-1);
+      if (dist(apex, t) < tol) { if (e.heads.end === 'none') host.setEdge(e.id, {arrowEnd: 'filled'});return true; }
+      if (dist(apex, s) < tol) { if (e.heads.start === 'none') host.setEdge(e.id, {arrowStart: 'filled'});return true; }
+    }
+    return false;
+  }
 
   function act(s) {
     const r = window.ThinkItSketchShapes.classify(s.pts, {scale: k()}), tol = 18 / k();
     if (r.type === 'tap') {
       s.path.remove();
       const n = nodeAt(r.at), now = Date.now();
-      if (n) { if (lastTap && lastTap.id === n.id && now - lastTap.t < 450) { host.edit(n.id);lastTap = null; } else { host.select(n.id);lastTap = {id: n.id, t: now}; } return; }
-      const ed = edgeAt(r.at, 10 / k());if (ed) host.selectEdge(ed.id);else host.clear();
-      return;
+      const twice = id => { const yes = lastTap && lastTap.id === id && now - lastTap.t < 450;lastTap = yes ? null : {id, t: now};return yes; };
+      if (n) { if (twice(n.id)) host.edit(n.id);else host.select(n.id);return; }
+      const ed = edgeAt(r.at, 12 / k());
+      if (ed) { if (twice(ed.id)) host.editEdge(ed.id);else host.selectEdge(ed.id);return; }
+      lastTap = null;host.clear();return;
     }
+    if ((r.type === 'line' || r.type === 'curve') && arrowhead(s.pts)) { fade(s.path);return; }
     if (r.type === 'scratch') {
       const b = r.box, inside = q => q.x >= b.x - 6 && q.x <= b.x + b.w + 6 && q.y >= b.y - 6 && q.y <= b.y + b.h + 6;
       const nodes = host.nodes().filter(n => inside({x: n.x + n.w / 2, y: n.y + n.h / 2})).map(n => n.id);
       const edges = nodes.length ? [] : host.edges().filter(e => { const m = e.points[Math.floor(e.points.length / 2)], a = e.points[Math.floor((e.points.length - 1) / 2)];return inside(m) || inside({x: (a.x + m.x) / 2, y: (a.y + m.y) / 2}); }).map(e => e.id);
-      if (!nodes.length && !edges.length) { fade(s.path, true);hint('Scribble over a shape or connector to remove it.');return; }
+      if (!nodes.length && !edges.length) { fade(s.path, true);hint('Scribble over a shape or connector to remove it. For ink, use the eraser.');return; }
       fade(s.path);host.remove({nodes, edges});
       return;
     }
     if (r.type === 'line' || r.type === 'curve') {
       const a = nodeAt(r.from, tol), b = nodeAt(r.to, tol);
-      if (a && b && a.id !== b.id) { fade(s.path);if (!host.connect(a.id, b.id)) hint('Those two are already connected.');return; }
+      if (a && b && a.id !== b.id) {
+        fade(s.path);
+        const id = host.connect(a.id, b.id, r.type === 'curve' && host.mode() === 'flow' ? {route: 'curve'} : null);
+        if (!id) { hint('Those two are already connected.');return; }
+        if (host.mode() === 'flow' && host.shapeOf(a.id) === 'decision') { host.editEdge(id);once('decision', 'Write the answer on the connector, like "Yes" or "No".'); }
+        return;
+      }
       if (a && !b && dist(r.from, r.to) > 40 / k()) { fade(s.path);const id = host.grow(a.id, r.to);if (id) host.edit(id);return; }
       fade(s.path, true);hint('Draw a line from one shape to another to connect them, or out of a shape to add the next one.');
       return;
     }
-    // A closed shape. Around existing shapes, it selects them; elsewhere it becomes a new shape.
+    // A closed shape. Around existing shapes it selects them; elsewhere it becomes a new shape.
     const b = r.box, around = host.nodes().filter(n => n.x >= b.x - 4 && n.y >= b.y - 4 && n.x + n.w <= b.x + b.w + 4 && n.y + n.h <= b.y + b.h + 4);
-    if (around.length) { fade(s.path);host.clear();around.forEach((n, i) => i ? host.select(n.id, true) : host.select(n.id));if (around.length > 1) host.toast(`${around.length} shapes selected. Move them with your finger.`);return; }
+    if (around.length) { fade(s.path);host.clear();around.forEach((n, i) => host.select(n.id, i > 0));if (around.length > 1) host.toast(`${around.length} shapes selected. Move them with your finger.`);return; }
     const mode = host.mode();let shape = SHAPE[mode][r.type] || SHAPE[mode].box;
     if (mode === 'mind' && r.type === 'ellipse' && !host.nodes().some(n => n.shape === 'topic')) shape = 'topic';
     const w = Math.min(560, Math.max(r.type === 'diamond' ? 110 : 90, b.w)), h = Math.min(380, Math.max(r.type === 'diamond' ? 70 : 44, b.h));
     const snap = v => Math.round(v / 4) * 4, box = {x: snap(b.x + b.w / 2 - w / 2), y: snap(b.y + b.h / 2 - h / 2), w: snap(w), h: snap(h)};
     fade(s.path);
     const id = host.addShape(shape, box);
-    if (id) { host.edit(id);if (!sessionStorage.getItem('thinkit.sketch.labelHint')) { sessionStorage.setItem('thinkit.sketch.labelHint', '1');host.toast(`Added a ${NAME[shape] || 'shape'}. Write its name with the Pencil in the box, or type.`); } }
+    if (id) { host.edit(id);once('label', `Added a ${NAME[shape] || 'shape'}. Write its name with the Pencil in the box, or type.`); }
+  }
+
+  /* ---------- Outline view: Pencil marks in the WBS column ---------- */
+  let oStroke = null, oSvg = null;
+  const OUTLINE_TIP = 'Pencil in the outline: in the WBS column, draw → to indent, ← to outdent, ^ between rows to insert one, or a line across a row to delete it. Write names straight into the boxes.';
+  function outlineDown(e) {
+    if (!enabled || e.pointerType !== 'pen' || !host.outlineActive() || e.target.closest('input,textarea,select,button,a')) return;
+    const scroll = document.getElementById('t22OutlineScroll');if (!scroll) return;
+    e.preventDefault();e.stopImmediatePropagation();
+    try { scroll.setPointerCapture(e.pointerId); } catch {}
+    if (!oSvg) { oSvg = document.createElementNS(SVG, 'svg');oSvg.setAttribute('class', 'outline-ink'); }
+    document.body.appendChild(oSvg);
+    const path = document.createElementNS(SVG, 'path');oSvg.replaceChildren(path);
+    oStroke = {id: e.pointerId, pts: [{x: e.clientX, y: e.clientY}], path};
+  }
+  function outlineMove(e) {
+    if (!oStroke || e.pointerId !== oStroke.id) { if (e.pointerType === 'pen' && !e.buttons && enabled && host?.outlineActive()) once('outline', OUTLINE_TIP);return; }
+    e.preventDefault();e.stopImmediatePropagation();
+    const list = typeof e.getCoalescedEvents === 'function' && e.getCoalescedEvents().length ? e.getCoalescedEvents() : [e];
+    oStroke.pts.push(...list.map(ev => ({x: ev.clientX, y: ev.clientY})));
+    oStroke.path.setAttribute('d', 'M' + oStroke.pts.map(p => `${p.x} ${p.y}`).join('L'));
+  }
+  function outlineRows() { return [...document.querySelectorAll('#t22OutlineRows [data-row-id]')].map(el => ({el, r: el.getBoundingClientRect()})).filter(o => o.r.height); }
+  function outlineUp(e) {
+    if (!oStroke || e.pointerId !== oStroke.id) return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const s = oStroke;oStroke = null;setTimeout(() => oSvg?.remove(), 180);
+    if (e.type === 'pointercancel') return;
+    const p = s.pts, a = p[0], z = p.at(-1), dx = z.x - a.x, dy = z.y - a.y, b = window.ThinkItSketchShapes.bounds(p), rows = outlineRows();
+    const hit = rows.find(o => a.y >= o.r.top && a.y <= o.r.bottom) || null;
+    // ^ : its tip points at the gap where the new row goes.
+    let apex = a;for (const q of p) if (q.y < apex.y) apex = q;
+    if (b.w > 10 && b.w < 120 && Math.abs(dy) < 18 && a.y - apex.y > 10 && z.y - apex.y > 10) {
+      const above = rows.filter(o => (o.r.top + o.r.bottom) / 2 < apex.y + 4).at(-1);
+      if (!above) { hint('Draw ^ just below a row to insert a new one after it.', true);return; }
+      const id = host.outlineInsertAfter(above.el.dataset.rowId);
+      if (id) setTimeout(() => { const input = document.querySelector(`#t22OutlineRows input[data-field="label"][data-node-id="${id}"]`);if (input) { input.focus();input.select(); } }, 80);
+      return;
+    }
+    if (!hit) return;
+    const id = hit.el.dataset.rowId;
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) { host.select(id);return; }
+    if (Math.abs(dy) < Math.max(30, Math.abs(dx) * 0.35)) {
+      if (dx > 200) { const name = hit.el.querySelector('input[data-field="label"]')?.value || 'the item';if (host.outlineDelete(id)) hint(`Deleted “${name}”. Two-finger tap to undo.`, true);return; }
+      if (dx > 24) { host.outlineDepth(id, 1);return; }
+      if (dx < -24) { host.outlineDepth(id, -1);return; }
+    }
+    hint('In the WBS column: → indents, ← outdents, ^ inserts a row, a line across a row deletes it.', true);
+  }
+
+  /* ---------- Swimlanes: drag an activity into another lane with the Pencil ---------- */
+  let lane = null;
+  const laneAt = (x, y) => [...document.querySelectorAll('#sw1Panel rect[data-sw1-lane]')].find(r => { const b = r.getBoundingClientRect();return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; }) || null;
+  function laneDown(e) {
+    const g = e.target.closest?.('#sw1Panel g.sw1-activity[data-sw1-id]');
+    if (!enabled || e.pointerType !== 'pen' || !g || !host.swimlaneActive()) return;
+    e.preventDefault();e.stopImmediatePropagation();
+    try { g.setPointerCapture(e.pointerId); } catch {}
+    const m = g.ownerSVGElement.getScreenCTM();
+    lane = {id: e.pointerId, g, node: g.dataset.sw1Id, x: e.clientX, y: e.clientY, scale: m ? m.a : 1, from: laneAt(e.clientX, e.clientY), moved: false};
+    g.classList.add('sw1-dragging');once('lanes', 'Drag an activity into another lane to change who is responsible.');
+  }
+  function laneMove(e) {
+    if (!lane || e.pointerId !== lane.id) return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const dx = e.clientX - lane.x, dy = e.clientY - lane.y;if (Math.hypot(dx, dy) > 6) lane.moved = true;
+    lane.g.setAttribute('transform', `translate(${dx / lane.scale} ${dy / lane.scale})`);
+    const over = laneAt(e.clientX, e.clientY);document.querySelectorAll('#sw1Panel .sw1-drop').forEach(r => r !== over && r.classList.remove('sw1-drop'));
+    if (over && over !== lane.from) over.classList.add('sw1-drop');
+  }
+  function laneUp(e) {
+    if (!lane || e.pointerId !== lane.id) return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const d = lane;lane = null;d.g.removeAttribute('transform');d.g.classList.remove('sw1-dragging');
+    document.querySelectorAll('#sw1Panel .sw1-drop').forEach(r => r.classList.remove('sw1-drop'));
+    if (e.type === 'pointercancel' || !d.moved) return;
+    const to = laneAt(e.clientX, e.clientY);
+    if (!to || to === d.from) return;
+    const who = to.dataset.sw1Lane || '';
+    if (host.setResponsible(d.node, who)) host.toast(who ? `Now with ${to.dataset.sw1Label || who}. Two-finger tap to undo.` : 'Now unassigned. Two-finger tap to undo.');
   }
 
   /* ---------- Two-finger tap: undo. Three-finger tap: redo. ---------- */
   const touches = new Map();let tap = null;
   function touchDown(e) {
-    if (e.pointerType !== 'touch' || !live()) return;
+    if (e.pointerType !== 'touch' || !(live() || host.outlineActive() || host.swimlaneActive())) return;
     touches.set(e.pointerId, {x: e.clientX, y: e.clientY});
     if (!tap || touches.size === 1) tap = {t: e.timeStamp, max: 0, moved: false};
     tap.max = Math.max(tap.max, touches.size);
@@ -130,14 +312,58 @@
     if (ok && n === 2) host.undo();else if (ok && n === 3) host.redo();
   }
 
-  /* ---------- The Sketch switch ---------- */
-  function setEnabled(on) {
-    enabled = on;try { localStorage.setItem(KEY, on ? '1' : '0'); } catch {}
-    pill.setAttribute('aria-pressed', String(on));pill.classList.toggle('on', on);
-    if (!on) { hideHover();stroke?.path.remove();stroke = null; }
-    if (on) hint('Sketch is on. With Apple Pencil, draw a box, circle or diamond to add a shape, a line between shapes to connect them, and scribble over something to remove it. Your finger still moves and selects.', true);
+  /* ---------- The Pencil bar ---------- */
+  const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  function syncBar() {
+    if (!bar) return;
+    bar.classList.toggle('off', !enabled);
+    bar.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', String(enabled && prefs.tool === b.dataset.tool)));
+    const colors = bar.querySelector('.pb-colors'), tool = prefs.tool;
+    colors.hidden = !enabled || !COLORS[tool];
+    colors.innerHTML = COLORS[tool] ? COLORS[tool].map(c => `<button type="button" class="pb-color" data-color="${c}" aria-label="Colour ${c}" aria-pressed="${prefs[tool] === c}" style="--c:${c}"></button>`).join('') : '';
+    const eye = bar.querySelector('[data-act=ink]');eye.hidden = !enabled;eye.setAttribute('aria-pressed', String(!prefs.showInk));eye.querySelector('span').textContent = prefs.showInk ? 'Hide ink' : 'Show ink';
+    const power = bar.querySelector('[data-act=power]');power.setAttribute('aria-label', enabled ? 'Turn Pencil tools off' : 'Turn Pencil tools on');power.querySelector('span').textContent = enabled ? '' : 'Pencil off';
   }
-  function refreshPill() { if (pill) pill.hidden = !live(); }
+  // A short guide: opens by itself the first time the Pencil touches ThinkIt, and from the ? button.
+  let help = null;
+  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name in the box'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words']]],
+    ['Pen, Highlight, Erase', [['Pen and Highlight', 'write and mark over the diagram; saved with the page'], ['Erase', 'rub out ink'], ['Hide ink', 'shows the clean diagram']]],
+    ['Outline, Swimlanes, Timeline', [['Outline (WBS column)', '→ indent · ← outdent · ^ insert · line across = delete'], ['Swimlanes', 'drag an activity into another person\'s lane'], ['Timeline', 'drag an event\'s dot along the line to change its date']]],
+    ['Fingers', [['One finger', 'scrolls, zooms, selects and moves; it never draws'], ['Two-finger tap', 'undo'], ['Three-finger tap', 'redo']]]];
+  function toggleHelp(force) {
+    if (!help) {
+      help = document.createElement('div');help.className = 'pencil-help';help.setAttribute('role', 'dialog');help.setAttribute('aria-label', 'Apple Pencil in ThinkIt');
+      help.innerHTML = `<header><b>Apple Pencil in ThinkIt</b><button type="button" data-act="close" aria-label="Close">×</button></header>` +
+        HELP.map(([title, rows]) => `<section><h4>${title}</h4>${rows.map(([a, b]) => `<p><span>${a}</span><em>${b}</em></p>`).join('')}</section>`).join('');
+      help.addEventListener('click', e => { if (e.target.closest('[data-act=close]')) toggleHelp(false); });
+      bar.parentNode.append(help);
+    }
+    help.hidden = force === undefined ? !help.hidden : !force;help.openedAt = Date.now();
+  }
+  // Drawing again (after a moment to read) puts the guide away without needing the close button.
+  const settleHelp = () => { if (help && !help.hidden && Date.now() - help.openedAt > 1500) help.hidden = true; };
+  const firstUse = () => { try { if (localStorage.getItem('thinkit.pencil.tip.guide')) return;localStorage.setItem('thinkit.pencil.tip.guide', '1'); } catch { return; } toggleHelp(true); };
+  function refreshBar() { if (bar) bar.hidden = !live(); }
+  function buildBar(wrap) {
+    bar = document.createElement('div');bar.className = 'pencil-bar';bar.setAttribute('role', 'toolbar');bar.setAttribute('aria-label', 'Apple Pencil tools');
+    bar.innerHTML = TOOLS.map(([id, label, d]) => `<button type="button" data-tool="${id}" title="${label}">${icon(d)}<span>${label}</span></button>`).join('') +
+      '<div class="pb-colors"></div><button type="button" data-act="ink" title="Show or hide ink">' + icon('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>') + '<span>Hide ink</span></button>' +
+      '<button type="button" data-act="help" title="What the Pencil can do" aria-label="What the Pencil can do">' + icon('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17h.01"/>') + '</button>' +
+      '<button type="button" data-act="power" title="Pencil tools on or off">' + icon('<path d="M12 3v8"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/>') + '<span></span></button>';
+    bar.addEventListener('click', e => {
+      const b = e.target.closest('button');if (!b) return;
+      if (b.dataset.tool) { enabled = true;prefs.tool = b.dataset.tool;if (prefs.tool === 'shapes') once('shapes', 'Shapes: draw a box, circle or diamond to add a shape, a line between shapes to connect them, and scribble over something to remove it. Your finger still moves and selects.'); }
+      else if (b.dataset.color) prefs[prefs.tool] = b.dataset.color;
+      else if (b.dataset.act === 'help') { toggleHelp();return; }
+      else if (b.dataset.act === 'ink') { prefs.showInk = !prefs.showInk;paintInk(); }
+      else if (b.dataset.act === 'power') { enabled = !enabled;if (!enabled) { hideHover();stroke?.path?.remove();stroke = null; } }
+      save();syncBar();
+    });
+    wrap.append(bar);syncBar();
+    // On a narrower canvas only the chosen tool keeps its name, so the bar stays clear of the zoom buttons.
+    const fit = () => bar.classList.toggle('compact', wrap.clientWidth < 1100);fit();
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => requestAnimationFrame(fit)).observe(wrap);
+  }
 
   function start() {
     host = window.ThinkItSketchHost;
@@ -149,21 +375,41 @@
     on('pointerdown', down);on('pointermove', move);on('pointerup', up);on('pointercancel', up);
     c.addEventListener('pointerleave', e => { if (e.pointerType === 'pen' && !stroke) hideHover(); });
     on('pointerdown', touchDown);on('pointermove', touchMove);on('pointerup', touchUp);on('pointercancel', touchUp);
+    const scroll = document.getElementById('t22OutlineScroll');
+    if (scroll) {
+      scroll.addEventListener('pointerdown', outlineDown, true);scroll.addEventListener('pointermove', outlineMove, true);
+      scroll.addEventListener('pointerup', outlineUp, true);scroll.addEventListener('pointercancel', outlineUp, true);
+      for (const [t, fn] of [['pointerdown', touchDown], ['pointermove', touchMove], ['pointerup', touchUp], ['pointercancel', touchUp]]) scroll.addEventListener(t, fn, true);
+    }
+    const panel = document.getElementById('sw1Panel');
+    if (panel) for (const [t, fn] of [['pointerdown', laneDown], ['pointermove', laneMove], ['pointerup', laneUp], ['pointercancel', laneUp], ['pointerdown', touchDown], ['pointermove', touchMove], ['pointerup', touchUp], ['pointercancel', touchUp]]) panel.addEventListener(t, fn, true);
     const style = document.createElement('style');
     style.textContent = `#sketchLayer .sketch-ink{fill:none;stroke:#0d7a6e;stroke-linecap:round;stroke-linejoin:round;opacity:.9}
 #sketchLayer .sketch-done{transition:opacity .25s;opacity:0}
 #sketchLayer .sketch-miss{stroke:#c2410c;transition:opacity .6s .1s;opacity:0}
-#sketchLayer .sketch-hover{fill:#0d7a6e;opacity:.55}
-.sketch-toggle{position:absolute;left:14px;bottom:44px;z-index:6;display:flex;align-items:center;gap:6px;height:34px;padding:0 13px;border-radius:17px;border:1px solid var(--border,#d6d3cc);background:var(--surface,#fff);color:var(--ink,#17201f);font:600 13px/1 system-ui,-apple-system,sans-serif;box-shadow:var(--shadow,0 2px 8px rgba(0,0,0,.12));cursor:pointer}
-.sketch-toggle.on{background:#0d7a6e;border-color:#0d7a6e;color:#fff}
-.sketch-toggle svg{width:16px;height:16px}`;
+#sketchLayer .sketch-hover{fill:#0d7a6e;opacity:.55}#sketchLayer .sketch-hover.eraser{fill:none;stroke:#5d6a69;stroke-width:1;opacity:.9}#sketchLayer .sketch-hover.highlighter{opacity:.4}
+.ink-hl{fill:none;stroke-linecap:round;stroke-linejoin:round;opacity:.38;mix-blend-mode:multiply}.ink-pen{stroke:none}.ink-erasing{opacity:.15}
+.sw1-dragging{opacity:.85;filter:drop-shadow(0 6px 10px rgba(0,0,0,.25))}#sw1Panel rect.sw1-drop{stroke:#0d7a6e;stroke-width:3;fill:#e3f3ef}
+.pencil-help{position:absolute;left:14px;bottom:92px;z-index:7;width:min(430px,calc(100% - 28px));max-height:calc(100% - 110px);overflow:auto;background:var(--surface,#fff);border:1px solid var(--border,#d6d3cc);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:12px 14px 6px;font:13px/1.35 system-ui,-apple-system,sans-serif;color:var(--ink,#17201f)}
+.pencil-help[hidden]{display:none}.pencil-help header{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}.pencil-help header b{font-size:15px}.pencil-help header button{border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:inherit;padding:2px 6px}
+.pencil-help h4{margin:10px 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#0d7a6e}.pencil-help p{display:grid;grid-template-columns:44% 1fr;gap:10px;margin:0;padding:4px 0;border-top:1px solid var(--border,#eee)}.pencil-help p span{font-weight:600}.pencil-help p em{font-style:normal;color:var(--muted,#5d6a69)}
+.outline-ink{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:50}.outline-ink path{fill:none;stroke:#0d7a6e;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.pencil-bar{position:absolute;left:14px;bottom:44px;z-index:6;display:flex;align-items:center;gap:2px;padding:4px;border-radius:14px;border:1px solid var(--border,#d6d3cc);background:var(--surface,#fff);box-shadow:var(--shadow,0 2px 8px rgba(0,0,0,.12));font:600 12.5px/1 system-ui,-apple-system,sans-serif}
+.pencil-bar button{display:flex;align-items:center;gap:5px;height:34px;min-width:34px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:var(--ink,#17201f);cursor:pointer;font:inherit}
+.pencil-bar button svg{width:17px;height:17px;flex:none}.pencil-bar button[aria-pressed=true]{background:#0d7a6e;color:#fff}
+.pencil-bar .pb-colors{display:flex;gap:5px;padding:0 6px;border-left:1px solid var(--border,#e3ded4);border-right:1px solid var(--border,#e3ded4);margin:0 2px}
+.pencil-bar .pb-colors[hidden]{display:none}
+.pencil-bar .pb-color{min-width:22px!important;width:22px;height:22px!important;padding:0!important;border-radius:50%!important;background:var(--c)!important;box-shadow:inset 0 0 0 2px rgba(255,255,255,.9)}
+.pencil-bar .pb-color[aria-pressed=true]{outline:2px solid #0d7a6e;outline-offset:1px}
+.pencil-bar [data-act=ink][aria-pressed=true]{color:#0d7a6e}.pencil-bar [hidden]{display:none}
+.pencil-bar.off button[data-tool],.pencil-bar.off [data-act=ink]{display:none}.pencil-bar.off [data-act=power]{color:#5d6a69}
+.pencil-bar button{white-space:nowrap}
+.pencil-bar.compact button[data-tool]:not([aria-pressed=true]) span,.pencil-bar.compact [data-act=ink] span{display:none}
+.pencil-bar.compact button{padding:0 8px}`;
     document.head.append(style);
-    pill = document.createElement('button');pill.type = 'button';pill.className = 'sketch-toggle';pill.title = 'Sketch with Apple Pencil: drawings become diagram shapes';
-    pill.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg><span>Sketch</span>';
-    pill.addEventListener('click', () => setEnabled(!enabled));
-    wrap.append(pill);
-    pill.setAttribute('aria-pressed', String(enabled));pill.classList.toggle('on', enabled);
-    refreshPill();setInterval(refreshPill, 700);
+    buildBar(wrap);
+    host.afterRender = paintInk;paintInk();
+    refreshBar();setInterval(refreshBar, 700);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);else start();
 })();

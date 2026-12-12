@@ -400,7 +400,7 @@
     for (let i=0;i<model.lanes.length;i++) {
       const lane=model.lanes[i], empty=lane.key === '';
       sv('rect',{x:8,y:lane.y,width:model.width-16,height:lane.height-5,
-        rx:8,class:'sw1-lane'+(empty?' sw1-unassigned':'')},laneLayer);
+        rx:8,class:'sw1-lane'+(empty?' sw1-unassigned':''),'data-sw1-lane':lane.key,'data-sw1-label':lane.label},laneLayer);
       sv('rect',{x:8,y:lane.y,width:HEADER-10,height:lane.height-5,rx:8,
         class:'sw1-lane-label'},laneLayer);
       const label=sv('text',{x:22,y:lane.y+40,class:'sw1-lane-text',

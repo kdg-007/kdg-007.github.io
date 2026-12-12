@@ -95,6 +95,12 @@ export function yearLabel(v, withEra = false) {
 }
 function day(y, month, d) { const start = Date.UTC(y, 0, 1), next = Date.UTC(y + 1, 0, 1); return y + (Date.UTC(y, month, d) - start) / (next - start); }
 
+/** A date as people write it, to the month when `fine` (e.g. "Mar 1872"), else the year ("1872", "44 BCE"). */
+export function whenText(t, fine = false) {
+  const year = Math.floor(t + 1e-9);
+  if (fine && year >= 1) return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Math.min(11, Math.floor((t - year) * 12 + 1e-9))]} ${year}`;
+  return yearLabel(t);
+}
 /** Plain words for how a date was read, for the editor. */
 export function describeWhen(w) {
   if (!w.ok) return 'Not a date I can place yet: try "18 Jun 1955", "1913–1921", "17th century" or "Early 1900s".';
@@ -155,6 +161,10 @@ export function timeScale(events, mode, x0, x1, squeeze = 3) {
   const X = t => x0 + f(t) * (x1 - x0);
   const ticks = yearTicks(t0, t1, x1 - x0).map(k => ({...k, x: X(k.t)}))
     .filter((k, i, all) => !i || k.x - all[i - 1].x > 46);
-  return {x: e => X(e.when.start), xEnd: e => X(e.when.end), ticks, breaks: breaks.map(b => x0 + b * (x1 - x0))};
+  // The other way: the date at a point on the line (for dragging an event along it with the Pencil).
+  const T = x => { const u = Math.max(0, Math.min(1, (x - x0) / ((x1 - x0) || 1)));
+    for (let i = 1; i < knots.length; i++) if (u <= knots[i][1]) { const [a, fa] = knots[i - 1], [b, fb] = knots[i];return a + (fb > fa ? (u - fa) / (fb - fa) : 0) * (b - a); }
+    return knots.at(-1)[0]; };
+  return {x: e => X(e.when.start), xEnd: e => X(e.when.end), t: T, ticks, breaks: breaks.map(b => x0 + b * (x1 - x0))};
 }
 export const byWhen = (a, b) => (a.when.start - b.when.start) || (a.when.end - b.when.end) || ((a.order ?? 0) - (b.order ?? 0));
