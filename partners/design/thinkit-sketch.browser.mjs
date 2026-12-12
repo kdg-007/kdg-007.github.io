@@ -52,7 +52,7 @@ async function check(browser,engine){
  const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
  try{
   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-  const page=await context.newPage(),errors=[];page.on('pageerror',e=>{if(!/setPointerCapture/.test(e.message))errors.push(e.message);});  // test-made touches have no real pointer to capture
+  const page=await context.newPage(),errors=[];page.on('pageerror',e=>{if(!/setPointerCapture|object can not be found/.test(e.message))errors.push(e.message);});  // test-made touches have no real pointer to capture (Chromium and WebKit word it differently)
   await page.goto(origin+'/partners/connected/?connected-app=thinkit',{waitUntil:'domcontentloaded'});
   const shell=page.frameLocator('iframe[title="ThinkIt diagramming and Mind Map workspace"]');
   await shell.locator('#diStartCreate').click();await shell.locator('[data-project-mode=flow]').click();
