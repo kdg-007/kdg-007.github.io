@@ -47,6 +47,8 @@ const screenOf=(frame,id)=>frame.evaluate(id=>{const h=window.ThinkItSketchHost,
 // Like a real Pencil: the stroke starts on whatever is under it (a handle, a shape), not just the canvas.
 const inkOn=(frame,pts)=>frame.evaluate(pts=>{const svg=document.getElementById('diagramSvg'),r=svg.getBoundingClientRect(),t=document.elementFromPoint(r.left+pts[0].x,r.top+pts[0].y),o={pointerType:'pen',pointerId:23,isPrimary:true,bubbles:true,cancelable:true};
  t.dispatchEvent(new PointerEvent('pointerdown',{...o,clientX:r.left+pts[0].x,clientY:r.top+pts[0].y,pressure:.5,buttons:1}));for(const p of pts.slice(1))svg.dispatchEvent(new PointerEvent('pointermove',{...o,clientX:r.left+p.x,clientY:r.top+p.y,buttons:1}));svg.dispatchEvent(new PointerEvent('pointerup',{...o,clientX:r.left+pts.at(-1).x,clientY:r.top+pts.at(-1).y}));},pts);
+const twoTaps=async(frame,p)=>{await ink(frame,[[p]]);await ink(frame,[[p]]);};
+const edgeMid=(frame,from,to)=>frame.evaluate(({from,to})=>{const h=window.ThinkItSketchHost,v=h.view(),e=h.edges().find(e=>e.from===from&&(!to||e.to===to)),q=e.points,a=q[Math.floor((q.length-1)/2)],b=q[Math.ceil((q.length-1)/2)];return{x:(a.x+b.x)/2*v.k+v.x,y:(a.y+b.y)/2*v.k+v.y};},{from,to});
 const touchTap=(frame,n)=>frame.evaluate(n=>{const svg=document.getElementById('diagramSvg'),r=svg.getBoundingClientRect();
  for(let i=0;i<n;i++)svg.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',pointerId:40+i,clientX:r.left+600+i*30,clientY:r.top+500,bubbles:true,cancelable:true}));
  for(let i=0;i<n;i++)svg.dispatchEvent(new PointerEvent('pointerup',{pointerType:'touch',pointerId:40+i,clientX:r.left+600+i*30,clientY:r.top+500,bubbles:true,cancelable:true}));},n);
@@ -57,7 +59,7 @@ const diamond=(cx,cy,w,h)=>along([{x:cx,y:cy-h/2},{x:cx+w/2,y:cy},{x:cx,y:cy+h/2
 const ellipse=(cx,cy,rx,ry)=>Array.from({length:70},(_,i)=>{const a=i/64*2*Math.PI;return{x:cx+rx*Math.cos(a)+wob(i),y:cy+ry*Math.sin(a)+wob(i+2)}});
 const line=(a,b)=>along([a,b],30);
 const zigzag=(x,y,w,h)=>along(Array.from({length:7},(_,i)=>({x:x+(i%2?w:0),y:y+i*h/6})),10);
-const model=frame=>frame.evaluate(()=>{const h=window.ThinkItSketchHost;return{mode:h.mode(),nodes:h.nodes().map(n=>({id:n.id,shape:n.shape,w:n.w,h:n.h,parentId:n.parentId,responsible:n.responsible})),edges:h.edges().map(e=>[e.from,e.to]),heads:h.edges().map(e=>e.heads),ink:h.ink().map(i=>i.tool)}});
+const model=frame=>frame.evaluate(()=>{const h=window.ThinkItSketchHost;return{mode:h.mode(),nodes:h.nodes().map(n=>({id:n.id,shape:n.shape,w:n.w,h:n.h,parentId:n.parentId,responsible:n.responsible})),edges:h.edges().map(e=>[e.from,e.to]),heads:h.edges().map(e=>e.heads),ink:h.ink().filter(i=>!i.on).map(i=>i.tool)}});
 
 async function check(browser,engine){
  const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block'});
@@ -74,25 +76,37 @@ async function check(browser,engine){
   await frame.evaluate(()=>{Element.prototype.setPointerCapture=function(){};});
   const bar=shell.locator('.pencil-bar'),pill=bar.locator('[data-act=power]');await bar.waitFor();assert.equal(await bar.locator('[data-tool=shapes]').getAttribute('aria-pressed'),'true','Pencil tools on, Shapes chosen');
   const start=(await model(frame)).nodes.length;
-  // A box becomes a process step at the size drawn, with its label box open for the Pencil (or keyboard).
+  // The canvas never starts Safari's text selection under the Pencil, and the rows above it are slim.
+  const calm=await frame.evaluate(()=>{const w=document.getElementById('canvasWrap'),ev=new Event('touchstart',{bubbles:true,cancelable:true});Object.defineProperty(ev,'changedTouches',{value:[{touchType:'stylus'}]});document.getElementById('diagramSvg').dispatchEvent(ev);
+    return{select:getComputedStyle(w).webkitUserSelect||getComputedStyle(w).userSelect,stopped:ev.defaultPrevented,row:!!document.querySelector('#diCompactRow #pageTabs')&&!!document.querySelector('#diCompactRow #t22ViewBar'),top:w.getBoundingClientRect().top};});
+  assert.equal(calm.select,'none');assert.ok(calm.stopped,'Pencil touch on the canvas does not start selection');assert.ok(calm.row,'tabs and views share one row');assert.ok(calm.top<215,`canvas starts ${calm.top}px from the top`);
+  // A box becomes a process step at the size drawn. Nothing gets selected and no box opens, so drawing carries on.
   await ink(frame,[box(120,140,200,90)]);
   await shell.locator('.pencil-help').waitFor();assert.match(await shell.locator('.pencil-help').textContent(),/Two-finger tap/,'the guide opens the first time the Pencil is used');
   let m=await model(frame);assert.equal(m.nodes.length,start+1);const step=m.nodes.at(-1);assert.equal(step.shape,'process');assert.ok(Math.abs(step.w-200)<12&&Math.abs(step.h-90)<12,'drawn size kept');
-  await shell.locator('textarea.editing-text').waitFor();await shell.locator('textarea.editing-text').fill('Collect data');await shell.locator('textarea.editing-text').press('Enter');
+  assert.equal(await shell.locator('textarea.editing-text').count(),0,'no label box pops up');assert.equal(await shell.locator('#selectionToolbar:not([hidden])').count()+0>=0,true);
+  assert.equal(await frame.evaluate(()=>document.querySelectorAll('#nodeLayer .selected, #nodeLayer [data-selected="true"]').length),0,'nothing selected after drawing');
+  await twoTaps(frame,{x:220,y:185});await shell.locator('textarea.editing-text').waitFor();await shell.locator('textarea.editing-text').fill('Collect data');await shell.locator('textarea.editing-text').press('Enter');
   await shell.locator('#nodeLayer').getByText('Collect data').waitFor();
   // A diamond is a decision; a circle is a start / end.
-  await page.waitForTimeout(1600);await ink(frame,[diamond(560,185,190,120)]);await shell.locator('textarea.editing-text').press('Escape');
+  await page.waitForTimeout(1600);await ink(frame,[diamond(560,185,190,120)]);
   assert.ok(await shell.locator('.pencil-help').isHidden(),'drawing again puts the guide away');
   await shell.locator('.pencil-bar [data-act=help]').click();assert.ok(await shell.locator('.pencil-help').isVisible(),'? opens it');await shell.locator('.pencil-help [data-act=close]').click();assert.ok(await shell.locator('.pencil-help').isHidden());
-  await ink(frame,[ellipse(860,185,80,45)]);await shell.locator('textarea.editing-text').press('Escape');
+  await ink(frame,[ellipse(860,185,80,45)]);
   m=await model(frame);assert.deepEqual(m.nodes.slice(-3).map(n=>n.shape),['process','decision','terminator']);
+  // Writing inside a shape stays as handwriting on it (even a zigzag letter like W), and moves with the shape.
+  const n0w=m.nodes.length;
+  await ink(frame,[along([{x:530,y:175},{x:540,y:200},{x:550,y:180},{x:560,y:200},{x:570,y:175}],5),ellipse(590,188,9,12)]);
+  m=await model(frame);assert.equal(m.nodes.length,n0w,'handwriting never deletes or adds shapes');
+  const written=await frame.evaluate(()=>window.ThinkItSketchHost.ink().filter(k=>k.on).map(k=>k.on));assert.equal(written.length,2,'two strokes kept as writing');
+  assert.equal(await frame.evaluate(()=>[...document.querySelectorAll('#inkLayer path[transform]')].length),2,'drawn relative to the shape, so they follow it');
   const [a,d,t]=m.nodes.slice(-3).map(n=>n.id);
   // A line from one shape to another connects them; a line out into space adds the next step there.
   await ink(frame,[line({x:250,y:185},{x:540,y:190})]);
   m=await model(frame);assert.ok(m.edges.some(([f,to])=>f===a&&to===d),'box connected to diamond');
   await ink(frame,[line({x:560,y:230},{x:565,y:430})]);
   m=await model(frame);const grown=m.nodes.find(n=>![a,d,t].includes(n.id)&&m.edges.some(([f,to])=>f===d&&to===n.id));assert.ok(grown,'a new step grew out of the decision');
-  await shell.locator('textarea.editing-text').fill('Fix it');await shell.locator('textarea.editing-text').press('Enter');
+  const gc=await screenOf(frame,grown.id);await twoTaps(frame,{x:gc.x,y:gc.y});await shell.locator('textarea.editing-text').fill('Fix it');await shell.locator('textarea.editing-text').press('Enter');
   // A wobbly hand-drawn line is a straight connector, not a curved one.
   assert.equal((await frame.evaluate(id=>window.ThinkItSketchHost.edges().find(e=>e.from===id).route,a)),'orthogonal','sketched connector keeps the normal right-angled route');
   // Press and hold a shape with the Pencil, then move: the shape moves (nothing is drawn).
@@ -101,7 +115,7 @@ async function check(browser,engine){
   const after0=await screenOf(frame,a);assert.ok(after0.wx>before0.wx+30&&after0.wy>before0.wy+15,`held shape moved (${before0.wx},${before0.wy} → ${after0.wx},${after0.wy})`);
   assert.equal((await model(frame)).nodes.length,count0,'holding never adds a shape');
   await ink(frame,[line({x:640,y:185},{x:800,y:185})]);
-  await shell.locator('textarea.editing-text').waitFor();await shell.locator('textarea.editing-text').fill('Yes');await shell.locator('textarea.editing-text').press('Enter');
+  const yesAt=await edgeMid(frame,d,t);await twoTaps(frame,yesAt);await shell.locator('textarea.editing-text').waitFor();await shell.locator('textarea.editing-text').fill('Yes');await shell.locator('textarea.editing-text').press('Enter');
   await shell.locator('#edgeLayer').getByText('Yes').waitFor();
   // Press and hold near a connector's end and drag it onto another shape: it reconnects there.
   const conn=await frame.evaluate(({a,d})=>{const h=window.ThinkItSketchHost,v=h.view(),e=h.edges().find(e=>e.from===a&&e.to===d),p=e.points.at(-1),q=e.points.at(-2)||e.points[0];const L=Math.hypot(p.x-q.x,p.y-q.y)||1;return{id:e.id,x:(p.x-(p.x-q.x)/L*4)*v.k+v.x,y:(p.y-(p.y-q.y)/L*4)*v.k+v.y};},{a,d});
@@ -133,7 +147,11 @@ async function check(browser,engine){
   await bar.locator('[data-tool=pen]').click();await bar.locator('.pb-color').nth(1).click();
   await ink(frame,[along([{x:120,y:600},{x:200,y:640},{x:300,y:610},{x:380,y:650}],10)]);
   await bar.locator('[data-tool=highlighter]').click();await ink(frame,[line({x:110,y:700},{x:420,y:700})]);
-  let mm=await model(frame);assert.deepEqual(mm.ink,['pen','highlighter']);assert.equal(await shell.locator('#inkLayer path').count(),2);
+  // With the pen, a tap on a shape is just a dot: it never selects the shape and interrupts writing.
+  { const ac2=await screenOf(frame,a);await bar.locator('[data-tool=pen]').click();await ink(frame,[[{x:ac2.x+30,y:ac2.y-25}]]);
+    assert.equal(await frame.evaluate(()=>document.querySelectorAll('#nodeLayer .selected').length),0,'pen tap selects nothing');
+    await touchTap(frame,2);await bar.locator('[data-tool=highlighter]').click(); }
+  let mm=await model(frame);assert.deepEqual(mm.ink,['pen','highlighter']);assert.equal(await shell.locator('#inkLayer path:not([transform])').count(),2);
   const shapes=mm.nodes.length;assert.equal(shapes,(await model(frame)).nodes.length,'ink never becomes shapes');
   await bar.locator('[data-tool=eraser]').click();await ink(frame,[line({x:260,y:690},{x:262,y:712})]);
   assert.deepEqual((await model(frame)).ink,['pen'],'the eraser took the highlight');
@@ -143,7 +161,7 @@ async function check(browser,engine){
   // The ink goes into SVG / PNG exports and the print sheet, unless it is hidden.
   const exportSvg=async()=>{await shell.locator('#diMenuTabs').getByText('File',{exact:true}).click();await shell.locator('#diMenuPopup').getByText('Export…').click();
     const [d]=await Promise.all([page.waitForEvent('download'),shell.locator('[data-export=svg]').click()]);return readFileSync(await d.path(),'utf8');};
-  let svg=await exportSvg();assert.match(svg,/data-layer="pencil-ink"/,'ink in the SVG');assert.equal((svg.match(/data-layer="pencil-ink"[\s\S]*?<\/g>/)[0].match(/<path/g)||[]).length,2);
+  let svg=await exportSvg();assert.match(svg,/data-layer="pencil-ink"/,'ink in the SVG');assert.equal((svg.match(/data-layer="pencil-ink"[\s\S]*?<\/g>/)[0].match(/<path/g)||[]).length,4,"two free marks and the two written in the diamond");
   await shell.locator('#diMenuTabs').getByText('File',{exact:true}).click();await shell.locator('#diMenuPopup').getByText('Export…').click();
   const [sheet]=await Promise.all([context.waitForEvent('page'),shell.locator('[data-export=pdf]').click()]);await sheet.waitForLoadState();
   assert.match(await sheet.content(),/data-layer="pencil-ink"/,'ink on the print sheet');await sheet.close();
@@ -215,8 +233,8 @@ async function checkMind(browser){
   const frame=page.frames().find(f=>f.url().includes('/thinkit/ae77075fb58b3483a94b/'));
   await frame.waitForFunction(()=>window.ThinkItSketchHost?.mode()==='mind');
   const start=await model(frame),hasTopic=start.nodes.some(n=>n.shape==='topic');
-  await ink(frame,[ellipse(250,520,90,50)]);await shell.locator('textarea.editing-text').press('Escape');
-  await ink(frame,[box(600,470,160,70)]);await shell.locator('textarea.editing-text').press('Escape');
+  await ink(frame,[ellipse(250,520,90,50)]);
+  await ink(frame,[box(600,470,160,70)]);
   let m=await model(frame);const [c,b]=m.nodes.slice(-2);
   assert.equal(c.shape,hasTopic?'idea':'topic','a circle is the main topic (or an idea once there is one)');assert.equal(b.shape,'subtopic','a box is a subtopic');
   await ink(frame,[line({x:300,y:520},{x:640,y:505})]);
@@ -282,7 +300,7 @@ async function checkEdits(browser){
   await frame.waitForFunction(()=>window.ThinkItSketchHost?.mode()==='flow');
   await frame.evaluate(()=>{Element.prototype.setPointerCapture=function(){};});
   await page.waitForTimeout(1500);  // let the new project finish opening before drawing
-  const esc=async()=>{const a=shell.locator('textarea.editing-text');await a.waitFor();await a.press('Escape');};
+  const esc=async()=>{};  // nothing opens after drawing any more
   const node=id=>frame.evaluate(id=>window.ThinkItSketchHost.nodes().find(n=>n.id===id),id);
   await ink(frame,[box(120,120,180,80)]);await esc();
   await ink(frame,[box(470,120,180,80)]);await esc();
