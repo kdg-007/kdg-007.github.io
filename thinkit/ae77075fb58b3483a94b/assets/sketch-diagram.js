@@ -13,11 +13,11 @@
   'use strict';
   const SVG = 'http://www.w3.org/2000/svg', KEY = 'thinkit.sketch.v1', PREFS = 'thinkit.pencil.v1', MODES = new Set(['flow', 'mind', 'org']);
   const SHAPE = {
-    flow: {box: 'process', roundbox: 'terminator', ellipse: 'terminator', diamond: 'decision', slanted: 'data', triangle: 'process'},
-    org: {box: 'person', roundbox: 'team', ellipse: 'team', diamond: 'vacancy', slanted: 'department', triangle: 'person'},
-    mind: {box: 'subtopic', roundbox: 'subtopic', ellipse: 'idea', diamond: 'milestone', slanted: 'idea', triangle: 'idea'},
+    flow: {box: 'process', roundbox: 'terminator', ellipse: 'terminator', diamond: 'decision', slanted: 'data', triangle: 'process', document: 'document', note: 'note'},
+    org: {box: 'person', roundbox: 'team', ellipse: 'team', diamond: 'vacancy', slanted: 'department', triangle: 'person', document: 'person', note: 'person'},
+    mind: {box: 'subtopic', roundbox: 'subtopic', ellipse: 'idea', diamond: 'milestone', slanted: 'idea', triangle: 'idea', document: 'subtopic', note: 'idea'},
   };
-  const NAME = {process: 'process step', terminator: 'start / end', decision: 'decision', data: 'input / output', person: 'person', team: 'team', vacancy: 'vacancy', department: 'department', subtopic: 'subtopic', idea: 'idea', milestone: 'milestone', topic: 'topic'};
+  const NAME = {process: 'process step', terminator: 'start / end', decision: 'decision', data: 'input / output', document: 'document', subprocess: 'subprocess', database: 'database', note: 'annotation', person: 'person', team: 'team', vacancy: 'vacancy', department: 'department', subtopic: 'subtopic', idea: 'idea', milestone: 'milestone', topic: 'topic'};
   const COLORS = {pen: ['#1f2a2e', '#d1432b', '#2563eb', '#0d7a6e'], highlighter: ['#facc15', '#4ade80', '#f472b6', '#60a5fa']};
   const TOOLS = [['shapes', 'Shapes', '<path d="M3 4h8v6H3zM17 3l4 4-4 4-4-4z"/><circle cx="7" cy="17" r="3.5"/><path d="M14 17h7"/>'],
     ['pen', 'Pen', '<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'],
@@ -43,6 +43,13 @@
   }
 
   /* ---------- Ink kept with the page ---------- */
+  // Writing inside a shape belongs to it: it moves and resizes with the shape (and hides if the shape is removed).
+  function placement(s) {
+    if (!s.on) return {ok: true, t: null, map: q => q};
+    const n = host.nodes().find(x => x.id === s.on);if (!n) return {ok: false};
+    const b = s.base, sx = n.w / (b.w || 1), sy = n.h / (b.h || 1);
+    return {ok: true, t: `translate(${n.x} ${n.y}) scale(${sx} ${sy}) translate(${-b.x} ${-b.y})`, map: q => [n.x + (q[0] - b.x) * sx, n.y + (q[1] - b.y) * sy, q[2]]};
+  }
   function inkPath(s) {
     const p = s.pts, el = document.createElementNS(SVG, 'path');
     if (s.tool === 'highlighter') {
@@ -64,7 +71,7 @@
     if (!host || !host.camera) return;ensureLayers();
     inkLayer.replaceChildren();inkLayer.style.display = prefs.showInk ? '' : 'none';
     if (!MODES.has(host.mode())) return;
-    for (const s of host.ink()) { const el = inkPath(s);el.dataset.inkId = s.id;inkLayer.appendChild(el); }
+    for (const s of host.ink()) { const at = placement(s);if (!at.ok) continue;const el = inkPath(s);el.dataset.inkId = s.id;if (at.t) el.setAttribute('transform', at.t);inkLayer.appendChild(el); }
   }
 
   /* ---------- Hover: where the Pencil will touch ---------- */
@@ -100,7 +107,8 @@
     const tol = 12 / k();
     for (const s of host.ink()) {
       if (stroke.erase.has(s.id)) continue;
-      const pts = s.pts.map(q => ({x: q[0], y: q[1]})), pad = tol + (s.w || 2) / 2;
+      const at = placement(s);if (!at.ok) continue;
+      const pts = s.pts.map(at.map).map(q => ({x: q[0], y: q[1]})), pad = tol + (s.w || 2) / 2;
       if (pts.some((q, i) => (i ? segDist(p, pts[i - 1], q) : dist(p, q)) < pad)) { stroke.erase.add(s.id);inkLayer.querySelector(`[data-ink-id="${s.id}"]`)?.classList.add('ink-erasing'); }
     }
   }
@@ -170,11 +178,17 @@
   }
   function keepInk(s) {
     const r = window.ThinkItSketchShapes.classify(s.pts, {scale: k()});
-    if (r.type === 'tap' && s.tool === 'highlighter') { s.path.remove();return; }
+    if (r.type === 'tap' && s.tool === 'highlighter') { s.path.remove();return; }  // a pen tap is a dot; neither selects anything
     const step = Math.max(1, Math.floor(s.pts.length / 1500)), q = v => Math.round(v * 10) / 10;
     const pts = s.pts.filter((_, i) => i % step === 0 || i === s.pts.length - 1).map(p => [q(p.x), q(p.y), Math.round((p.p ?? 0.5) * 100) / 100]);
-    host.setInk(list => [...list, {id: uid(), tool: s.tool, c: s.color, w: q(s.width), pts}]);
+    const mark = {id: uid(), tool: s.tool, c: s.color, w: q(s.width), pts}, home = holder(r.box || window.ThinkItSketchShapes.bounds(s.pts));
+    if (home) Object.assign(mark, {on: home.id, base: {x: home.x, y: home.y, w: home.w, h: home.h}});
+    host.setInk(list => [...list, mark]);
     s.path.remove();
+  }
+  // The shape a mark was written inside (smaller than the shape, wholly within it), if any.
+  function holder(b) {
+    return host.nodes().reverse().find(n => b.x >= n.x - 4 && b.y >= n.y - 4 && b.x + b.w <= n.x + n.w + 4 && b.y + b.h <= n.y + n.h + 4 && b.w * b.h < 0.6 * n.w * n.h) || null;
   }
 
   /* ---------- Shapes: turning the stroke into the diagram ---------- */
@@ -205,6 +219,32 @@
     let far = 0, side = 0;for (const p of pts) { const d = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / L;if (Math.abs(d) > Math.abs(far)) far = d;side += Math.sign(d); }
     return Math.abs(far) > 0.25 * L && Math.abs(side) > pts.length * 0.6;
   }
+  /* Flowchart shapes finished with a second stroke, the way they are drawn on paper:
+     two side lines inside a box → subprocess; a curve across the top → database; a wave along the bottom → document. */
+  function addOn(r, s) {
+    if (host.mode() !== 'flow') return false;
+    const b = r.box, n = host.nodes().reverse().find(n => b.x >= n.x - 0.1 * n.w && b.x + b.w <= n.x + n.w * 1.1 && b.y >= n.y - 0.25 * n.h && b.y + b.h <= n.y + n.h * 1.25);
+    if (!n || !['process', 'subprocess', 'document', 'database', 'data'].includes(n.shape)) return false;
+    let kind = null;const cy = b.y + b.h / 2, wide = b.w > 0.72 * n.w && b.x < n.x + 0.18 * n.w && b.x + b.w > n.x + 0.82 * n.w;  // edge to edge, unlike writing
+    if ((r.type === 'line' || r.type === 'curve') && b.h > 0.55 * n.h && b.w < 0.25 * b.h && (b.x + b.w / 2 < n.x + 0.25 * n.w || b.x + b.w / 2 > n.x + 0.75 * n.w)) kind = 'subprocess';
+    else if (wide && cy < n.y + 0.35 * n.h && b.h < 0.6 * n.h && ['curve', 'ellipse', 'roundbox', 'line'].includes(r.type) && (r.type !== 'line' || b.h > 0.08 * n.h)) kind = 'database';
+    else if (wide && cy > n.y + 0.65 * n.h && b.h < 0.5 * n.h && b.h > 0.12 * n.h && (r.type === 'curve' || r.type === 'line') && waves(s.pts)) kind = 'document';
+    if (!kind) return false;
+    fade(s.path);
+    if (n.shape !== kind && host.setShape(n.id, kind)) host.toast(`Changed to ${NAME[kind] || kind}. Two-finger tap to undo.`);
+    return true;
+  }
+  function waves(pts) {
+    let turns = 0, dir = 0;const step = Math.max(1, Math.floor(pts.length / 24));
+    for (let i = step; i < pts.length; i += step) { const d = pts[i].y - pts[i - step].y;if (Math.abs(d) < 1) continue;const g = Math.sign(d);if (dir && g !== dir) turns++;dir = g; }
+    return turns >= 1;
+  }
+  function keepWriting(s) {
+    const q = v => Math.round(v * 10) / 10, home = holder(window.ThinkItSketchShapes.bounds(s.pts));
+    const pts = s.pts.map(p => [q(p.x), q(p.y), Math.round((p.p ?? 0.5) * 100) / 100]);
+    host.setInk(list => [...list, {id: uid(), tool: 'pen', c: prefs.pen, w: q(3.2 / k()), pts, on: home.id, base: {x: home.x, y: home.y, w: home.w, h: home.h}}]);
+    s.path.remove();once('writing', 'Writing inside a shape stays as your handwriting and moves with the shape. Tap the shape twice to type a name instead.');
+  }
   function act(s) {
     const r = window.ThinkItSketchShapes.classify(s.pts, {scale: k()}), tol = 18 / k();
     if (r.type === 'tap') {
@@ -221,22 +261,27 @@
     if ((r.type === 'line' || r.type === 'curve') && arrowhead(s.pts)) { fade(s.path);return; }
     if (r.type === 'scratch') {
       const b = r.box, inside = q => q.x >= b.x - 6 && q.x <= b.x + b.w + 6 && q.y >= b.y - 6 && q.y <= b.y + b.h + 6;
-      const nodes = host.nodes().filter(n => inside({x: n.x + n.w / 2, y: n.y + n.h / 2})).map(n => n.id);
+      // Only a scribble that covers a good part of a shape removes it (a zigzag letter written inside does not).
+      const nodes = host.nodes().filter(n => inside({x: n.x + n.w / 2, y: n.y + n.h / 2}) && b.w * b.h > 0.35 * n.w * n.h).map(n => n.id);
       const edges = nodes.length ? [] : host.edges().filter(e => { const m = e.points[Math.floor(e.points.length / 2)], a = e.points[Math.floor((e.points.length - 1) / 2)];return inside(m) || inside({x: (a.x + m.x) / 2, y: (a.y + m.y) / 2}); }).map(e => e.id);
       if (!nodes.length && !edges.length) { fade(s.path, true);hint('Scribble over a shape or connector to remove it. For ink, use the eraser.');return; }
       fade(s.path);host.remove({nodes, edges});
       return;
     }
+    if (addOn(r, s)) return;
+    // Writing inside a shape (strokes smaller than the shape, wholly within it) stays as handwriting on that shape.
+    if (r.type !== 'scratch' && holder(r.box)) { keepWriting(s);return; }
     if (r.type === 'line' || r.type === 'curve') {
       const a = nodeAt(r.from, tol), b = nodeAt(r.to, tol);
       if (a && b && a.id !== b.id) {
         fade(s.path);
         const id = host.connect(a.id, b.id, clearlyCurved(s.pts) && host.mode() === 'flow' ? {route: 'curve'} : null);
         if (!id) { hint('Those two are already connected.');return; }
-        if (host.mode() === 'flow' && host.shapeOf(a.id) === 'decision') { host.editEdge(id);once('decision', 'Write the answer on the connector, like "Yes" or "No".'); }
+        host.clear();
+        if (host.mode() === 'flow' && host.shapeOf(a.id) === 'decision') once('decision', 'Tap the connector twice to write its answer, like "Yes" or "No".');
         return;
       }
-      if (a && !b && dist(r.from, r.to) > 40 / k()) { fade(s.path);const id = host.grow(a.id, r.to);if (id) host.edit(id);return; }
+      if (a && !b && dist(r.from, r.to) > 40 / k()) { fade(s.path);if (host.grow(a.id, r.to)) host.clear();return; }
       fade(s.path, true);hint('Draw a line from one shape to another to connect them, or out of a shape to add the next one.');
       return;
     }
@@ -248,8 +293,8 @@
     if (over && over.o > 0.45) {
       fade(s.path);
       const kind = SHAPE[mode0][r.type] || SHAPE[mode0].box, was = over.n.shape;
-      if (kind === was) { host.select(over.n.id);return; }
-      if (host.setShape(over.n.id, kind)) { host.select(over.n.id);host.toast(`Changed to ${NAME[kind] || 'that shape'}. Two-finger tap to undo.`); }
+      if (kind === was) return;
+      if (host.setShape(over.n.id, kind)) host.toast(`Changed to ${NAME[kind] || 'that shape'}. Two-finger tap to undo.`);
       return;
     }
     const around = host.nodes().filter(n => n.x >= b.x - 4 && n.y >= b.y - 4 && n.x + n.w <= b.x + b.w + 4 && n.y + n.h <= b.y + b.h + 4);
@@ -259,8 +304,9 @@
     const w = Math.min(560, Math.max(r.type === 'diamond' ? 110 : 90, b.w)), h = Math.min(380, Math.max(r.type === 'diamond' ? 70 : 44, b.h));
     const snap = v => Math.round(v / 4) * 4, box = {x: snap(b.x + b.w / 2 - w / 2), y: snap(b.y + b.h / 2 - h / 2), w: snap(w), h: snap(h)};
     fade(s.path);
+    // Nothing is selected and no box opens, so drawing carries straight on. Write inside the shape, or tap it twice to type.
     const id = host.addShape(shape, box);
-    if (id) { host.edit(id);once('label', `Added a ${NAME[shape] || 'shape'}. Write its name with the Pencil in the box, or type.`); }
+    if (id) { host.clear();once('label', `Added a ${NAME[shape] || 'shape'}. Write its name inside it, or tap it twice to type one.`); }
   }
 
   /* ---------- Outline view: Pencil marks in the WBS column ---------- */
@@ -386,7 +432,7 @@
   }
   // A short guide: opens by itself the first time the Pencil touches ThinkIt, and from the ? button.
   let help = null;
-  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name in the box'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw a shape over another', 'changes its kind (words and connections stay)'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words'], ['Press and hold, then move', 'moves a shape; near a line\'s end, drags that end to another shape'], ['Selected: drag a round handle', 'resize, reconnect an end, or move a bend']]],
+  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name inside it, or tap it twice to type'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw a shape over another', 'changes its kind (words and connections stay)'], ['Add a stroke inside a box', 'two side lines: subprocess · a curve across the top: database · a wave along the bottom: document'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words'], ['Press and hold, then move', 'moves a shape; near a line\'s end, drags that end to another shape'], ['Selected: drag a round handle', 'resize, reconnect an end, or move a bend']]],
     ['Pen, Highlight, Erase', [['Pen and Highlight', 'write and mark over the diagram; saved with the page'], ['Erase', 'rub out ink'], ['Hide ink', 'shows the clean diagram']]],
     ['Outline, Swimlanes, Timeline', [['Outline (WBS column)', '→ indent · ← outdent · ^ insert · line across = delete'], ['Swimlanes', 'drag an activity into another person\'s lane'], ['Timeline', 'drag an event\'s dot along the line to change its date']]],
     ['Fingers', [['One finger', 'scrolls, zooms, selects and moves; it never draws'], ['Two-finger tap', 'undo'], ['Three-finger tap', 'redo']]]];
@@ -446,6 +492,8 @@
     const stylus = e => [...(e.changedTouches || [])].some(t => t.touchType === 'stylus');
     const noPencilScroll = (el, where) => el && el.addEventListener('touchstart', e => { if (enabled && stylus(e) && where(e.target)) e.preventDefault(); }, {passive: false});
     noPencilScroll(document.getElementById('t22OutlineScroll'), t => !t.closest('input,textarea,select,button,a'));
+    // On the canvas, a resting Pencil must never start Safari's text selection or its Copy / Look Up menu.
+    noPencilScroll(wrap, t => !t.closest('input,textarea,select,button,a,.pencil-bar,.pencil-help'));
     noPencilScroll(document.getElementById('sw1Panel'), t => !!t.closest('g.sw1-activity'));
     document.getElementById('sw1Panel')?.addEventListener('touchmove', e => { if (lane) e.preventDefault(); }, {passive: false});
     const panel = document.getElementById('sw1Panel');
@@ -460,6 +508,17 @@
 .pencil-help{position:absolute;left:14px;bottom:92px;z-index:7;width:min(430px,calc(100% - 28px));max-height:calc(100% - 110px);overflow:auto;background:var(--surface,#fff);border:1px solid var(--border,#d6d3cc);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:12px 14px 6px;font:13px/1.35 system-ui,-apple-system,sans-serif;color:var(--ink,#17201f)}
 .pencil-help[hidden]{display:none}.pencil-help header{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}.pencil-help header b{font-size:15px}.pencil-help header button{border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:inherit;padding:2px 6px}
 .pencil-help h4{margin:10px 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#0d7a6e}.pencil-help p{display:grid;grid-template-columns:44% 1fr;gap:10px;margin:0;padding:4px 0;border-top:1px solid var(--border,#eee)}.pencil-help p span{font-weight:600}.pencil-help p em{font-style:normal;color:var(--muted,#5d6a69)}
+#canvasWrap,#canvasWrap *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#canvasWrap textarea,#canvasWrap input,#canvasWrap [contenteditable=true]{-webkit-user-select:text;user-select:text}
+/* More room to draw: the rows above the canvas are slimmer, and page tabs, views and levels share one row. */
+.topbar{height:50px!important;min-height:50px!important}.brand-text small{display:none}.document-title-wrap{display:grid!important;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:1px;align-content:center}.document-title-wrap .document-title{grid-column:1/-1}#keepitProjectSync{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.di-ribbon{height:42px!important;min-height:42px!important;padding-top:4px!important;padding-bottom:4px!important}
+.di-ribbon-btn{flex-direction:row!important;min-height:32px!important;gap:5px!important;padding:2px 9px!important}
+#diCompactRow{display:flex;align-items:center;gap:8px;min-height:38px;border-bottom:1px solid var(--border);background:var(--surface2);overflow-x:auto;scrollbar-width:none;flex:none}
+#diCompactRow>*{border-bottom:0!important;background:transparent!important;min-height:36px!important;flex:none}
+#diCompactRow .page-tabs{flex:0 1 auto;min-width:120px;height:36px!important;padding-top:3px}
+#diCompactRow .t22-view-help{display:none}
+#diCompactRow .flow-focus-bar{margin-left:auto;padding:0 10px}
 .outline-ink{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:50}.outline-ink path{fill:none;stroke:#0d7a6e;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .pencil-bar{position:absolute;left:14px;bottom:44px;z-index:6;display:flex;align-items:center;gap:2px;padding:4px;border-radius:14px;border:1px solid var(--border,#d6d3cc);background:var(--surface,#fff);box-shadow:var(--shadow,0 2px 8px rgba(0,0,0,.12));font:600 12.5px/1 system-ui,-apple-system,sans-serif}
 .pencil-bar button{display:flex;align-items:center;gap:5px;height:34px;min-width:34px;padding:0 10px;border:0;border-radius:10px;background:transparent;color:var(--ink,#17201f);cursor:pointer;font:inherit}
@@ -475,10 +534,13 @@
 .pencil-bar.compact button{padding:0 8px}`;
     document.head.append(style);
     buildBar(wrap);
+    // One row for the diagram tabs, the Diagram / Outline / Swimlanes switch and the levels picker.
+    const tabs = document.getElementById('pageTabs'), views = document.getElementById('t22ViewBar'), levels = document.getElementById('flowFocusBar');
+    if (tabs && views && !document.getElementById('diCompactRow')) { const row = document.createElement('div');row.id = 'diCompactRow';tabs.before(row);row.append(tabs, views);if (levels) row.append(levels); }
     host.afterRender = paintInk;paintInk();
     // For prints and exports: the same ink with its look written on each mark (no page styles there).
     host.inkVisible = () => prefs.showInk;
-    host.inkElement = k => { const el = inkPath(k);el.removeAttribute('class');
+    host.inkElement = k => { const el = inkPath(k), at = placement(k);el.removeAttribute('class');if (at.t) el.setAttribute('transform', at.t);if (!at.ok) el.setAttribute('display', 'none');
       if (k.tool === 'highlighter') el.setAttribute('style', `fill:none;stroke:${k.c};stroke-width:${k.w};stroke-linecap:round;stroke-linejoin:round;opacity:.38;mix-blend-mode:multiply`);
       else el.setAttribute('style', `fill:${k.c};stroke:none`);
       return el; };
