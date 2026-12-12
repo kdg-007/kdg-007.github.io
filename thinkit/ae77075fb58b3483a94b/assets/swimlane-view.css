@@ -38,3 +38,23 @@ body.sw1-active .editor-toolbar,body.sw1-active #selectionToolbar{display:none!i
 @media print{.sw1-scroll{overflow:visible}.sw1-panel{height:auto}}
 
 .sw1-subprocess-bars{fill:none;stroke:var(--line-strong);stroke-width:1.2;pointer-events:none}
+
+/* One compact row of controls above the lanes; notes and warnings open as a small panel instead of taking the screen. */
+.sw1-header{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--surface);position:relative;flex:none}
+.sw1-header .sw1-info{padding:0;border:0;gap:8px;flex-wrap:nowrap}
+.sw1-header .sw1-info strong{font-size:14px}
+.sw1-header .sw1-stats{font-size:13px;white-space:nowrap}
+.sw1-header .sw3-view-tools,.sw1-header .sw1-scope-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0;margin:0;border:0;background:none;min-height:0}
+.sw1-header .sw3-view-tools label,.sw1-header .sw1-scope-bar label{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:650;color:var(--navy)}
+.sw1-header select{font-size:13px;height:32px;padding:0 26px 0 8px;min-width:0}
+.sw1-header button{font-size:13px;min-height:32px;height:32px;padding:0 10px;white-space:nowrap}
+.sw1-notes{order:9;margin-left:auto}
+.sw1-notes-summary{list-style:none;cursor:pointer;display:flex;align-items:center;height:32px;padding:0 12px;border-radius:16px;border:1px solid var(--border);font-size:13px;font-weight:650;color:var(--navy);white-space:nowrap;user-select:none}
+.sw1-notes-summary::-webkit-details-marker{display:none}
+.sw1-notes-summary.has-warning{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--border))}
+.sw1-notes-body{position:absolute;right:12px;top:calc(100% + 4px);z-index:30;width:min(560px,calc(100% - 24px));max-height:55vh;overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.16)}
+.sw1-notes-body .sw1-hint,.sw1-notes-body .sw1-warning{background:none;border:0;border-bottom:1px solid var(--border);padding:9px 14px;font-size:13.5px}
+.sw1-notes-body>:last-child{border-bottom:0}
+/* Activities can be dragged into another lane: the Pencil straight away, a finger after pressing and holding. */
+#sw1Panel g.sw1-activity{cursor:grab}
+#sw1Panel g.sw1-activity.sw1-holding{opacity:.85}

@@ -100,3 +100,4 @@ body.dock-open .spreads{margin-right:min(400px,44vw)}
 .ax-drag{position:absolute;top:-30px;transform:translateX(-50%);background:#0d4f5a;color:#fff;font:600 12px/1 system-ui,-apple-system,sans-serif;padding:5px 8px;border-radius:6px;white-space:nowrap;pointer-events:none;z-index:5}
 .ax-drag[hidden]{display:none}
 .ax-mark{touch-action:none}
+.ax-mark.ax-dragging{transform:scale(1.45);box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 25%,transparent)}

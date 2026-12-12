@@ -2971,7 +2971,7 @@ window.ThinkItSketchHost={canvas,camera,
  mode:()=>projectIsReady&&page&&!activeModal&&($('diStartScreen')?.hidden??true)?page.mode:null,
  view:()=>({...view}),worldPoint,isEditing:()=>!!editing,finishEdit:()=>finishEdit(true),
  nodes:()=>visibleNodes().map(n=>{const p=nodePos(n);return{id:n.id,shape:n.shape,parentId:n.parentId||null,responsible:n.flowActivity?.responsible??'',x:p.x,y:p.y,w:p.w,h:p.h};}),
- edges:()=>effectiveEdges().filter(e=>byId(e.from)&&byId(e.to)).map(e=>{const g=getEdgeGeom(e,byId(e.from),byId(e.to));return{id:e.id,from:e.from,to:e.to,kind:e.kind,heads:edgeHeads(e),points:g.points||[g.a,g.label,g.b]};}),
+ edges:()=>effectiveEdges().filter(e=>byId(e.from)&&byId(e.to)).map(e=>{const g=getEdgeGeom(e,byId(e.from),byId(e.to));return{id:e.id,from:e.from,to:e.to,kind:e.kind,route:e.route||null,heads:edgeHeads(e),points:g.points||[g.a,g.label,g.b]};}),
  addShape(shape,box){let id=null;transact(()=>{const n=addNode(shape,Math.round(box.x),Math.round(box.y));n.w=Math.round(box.w);n.h=Math.round(box.h);id=n.id;});return id;},
  connect(from,to,opt){if(!byId(from)||!byId(to)||from===to)return false;
   if(page.mode==='flow'){if(page.edges.some(e=>e.from===from&&e.to===to))return false;const e=edge(from,to,'flow',opt||{});transact(()=>{page.edges.push(e);});return e.id;}
