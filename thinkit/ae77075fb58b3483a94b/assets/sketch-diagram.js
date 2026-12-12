@@ -511,7 +511,7 @@
 #canvasWrap,#canvasWrap *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #canvasWrap textarea,#canvasWrap input,#canvasWrap [contenteditable=true]{-webkit-user-select:text;user-select:text}
 /* More room to draw: the rows above the canvas are slimmer, and page tabs, views and levels share one row. */
-.topbar{height:50px!important;min-height:50px!important}.brand-text small{display:none}#keepitProjectSync{display:none}
+.topbar{height:50px!important;min-height:50px!important}.brand-text small{display:none}.document-title-wrap{display:grid!important;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:1px;align-content:center}.document-title-wrap .document-title{grid-column:1/-1}#keepitProjectSync{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .di-ribbon{height:42px!important;min-height:42px!important;padding-top:4px!important;padding-bottom:4px!important}
 .di-ribbon-btn{flex-direction:row!important;min-height:32px!important;gap:5px!important;padding:2px 9px!important}
 #diCompactRow{display:flex;align-items:center;gap:8px;min-height:38px;border-bottom:1px solid var(--border);background:var(--surface2);overflow-x:auto;scrollbar-width:none;flex:none}
