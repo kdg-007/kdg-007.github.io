@@ -409,6 +409,12 @@
     document.head.append(style);
     buildBar(wrap);
     host.afterRender = paintInk;paintInk();
+    // For prints and exports: the same ink with its look written on each mark (no page styles there).
+    host.inkVisible = () => prefs.showInk;
+    host.inkElement = k => { const el = inkPath(k);el.removeAttribute('class');
+      if (k.tool === 'highlighter') el.setAttribute('style', `fill:none;stroke:${k.c};stroke-width:${k.w};stroke-linecap:round;stroke-linejoin:round;opacity:.38;mix-blend-mode:multiply`);
+      else el.setAttribute('style', `fill:${k.c};stroke:none`);
+      return el; };
     refreshBar();setInterval(refreshBar, 700);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);else start();

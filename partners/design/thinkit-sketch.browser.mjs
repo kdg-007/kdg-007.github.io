@@ -114,6 +114,14 @@ async function check(browser,engine){
   await touchTap(frame,2);assert.deepEqual((await model(frame)).ink,['pen','highlighter'],'undo brings ink back');
   await bar.locator('[data-act=ink]').click();assert.equal(await shell.locator('#inkLayer').evaluate(g=>getComputedStyle(g).display),'none','ink hidden');
   await bar.locator('[data-act=ink]').click();await bar.locator('[data-tool=shapes]').click();
+  // The ink goes into SVG / PNG exports and the print sheet, unless it is hidden.
+  const exportSvg=async()=>{await shell.locator('#diMenuTabs').getByText('File',{exact:true}).click();await shell.locator('#diMenuPopup').getByText('Export…').click();
+    const [d]=await Promise.all([page.waitForEvent('download'),shell.locator('[data-export=svg]').click()]);return readFileSync(await d.path(),'utf8');};
+  let svg=await exportSvg();assert.match(svg,/data-layer="pencil-ink"/,'ink in the SVG');assert.equal((svg.match(/data-layer="pencil-ink"[\s\S]*?<\/g>/)[0].match(/<path/g)||[]).length,2);
+  await shell.locator('#diMenuTabs').getByText('File',{exact:true}).click();await shell.locator('#diMenuPopup').getByText('Export…').click();
+  const [sheet]=await Promise.all([context.waitForEvent('page'),shell.locator('[data-export=pdf]').click()]);await sheet.waitForLoadState();
+  assert.match(await sheet.content(),/data-layer="pencil-ink"/,'ink on the print sheet');await sheet.close();
+  await bar.locator('[data-act=ink]').click();svg=await exportSvg();assert.doesNotMatch(svg,/pencil-ink/,'hidden ink stays out of exports');await bar.locator('[data-act=ink]').click();
   // Saved like any edit: it comes back after reopening.
   const saved=(await model(frame)).nodes.length;
   await frame.waitForFunction(()=>!/Unsaved/.test(document.body.textContent),null,{timeout:15000}).catch(()=>{});await page.waitForTimeout(1500);
