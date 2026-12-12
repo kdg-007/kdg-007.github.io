@@ -107,7 +107,7 @@
 
   // The editor's own handles (connector ends, bends, resize corners, ports) always work with the Pencil, and
   // pressing and holding still on a shape or connector picks it up, so things can be moved and reconnected.
-  const HANDLES = '[data-edge-handle],[data-resize],[data-collapse-node],[data-action],[data-anno-resize]';
+  const HANDLES = '[data-edge-handle],[data-resize],[data-anno-resize]';
   let forwarding = false;
   function handOver(target, e) {
     forwarding = true;
@@ -209,6 +209,8 @@
     const r = window.ThinkItSketchShapes.classify(s.pts, {scale: k()}), tol = 18 / k();
     if (r.type === 'tap') {
       s.path.remove();
+      // A tap on a shape's small buttons (add a child, collapse) presses them; a stroke starting there still draws.
+      const button = s.target.closest('[data-action],[data-collapse-node]');if (button) { handOver(button, s);return; }
       const n = nodeAt(r.at), now = Date.now();
       const twice = id => { const yes = lastTap && lastTap.id === id && now - lastTap.t < 450;lastTap = yes ? null : {id, t: now};return yes; };
       if (n) { if (twice(n.id)) host.edit(n.id);else host.select(n.id);return; }
@@ -238,8 +240,19 @@
       fade(s.path, true);hint('Draw a line from one shape to another to connect them, or out of a shape to add the next one.');
       return;
     }
-    // A closed shape. Around existing shapes it selects them; elsewhere it becomes a new shape.
-    const b = r.box, around = host.nodes().filter(n => n.x >= b.x - 4 && n.y >= b.y - 4 && n.x + n.w <= b.x + b.w + 4 && n.y + n.h <= b.y + b.h + 4);
+    // A closed shape. Drawn over an existing shape (about the same place and size) it changes that shape's kind;
+    // drawn well around shapes it selects them; elsewhere it becomes a new shape.
+    const b = r.box, mode0 = host.mode(), area = q => Math.max(0, q.w) * Math.max(0, q.h);
+    const overlap = n => { const x0 = Math.max(n.x, b.x), y0 = Math.max(n.y, b.y), x1 = Math.min(n.x + n.w, b.x + b.w), y1 = Math.min(n.y + n.h, b.y + b.h), i = area({w: x1 - x0, h: y1 - y0});return i / (area(n) + area(b) - i || 1); };
+    const over = host.nodes().map(n => ({n, o: overlap(n)})).sort((p, q) => q.o - p.o)[0];
+    if (over && over.o > 0.45) {
+      fade(s.path);
+      const kind = SHAPE[mode0][r.type] || SHAPE[mode0].box, was = over.n.shape;
+      if (kind === was) { host.select(over.n.id);return; }
+      if (host.setShape(over.n.id, kind)) { host.select(over.n.id);host.toast(`Changed to ${NAME[kind] || 'that shape'}. Two-finger tap to undo.`); }
+      return;
+    }
+    const around = host.nodes().filter(n => n.x >= b.x - 4 && n.y >= b.y - 4 && n.x + n.w <= b.x + b.w + 4 && n.y + n.h <= b.y + b.h + 4);
     if (around.length) { fade(s.path);host.clear();around.forEach((n, i) => host.select(n.id, i > 0));if (around.length > 1) host.toast(`${around.length} shapes selected. Move them with your finger.`);return; }
     const mode = host.mode();let shape = SHAPE[mode][r.type] || SHAPE[mode].box;
     if (mode === 'mind' && r.type === 'ellipse' && !host.nodes().some(n => n.shape === 'topic')) shape = 'topic';
@@ -373,7 +386,7 @@
   }
   // A short guide: opens by itself the first time the Pencil touches ThinkIt, and from the ? button.
   let help = null;
-  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name in the box'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words']]],
+  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name in the box'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw a shape over another', 'changes its kind (words and connections stay)'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words'], ['Press and hold, then move', 'moves a shape; near a line\'s end, drags that end to another shape'], ['Selected: drag a round handle', 'resize, reconnect an end, or move a bend']]],
     ['Pen, Highlight, Erase', [['Pen and Highlight', 'write and mark over the diagram; saved with the page'], ['Erase', 'rub out ink'], ['Hide ink', 'shows the clean diagram']]],
     ['Outline, Swimlanes, Timeline', [['Outline (WBS column)', '→ indent · ← outdent · ^ insert · line across = delete'], ['Swimlanes', 'drag an activity into another person\'s lane'], ['Timeline', 'drag an event\'s dot along the line to change its date']]],
     ['Fingers', [['One finger', 'scrolls, zooms, selects and moves; it never draws'], ['Two-finger tap', 'undo'], ['Three-finger tap', 'redo']]]];

@@ -44,6 +44,9 @@ const holdDrag=async(frame,page,from,to)=>{
   for(let i=1;i<=12;i++)svg.dispatchEvent(new PointerEvent('pointermove',{pointerType:'pen',pointerId:21,clientX:r.left+from.x+(to.x-from.x)*i/12,clientY:r.top+from.y+(to.y-from.y)*i/12,buttons:1,bubbles:true,cancelable:true}));
   svg.dispatchEvent(new PointerEvent('pointerup',{pointerType:'pen',pointerId:21,clientX:r.left+to.x,clientY:r.top+to.y,bubbles:true,cancelable:true}));},{from,to});};
 const screenOf=(frame,id)=>frame.evaluate(id=>{const h=window.ThinkItSketchHost,v=h.view(),n=h.nodes().find(n=>n.id===id);return{x:(n.x+n.w/2)*v.k+v.x,y:(n.y+n.h/2)*v.k+v.y,wx:n.x,wy:n.y};},id);
+// Like a real Pencil: the stroke starts on whatever is under it (a handle, a shape), not just the canvas.
+const inkOn=(frame,pts)=>frame.evaluate(pts=>{const svg=document.getElementById('diagramSvg'),r=svg.getBoundingClientRect(),t=document.elementFromPoint(r.left+pts[0].x,r.top+pts[0].y),o={pointerType:'pen',pointerId:23,isPrimary:true,bubbles:true,cancelable:true};
+ t.dispatchEvent(new PointerEvent('pointerdown',{...o,clientX:r.left+pts[0].x,clientY:r.top+pts[0].y,pressure:.5,buttons:1}));for(const p of pts.slice(1))svg.dispatchEvent(new PointerEvent('pointermove',{...o,clientX:r.left+p.x,clientY:r.top+p.y,buttons:1}));svg.dispatchEvent(new PointerEvent('pointerup',{...o,clientX:r.left+pts.at(-1).x,clientY:r.top+pts.at(-1).y}));},pts);
 const touchTap=(frame,n)=>frame.evaluate(n=>{const svg=document.getElementById('diagramSvg'),r=svg.getBoundingClientRect();
  for(let i=0;i<n;i++)svg.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',pointerId:40+i,clientX:r.left+600+i*30,clientY:r.top+500,bubbles:true,cancelable:true}));
  for(let i=0;i<n;i++)svg.dispatchEvent(new PointerEvent('pointerup',{pointerType:'touch',pointerId:40+i,clientX:r.left+600+i*30,clientY:r.top+500,bubbles:true,cancelable:true}));},n);
@@ -263,6 +266,62 @@ async function checkTimeline(browser){
   await tl.locator('.unit',{hasText:'Safety bicycle'}).getByText(scaled).waitFor();
  }finally{await context.close();}
 }
+
+// Everything made with the Pencil stays fully editable afterwards: with the Pencil, a finger or a mouse, and in Properties.
+async function checkEdits(browser){
+ const context=await browser.newContext({viewport:{width:1366,height:900},ignoreHTTPSErrors:true,serviceWorkers:'block'});
+ try{
+  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(origin+'/partners/connected/?connected-app=thinkit',{waitUntil:'domcontentloaded'});
+  const shell=page.frameLocator('iframe[title="ThinkIt diagramming and Mind Map workspace"]');
+  await shell.locator('#diStartCreate').click();await shell.locator('[data-project-mode=flow]').click();
+  await shell.getByRole('button',{name:'Create blank project',exact:true}).click();
+  const frame=page.frames().find(f=>f.url().includes('/thinkit/ae77075fb58b3483a94b/'));
+  await frame.waitForFunction(()=>window.ThinkItSketchHost?.mode()==='flow');
+  await frame.evaluate(()=>{Element.prototype.setPointerCapture=function(){};});
+  await page.waitForTimeout(1500);  // let the new project finish opening before drawing
+  const esc=async()=>{const a=shell.locator('textarea.editing-text');await a.waitFor();await a.press('Escape');};
+  const node=id=>frame.evaluate(id=>window.ThinkItSketchHost.nodes().find(n=>n.id===id),id);
+  await ink(frame,[box(120,120,180,80)]);await esc();
+  await ink(frame,[box(470,120,180,80)]);await esc();
+  let m=await model(frame);const [p1,p2]=m.nodes.slice(-2).map(n=>n.id);
+  await ink(frame,[line({x:300,y:160},{x:470,y:162})]);
+  // Drawing a diamond over a shape turns it into a decision; its connection stays.
+  await ink(frame,[diamond(210,160,190,100)]);
+  assert.equal((await node(p1)).shape,'decision','drawn over: now a decision');assert.ok((await model(frame)).edges.some(([f,t])=>f===p1&&t===p2),'connection kept');
+  // Properties: change the kind back with a menu.
+  await ink(frame,[[{x:210,y:160}]]);
+  await shell.locator('.shape-kind-select').selectOption('data');assert.equal((await node(p1)).shape,'data','changed in Properties');
+  await shell.locator('#nodeLayer').getByText('Input / Output').waitFor();
+  // Pencil: select, then drag a resize corner.
+  await ink(frame,[[{x:560,y:160}]]);
+  const corner=await frame.evaluate(id=>{const h=[...document.querySelectorAll(`[data-node-id="${id}"] [data-resize], [data-resize]`)].map(e=>e.getBoundingClientRect()).sort((a,b)=>(b.left+b.top)-(a.left+a.top))[0],r=document.getElementById('diagramSvg').getBoundingClientRect();return h?{x:h.left+h.width/2-r.left,y:h.top+h.height/2-r.top}:null;},p2);
+  assert.ok(corner,'resize handles shown on the selected shape');
+  const w0=(await node(p2)).w;await inkOn(frame,line(corner,{x:corner.x+60,y:corner.y+30}));
+  assert.ok((await node(p2)).w>w0+30,`resized with the Pencil (${w0} → ${(await node(p2)).w})`);
+  // Pencil: select the connector, then drag its end handle onto a new shape.
+  await ink(frame,[box(470,360,180,80)]);await esc();const p3=(await model(frame)).nodes.at(-1).id;
+  const edgeId=await frame.evaluate(({p1,p2})=>window.ThinkItSketchHost.edges().find(e=>e.from===p1&&e.to===p2).id,{p1,p2});
+  const mid=await frame.evaluate(id=>{const h=window.ThinkItSketchHost,v=h.view(),e=h.edges().find(e=>e.id===id),a=e.points[0],b=e.points.at(-1);return{x:(a.x+b.x)/2*v.k+v.x,y:(a.y+b.y)/2*v.k+v.y};},edgeId);
+  await ink(frame,[[mid]]);
+  const end=await frame.evaluate(()=>{const r=document.getElementById('diagramSvg').getBoundingClientRect(),h=[...document.querySelectorAll('[data-edge-handle="to"]')][0]?.getBoundingClientRect();return h?{x:h.left+h.width/2-r.left,y:h.top+h.height/2-r.top}:null;});
+  assert.ok(end,'the selected connector shows its end handles');
+  const t3=await screenOf(frame,p3);await inkOn(frame,line(end,{x:t3.x,y:t3.y}));
+  assert.equal((await frame.evaluate(id=>window.ThinkItSketchHost.edges().find(e=>e.id===id).to,edgeId)),p3,'end handle dragged to another shape');
+  // Properties: the connector's route can be changed (straight / curved / right-angled).
+  await shell.locator('#inspector select').filter({has:shell.locator('option',{hasText:'Curved'})}).first().selectOption({label:'Curved'});
+  assert.equal((await frame.evaluate(id=>window.ThinkItSketchHost.edges().find(e=>e.id===id).route,edgeId)),'curve');
+  // A mouse (or finger) drags a sketched shape like any other.
+  const c2=await screenOf(frame,p2),svgBox=await shell.locator('#diagramSvg').boundingBox(),x0=(await node(p2)).x;
+  await page.mouse.move(svgBox.x+c2.x,svgBox.y+c2.y);await page.mouse.down();await page.mouse.move(svgBox.x+c2.x+80,svgBox.y+c2.y+10,{steps:8});await page.mouse.up();
+  assert.ok((await node(p2)).x>x0+40,'moved with the mouse');
+  // Delete key removes a selected sketched shape; undo brings it back.
+  await ink(frame,[[{x:t3.x,y:t3.y}]]);await shell.locator('#diagramSvg').press('Delete').catch(()=>page.keyboard.press('Delete'));
+  assert.ok(!(await model(frame)).nodes.some(n=>n.id===p3),'deleted');await touchTap(frame,2);assert.ok((await model(frame)).nodes.some(n=>n.id===p3),'undo restores');
+  assert.deepEqual(errors,[],errors.join('\n'));
+ }finally{await context.close();}
+}
 const engines=process.env.STABILITY_CHROMIUM_ONLY?[['chromium',chromium]]:[['chromium',chromium],['webkit',webkit]];
-try{for(const [name,engine] of engines){const browser=await engine.launch({headless:true});try{await check(browser,name);await checkMind(browser);await checkTimeline(browser);console.log(`THINKIT_SKETCH_TO_DIAGRAM_${name.toUpperCase()}_PASS`);}finally{await browser.close();}}}
+try{for(const [name,engine] of engines){const browser=await engine.launch({headless:true});try{await check(browser,name);await checkMind(browser);await checkTimeline(browser);await checkEdits(browser);console.log(`THINKIT_SKETCH_TO_DIAGRAM_${name.toUpperCase()}_PASS`);}finally{await browser.close();}}}
 finally{server.close();rmSync(temp,{recursive:true,force:true});}
