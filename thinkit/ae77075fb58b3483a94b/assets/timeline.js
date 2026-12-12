@@ -492,7 +492,7 @@ addEventListener('resize', () => { if (Math.abs(innerWidth - lastW) > 2 || Math.
 const moves = [];let drag = null;
 function dateAt(stage, x, id) {
   const sc = stage._sc, events = stage._events || [], self = events.find(e => e.id === id);
-  if (sc?.t && model.scale !== 'even') { const t = sc.t(x), perPx = Math.abs(sc.t(x + 1) - t);return whenText(t, perPx < 1 / 12); }
+  if (sc?.t && model.scale !== 'even') { const t = sc.t(x), perPx = Math.abs(sc.t(x + 1) - t);return whenText(t, perPx < 1 / 36); }  // months only when each month spans a few points
   const marks = [...stage.querySelectorAll('.axis .ax-mark')].filter(m => m.dataset.id !== id).map(m => ({x: parseFloat(m.style.left), e: events.find(v => v.id === m.dataset.id)})).filter(m => m.e?.when.ok).sort((a, b) => a.x - b.x);
   const after = marks.findIndex(m => m.x > x), prev = after < 0 ? marks.at(-1) : marks[after - 1], next = after < 0 ? null : marks[after];
   if (!prev && !next) return self?.whenText || '';
@@ -501,15 +501,27 @@ function dateAt(stage, x, id) {
   const a = prev.e.when.start, b = next.e.when.start, fine = b - a < 2;
   return whenText(fine ? (a + b) / 2 : Math.round((a + b) / 2), fine);
 }
-document.addEventListener('pointerdown', ev => {
-  const mark = ev.target.closest?.('#spreads .axis .ax-mark');if (!mark || ev.pointerType !== 'pen') return;
+// The Pencil drags a dot straight away; a finger first presses and holds on it.
+let hold = null;
+function startDrag(ev, mark) {
   const e = model.events.find(x => x.id === mark.dataset.id);if (!e) return;
-  ev.preventDefault();try { mark.setPointerCapture(ev.pointerId); } catch {}
   const stage = mark.closest('.stage'), axis = stage.querySelector('.axis');
-  const tip = document.createElement('span');tip.className = 'ax-drag';axis.append(tip);
+  const tip = document.createElement('span');tip.className = 'ax-drag';tip.hidden = true;axis.append(tip);
   drag = {id: ev.pointerId, mark, e, stage, axis, tip, x0: ev.clientX, left: parseFloat(mark.style.left), moved: false, when: ''};
+  mark.classList.add('ax-dragging');
+}
+document.addEventListener('pointerdown', ev => {
+  const mark = ev.target.closest?.('#spreads .axis .ax-mark');if (!mark) return;
+  if (ev.pointerType === 'touch') { clearTimeout(hold?.timer);const at = {pointerId: ev.pointerId, clientX: ev.clientX};hold = {id: ev.pointerId, x: ev.clientX, y: ev.clientY, timer: setTimeout(() => { hold = null;startDrag(at, mark); }, 400)};return; }
+  if (ev.pointerType !== 'pen') return;
+  ev.preventDefault();try { mark.setPointerCapture(ev.pointerId); } catch {}
+  startDrag(ev, mark);
 }, true);
+// Safari would otherwise scroll the page under a moving Pencil (or a held finger) and cancel the drag.
+document.addEventListener('touchstart', ev => { if ([...ev.changedTouches].some(t => t.touchType === 'stylus') && ev.target.closest?.('.ax-mark')) ev.preventDefault(); }, {passive: false});
+document.addEventListener('touchmove', ev => { if (drag) ev.preventDefault(); }, {passive: false});
 document.addEventListener('pointermove', ev => {
+  if (hold && ev.pointerId === hold.id && Math.hypot(ev.clientX - hold.x, ev.clientY - hold.y) > 8) { clearTimeout(hold.timer);hold = null; }
   if (!drag || ev.pointerId !== drag.id) return;ev.preventDefault();
   const w = drag.axis.clientWidth, x = Math.max(8, Math.min(w - 8, drag.left + ev.clientX - drag.x0));
   if (Math.abs(ev.clientX - drag.x0) > 5) drag.moved = true;
@@ -517,8 +529,9 @@ document.addEventListener('pointermove', ev => {
   drag.tip.style.left = x + 'px';drag.tip.textContent = drag.when;drag.tip.hidden = !drag.moved;
 }, true);
 const endDrag = ev => {
+  if (hold && ev.pointerId === hold.id) { clearTimeout(hold.timer);hold = null; }
   if (!drag || ev.pointerId !== drag.id) return;
-  const d = drag;drag = null;d.tip.remove();
+  const d = drag;drag = null;d.tip.remove();d.mark.classList.remove('ax-dragging');
   if (ev.type === 'pointercancel' || !d.moved || !d.when || d.when === d.e.when) { d.mark.style.left = d.left + 'px';return; }
   moves.push({id: d.e.id, when: d.e.when});
   notice(`Moved “${d.e.title || 'event'}” to ${d.when}. Two-finger tap to undo.`);

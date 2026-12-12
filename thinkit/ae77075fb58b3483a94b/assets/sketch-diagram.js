@@ -105,14 +105,39 @@
     }
   }
 
+  // The editor's own handles (connector ends, bends, resize corners, ports) always work with the Pencil, and
+  // pressing and holding still on a shape or connector picks it up, so things can be moved and reconnected.
+  const HANDLES = '[data-edge-handle],[data-resize],[data-anno-resize]';
+  let forwarding = false;
+  function handOver(target, e) {
+    forwarding = true;
+    try { target.dispatchEvent(new PointerEvent('pointerdown', {pointerId: e.id, pointerType: 'pen', isPrimary: true, clientX: e.cx, clientY: e.cy, button: 0, buttons: 1, pressure: 0.5, bubbles: true, cancelable: true, composed: true})); }
+    finally { forwarding = false; }
+  }
+  function pickUp() {
+    const s = stroke;if (!s) return;
+    stroke = null;s.path?.remove();
+    const edgeEl = s.target.closest('[data-edge-id]'), nodeEl = s.target.closest('[data-node-id],[data-annotation-id]');
+    if (nodeEl) { handOver(s.target, s);return; }
+    if (edgeEl) {
+      host.selectEdge(edgeEl.dataset.edgeId);
+      // Held near a connector's end: that end comes along, to be dropped on another shape.
+      const near = [...host.canvas.querySelectorAll('[data-edge-handle]')].map(h => { const b = h.getBoundingClientRect();return {h, d: Math.hypot(b.left + b.width / 2 - s.cx, b.top + b.height / 2 - s.cy)}; }).sort((a, b) => a.d - b.d)[0];
+      if (near && near.d < 36) handOver(near.h, s);
+      else once('handles', 'Connector selected. Drag a round handle at either end onto another shape, or the middle handle to move its bend.');
+    }
+  }
   function down(e) {
+    if (forwarding) return;
     if (!enabled || e.pointerType !== 'pen' || !live() || e.button > 0) return;
+    if (e.target.closest(HANDLES)) { if (host.isEditing()) host.finishEdit();return; }
     e.preventDefault();e.stopImmediatePropagation();settleHelp();firstUse();
     if (host.isEditing()) host.finishEdit();
     hideHover();ensureLayers();
     try { host.canvas.setPointerCapture(e.pointerId); } catch {}
     const tool = prefs.tool, first = {...host.worldPoint(e), p: e.pressure || 0.5};
-    stroke = {id: e.pointerId, tool, pts: [first], t0: e.timeStamp};
+    stroke = {id: e.pointerId, tool, pts: [first], t0: e.timeStamp, cx: e.clientX, cy: e.clientY, sx: e.clientX, sy: e.clientY, target: e.target};
+    if (tool === 'shapes' && e.target.closest('[data-node-id],[data-edge-id],[data-annotation-id]')) stroke.hold = setTimeout(pickUp, 330);
     if (tool === 'eraser') { stroke.erase = new Set();showHover(first);eraseAt(first);return; }
     const path = document.createElementNS(SVG, 'path');
     if (tool === 'pen' || tool === 'highlighter') {
@@ -125,7 +150,8 @@
   }
   function move(e) {
     if (stroke && e.pointerId === stroke.id) {
-      e.preventDefault();e.stopImmediatePropagation();const pts = pointsOf(e);stroke.pts.push(...pts);
+      e.preventDefault();e.stopImmediatePropagation();const pts = pointsOf(e);stroke.pts.push(...pts);stroke.cx = e.clientX;stroke.cy = e.clientY;
+      if (stroke.hold && Math.hypot(e.clientX - stroke.sx, e.clientY - stroke.sy) > 6) { clearTimeout(stroke.hold);stroke.hold = null; }
       if (stroke.tool === 'eraser') { showHover(pts.at(-1));pts.forEach(eraseAt); } else paint();
       return;
     }
@@ -134,7 +160,7 @@
   function up(e) {
     if (!stroke || e.pointerId !== stroke.id) { if (e.pointerType === 'pen') hideHover();return; }
     e.preventDefault();e.stopImmediatePropagation();
-    const s = stroke;stroke = null;
+    const s = stroke;stroke = null;clearTimeout(s.hold);
     if (e.type === 'pointercancel') { s.path?.remove();paintInk();return; }
     try {
       if (s.tool === 'eraser') { hideHover();if (s.erase.size) host.setInk(list => list.filter(x => !s.erase.has(x.id)));else hint('The eraser removes pen and highlighter ink. To remove a shape, scribble over it in Shapes.');return; }
@@ -172,10 +198,19 @@
     return false;
   }
 
+  // Only a line that really bows (a quarter of its length or more) becomes a curved connector; a wobbly straight
+  // line keeps ThinkIt's normal straight / right-angled route.
+  function clearlyCurved(pts) {
+    const a = pts[0], b = pts.at(-1), L = dist(a, b);if (L < 1) return false;
+    let far = 0, side = 0;for (const p of pts) { const d = ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / L;if (Math.abs(d) > Math.abs(far)) far = d;side += Math.sign(d); }
+    return Math.abs(far) > 0.25 * L && Math.abs(side) > pts.length * 0.6;
+  }
   function act(s) {
     const r = window.ThinkItSketchShapes.classify(s.pts, {scale: k()}), tol = 18 / k();
     if (r.type === 'tap') {
       s.path.remove();
+      // A tap on a shape's small buttons (add a child, collapse) presses them; a stroke starting there still draws.
+      const button = s.target.closest('[data-action],[data-collapse-node]');if (button) { handOver(button, s);return; }
       const n = nodeAt(r.at), now = Date.now();
       const twice = id => { const yes = lastTap && lastTap.id === id && now - lastTap.t < 450;lastTap = yes ? null : {id, t: now};return yes; };
       if (n) { if (twice(n.id)) host.edit(n.id);else host.select(n.id);return; }
@@ -196,7 +231,7 @@
       const a = nodeAt(r.from, tol), b = nodeAt(r.to, tol);
       if (a && b && a.id !== b.id) {
         fade(s.path);
-        const id = host.connect(a.id, b.id, r.type === 'curve' && host.mode() === 'flow' ? {route: 'curve'} : null);
+        const id = host.connect(a.id, b.id, clearlyCurved(s.pts) && host.mode() === 'flow' ? {route: 'curve'} : null);
         if (!id) { hint('Those two are already connected.');return; }
         if (host.mode() === 'flow' && host.shapeOf(a.id) === 'decision') { host.editEdge(id);once('decision', 'Write the answer on the connector, like "Yes" or "No".'); }
         return;
@@ -205,8 +240,19 @@
       fade(s.path, true);hint('Draw a line from one shape to another to connect them, or out of a shape to add the next one.');
       return;
     }
-    // A closed shape. Around existing shapes it selects them; elsewhere it becomes a new shape.
-    const b = r.box, around = host.nodes().filter(n => n.x >= b.x - 4 && n.y >= b.y - 4 && n.x + n.w <= b.x + b.w + 4 && n.y + n.h <= b.y + b.h + 4);
+    // A closed shape. Drawn over an existing shape (about the same place and size) it changes that shape's kind;
+    // drawn well around shapes it selects them; elsewhere it becomes a new shape.
+    const b = r.box, mode0 = host.mode(), area = q => Math.max(0, q.w) * Math.max(0, q.h);
+    const overlap = n => { const x0 = Math.max(n.x, b.x), y0 = Math.max(n.y, b.y), x1 = Math.min(n.x + n.w, b.x + b.w), y1 = Math.min(n.y + n.h, b.y + b.h), i = area({w: x1 - x0, h: y1 - y0});return i / (area(n) + area(b) - i || 1); };
+    const over = host.nodes().map(n => ({n, o: overlap(n)})).sort((p, q) => q.o - p.o)[0];
+    if (over && over.o > 0.45) {
+      fade(s.path);
+      const kind = SHAPE[mode0][r.type] || SHAPE[mode0].box, was = over.n.shape;
+      if (kind === was) { host.select(over.n.id);return; }
+      if (host.setShape(over.n.id, kind)) { host.select(over.n.id);host.toast(`Changed to ${NAME[kind] || 'that shape'}. Two-finger tap to undo.`); }
+      return;
+    }
+    const around = host.nodes().filter(n => n.x >= b.x - 4 && n.y >= b.y - 4 && n.x + n.w <= b.x + b.w + 4 && n.y + n.h <= b.y + b.h + 4);
     if (around.length) { fade(s.path);host.clear();around.forEach((n, i) => host.select(n.id, i > 0));if (around.length > 1) host.toast(`${around.length} shapes selected. Move them with your finger.`);return; }
     const mode = host.mode();let shape = SHAPE[mode][r.type] || SHAPE[mode].box;
     if (mode === 'mind' && r.type === 'ellipse' && !host.nodes().some(n => n.shape === 'topic')) shape = 'topic';
@@ -268,16 +314,29 @@
   /* ---------- Swimlanes: drag an activity into another lane with the Pencil ---------- */
   let lane = null;
   const laneAt = (x, y) => [...document.querySelectorAll('#sw1Panel rect[data-sw1-lane]')].find(r => { const b = r.getBoundingClientRect();return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; }) || null;
-  function laneDown(e) {
-    const g = e.target.closest?.('#sw1Panel g.sw1-activity[data-sw1-id]');
-    if (!enabled || e.pointerType !== 'pen' || !g || !host.swimlaneActive()) return;
-    e.preventDefault();e.stopImmediatePropagation();
-    try { g.setPointerCapture(e.pointerId); } catch {}
+  // The Pencil drags straight away; a finger first presses and holds (so a quick finger swipe still scrolls).
+  let laneHold = null;
+  function laneStart(e, g) {
     const m = g.ownerSVGElement.getScreenCTM();
-    lane = {id: e.pointerId, g, node: g.dataset.sw1Id, x: e.clientX, y: e.clientY, scale: m ? m.a : 1, from: laneAt(e.clientX, e.clientY), moved: false};
+    lane = {id: e.pointerId, g, node: g.dataset.sw1Id, x: e.clientX, y: e.clientY, scale: m ? m.a : 1, from: laneAt(e.clientX, e.clientY), moved: false, touch: e.pointerType === 'touch'};
     g.classList.add('sw1-dragging');once('lanes', 'Drag an activity into another lane to change who is responsible.');
   }
+  function laneDown(e) {
+    const g = e.target.closest?.('#sw1Panel g.sw1-activity[data-sw1-id]');
+    if (!g || !host.swimlaneActive() || host.mode() !== 'flow') return;
+    if (e.pointerType === 'touch') {
+      clearTimeout(laneHold?.timer);
+      const at = {pointerId: e.pointerId, pointerType: 'touch', clientX: e.clientX, clientY: e.clientY};
+      laneHold = {id: e.pointerId, x: e.clientX, y: e.clientY, g, timer: setTimeout(() => { if (!laneHold) return;g.classList.add('sw1-holding');laneStart(at, g);laneHold = null; }, 420)};
+      return;
+    }
+    if (e.pointerType !== 'pen' || !enabled) return;
+    e.preventDefault();e.stopImmediatePropagation();
+    try { g.setPointerCapture(e.pointerId); } catch {}
+    laneStart(e, g);
+  }
   function laneMove(e) {
+    if (laneHold && e.pointerId === laneHold.id && Math.hypot(e.clientX - laneHold.x, e.clientY - laneHold.y) > 8) { clearTimeout(laneHold.timer);laneHold = null; }
     if (!lane || e.pointerId !== lane.id) return;
     e.preventDefault();e.stopImmediatePropagation();
     const dx = e.clientX - lane.x, dy = e.clientY - lane.y;if (Math.hypot(dx, dy) > 6) lane.moved = true;
@@ -286,9 +345,10 @@
     if (over && over !== lane.from) over.classList.add('sw1-drop');
   }
   function laneUp(e) {
+    if (laneHold && e.pointerId === laneHold.id) { clearTimeout(laneHold.timer);laneHold = null; }
     if (!lane || e.pointerId !== lane.id) return;
     e.preventDefault();e.stopImmediatePropagation();
-    const d = lane;lane = null;d.g.removeAttribute('transform');d.g.classList.remove('sw1-dragging');
+    const d = lane;lane = null;d.g.removeAttribute('transform');d.g.classList.remove('sw1-dragging', 'sw1-holding');
     document.querySelectorAll('#sw1Panel .sw1-drop').forEach(r => r.classList.remove('sw1-drop'));
     if (e.type === 'pointercancel' || !d.moved) return;
     const to = laneAt(e.clientX, e.clientY);
@@ -326,7 +386,7 @@
   }
   // A short guide: opens by itself the first time the Pencil touches ThinkIt, and from the ? button.
   let help = null;
-  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name in the box'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words']]],
+  const HELP = [['Shapes', [['Draw a box, circle or diamond', 'it becomes that shape; write its name in the box'], ['Draw a line between two shapes', 'they connect; out into space adds the next shape'], ['Draw a small V at a line\'s end', 'adds an arrowhead'], ['Scribble over something', 'removes it'], ['Draw a shape over another', 'changes its kind (words and connections stay)'], ['Draw around shapes', 'selects them'], ['Tap · tap twice', 'select · edit the words'], ['Press and hold, then move', 'moves a shape; near a line\'s end, drags that end to another shape'], ['Selected: drag a round handle', 'resize, reconnect an end, or move a bend']]],
     ['Pen, Highlight, Erase', [['Pen and Highlight', 'write and mark over the diagram; saved with the page'], ['Erase', 'rub out ink'], ['Hide ink', 'shows the clean diagram']]],
     ['Outline, Swimlanes, Timeline', [['Outline (WBS column)', '→ indent · ← outdent · ^ insert · line across = delete'], ['Swimlanes', 'drag an activity into another person\'s lane'], ['Timeline', 'drag an event\'s dot along the line to change its date']]],
     ['Fingers', [['One finger', 'scrolls, zooms, selects and moves; it never draws'], ['Two-finger tap', 'undo'], ['Three-finger tap', 'redo']]]];
@@ -381,6 +441,13 @@
       scroll.addEventListener('pointerup', outlineUp, true);scroll.addEventListener('pointercancel', outlineUp, true);
       for (const [t, fn] of [['pointerdown', touchDown], ['pointermove', touchMove], ['pointerup', touchUp], ['pointercancel', touchUp]]) scroll.addEventListener(t, fn, true);
     }
+    // Safari scrolls a panel when the Pencil moves across it, which cancels a drag or a mark. Stop that for the
+    // Pencil only where it is drawing or dragging; a finger still scrolls (and a held finger drag stops scrolling).
+    const stylus = e => [...(e.changedTouches || [])].some(t => t.touchType === 'stylus');
+    const noPencilScroll = (el, where) => el && el.addEventListener('touchstart', e => { if (enabled && stylus(e) && where(e.target)) e.preventDefault(); }, {passive: false});
+    noPencilScroll(document.getElementById('t22OutlineScroll'), t => !t.closest('input,textarea,select,button,a'));
+    noPencilScroll(document.getElementById('sw1Panel'), t => !!t.closest('g.sw1-activity'));
+    document.getElementById('sw1Panel')?.addEventListener('touchmove', e => { if (lane) e.preventDefault(); }, {passive: false});
     const panel = document.getElementById('sw1Panel');
     if (panel) for (const [t, fn] of [['pointerdown', laneDown], ['pointermove', laneMove], ['pointerup', laneUp], ['pointercancel', laneUp], ['pointerdown', touchDown], ['pointermove', touchMove], ['pointerup', touchUp], ['pointercancel', touchUp]]) panel.addEventListener(t, fn, true);
     const style = document.createElement('style');

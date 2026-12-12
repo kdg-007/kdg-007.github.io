@@ -289,13 +289,16 @@
     const scrollLeft = previous ? previous.scrollLeft : 0;
     const scrollTop = previous ? previous.scrollTop : 0;
     host.replaceChildren();
-    const info = el('div', 'sw1-info', undefined, host);
-    el('strong', '', 'Responsibility swimlanes · diagram read-only', info);
-    const stats = model.visibleCount + ' visible activities · ' + model.lanes.length + ' lanes · ' +
+    // One compact row of controls; the explanations and warnings fold away under "Notes" so the lanes get the room.
+    const header = el('div', 'sw1-header', undefined, host);
+    const info = el('div', 'sw1-info', undefined, header);
+    el('strong', '', 'Swimlanes', info);
+    const stats = model.visibleCount + ' activities · ' + model.lanes.length + ' lanes · ' + model.handoffs + ' cross-lane';
+    const statsEl = el('span', 'sw1-stats', stats, info);
+    statsEl.title = model.visibleCount + ' visible activities · ' + model.lanes.length + ' lanes · ' +
       model.links.length + ' graphical links · ' + model.handoffs + ' cross-lane connections';
-    el('span', 'sw1-stats', stats, info);
     if(['onGroupMode','onReview','onUndo','onRedo'].some(key=>typeof options[key]==='function')){
-      const tools=el('div','sw3-view-tools',undefined,host);
+      const tools=el('div','sw3-view-tools',undefined,header);
       if(typeof options.onGroupMode==='function'){
         const wrap=el('label','','Group by',tools);
         const select=el('select','sw3-group-select',undefined,wrap);
@@ -306,11 +309,11 @@
         select.addEventListener('change',()=>options.onGroupMode(select.value));
       }
       if(typeof options.onReview==='function'){
-        const review=el('button','sw3-review-toggle',options.reviewOpen?'Close category review':'Review responsibility categories',tools);
-        review.type='button';review.addEventListener('click',()=>options.onReview(!options.reviewOpen));
+        const review=el('button','sw3-review-toggle',options.reviewOpen?'Close review':'Review roles',tools);
+        review.type='button';review.setAttribute('aria-label',options.reviewOpen?'Close category review':'Review responsibility categories');review.addEventListener('click',()=>options.onReview(!options.reviewOpen));
       }
-      const exportBtn=el('button','sw4-export-svg','Export current view · SVG',tools);
-      exportBtn.type='button';
+      const exportBtn=el('button','sw4-export-svg','Export SVG',tools);
+      exportBtn.type='button';exportBtn.setAttribute('aria-label','Export current view · SVG');
       exportBtn.disabled=model.visibleCount===0;
       exportBtn.title='Download this visible swimlane scope as a standalone vector image';
       exportBtn.addEventListener('click',()=>{
@@ -324,13 +327,13 @@
         }
       });
       if(typeof options.onUndo==='function'){
-        const undo=el('button','sw3-undo','Undo last edit',tools);
-        undo.type='button';undo.disabled=!options.canUndo;
+        const undo=el('button','sw3-undo','Undo',tools);
+        undo.type='button';undo.setAttribute('aria-label','Undo last edit');undo.disabled=!options.canUndo;
         undo.addEventListener('click',()=>options.onUndo());
       }
       if(typeof options.onRedo==='function'){
-        const redo=el('button','sw3-redo','Redo last edit',tools);
-        redo.type='button';redo.disabled=!options.canRedo;
+        const redo=el('button','sw3-redo','Redo',tools);
+        redo.type='button';redo.setAttribute('aria-label','Redo last edit');redo.disabled=!options.canRedo;
         redo.addEventListener('click',()=>options.onRedo());
       }
     }
@@ -339,7 +342,12 @@
       review.setAttribute('aria-label','Responsibility category review');
       options.renderReview(review);
     }
-    const hint = el('p', 'sw1-hint', model.disclaimer+' SVG export captures the currently visible swimlane scope as a vector snapshot. Physical paper-scale Print Layout remains available only in Diagram view.', host);
+    const warnings = (model.unassignedCount || 0) + (model.groupMode === 'categories' && model.unclassifiedCount ? 1 : 0) + (model.projectedCount ? 1 : 0) + (model.dense ? 1 : 0);
+    const notes = el('details', 'sw1-notes', undefined, header);
+    const summary = el('summary', 'sw1-notes-summary' + (warnings ? ' has-warning' : ''), model.unassignedCount ? '⚠ ' + model.unassignedCount + ' without a person' : warnings ? '⚠ Notes' : 'ⓘ Notes', notes);
+    summary.title = 'How to read this view';
+    const notesBody = el('div', 'sw1-notes-body', undefined, notes);
+    const hint = el('p', 'sw1-hint', model.disclaimer+' SVG export captures the currently visible swimlane scope as a vector snapshot. Physical paper-scale Print Layout remains available only in Diagram view.', notesBody);
     hint.setAttribute('role', 'note');
     if (model.visibleCount === 0) {
       el('p', 'sw1-empty', 'No visible activities in this Flowchart scope.', host);
@@ -347,24 +355,24 @@
     }
     if(model.groupMode==='categories'&&model.unclassifiedCount){
       el('p','sw1-warning',model.unclassifiedCount+
-        ' visible activities have no reviewed category. Their original responsibilities are preserved; no assignment is inferred.',host);
+        ' visible activities have no reviewed category. Their original responsibilities are preserved; no assignment is inferred.',notesBody);
     }
     if (model.unassignedCount > 0) {
       el('p', 'sw1-warning', model.unassignedCount +
-        ' activity/activities lack a responsible stakeholder. Assign responsibilities in the existing Properties panel; no responsibility is inferred.', host);
+        ' activity/activities lack a responsible stakeholder. Assign one in Properties, or drag the activity into a lane (Pencil, or press and hold with a finger). No responsibility is inferred.', notesBody);
     }
     if (model.projectedCount) {
       el('p', 'sw1-warning', model.projectedCount +
-        ' connection(s) use collapsed subprocess proxies. Displayed lane ownership may differ from the hidden activity owner; expand the subprocess to inspect actual responsibilities.', host);
+        ' connection(s) use collapsed subprocess proxies. Displayed lane ownership may differ from the hidden activity owner; expand the subprocess to inspect actual responsibilities.', notesBody);
     }
     if (model.dense) el('p', 'sw1-warning',
-      'Large process view ('+model.visibleCount+' activities; '+model.width+' × '+model.height+' px). Focus on a subprocess for legibility. Scrolling remains available; no records are hidden or rearranged.', host);
+      'Large process view ('+model.visibleCount+' activities; '+model.width+' × '+model.height+' px). Focus on a subprocess for legibility. Scrolling remains available; no records are hidden or rearranged.', notesBody);
     if ((typeof options.onFocus === 'function' && (model.focusOptions.length || model.focusId)) || typeof options.onDepth === 'function') {
-      const bar=el('div','sw1-scope-bar',undefined,host);
+      const bar=el('div','sw1-scope-bar',undefined,header);
       if (typeof options.onDepth === 'function') {
         const label=el('label','','Detail',bar);
         const select=el('select','sw1-depth-select',undefined,label);
-        for(const [value,text] of [['next','One WBS level'],['all','All levels (may be crowded)']]){
+        for(const [value,text] of [['next','One level'],['all','All levels']]){
           const opt=el('option','',text,select);opt.value=value;
         }
         select.value=model.depthMode;
@@ -373,7 +381,7 @@
       if (typeof options.onFocus === 'function' && (model.focusOptions.length || model.focusId)) {
       const label=el('label','', 'Scope',bar);
       const select=el('select','sw1-focus-select',undefined,label);
-      const prompt=el('option','','Focus on a subprocess…',select);
+      const prompt=el('option','','Focus on…',select);
       prompt.value=''; prompt.disabled=true; prompt.selected=true;
       for (const entry of model.focusOptions) {
         const opt=el('option','', entry.label+' ('+entry.count+' direct activities)',select);

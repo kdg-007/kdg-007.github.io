@@ -202,3 +202,9 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 - Outline view: in the WBS column, → indents, ← outdents, ^ between rows inserts a row (name box ready for handwriting), a line across a row deletes it. Swimlanes: drag an activity into another lane to change its responsible person. Timeline: drag an event's dot along the line; a live label shows the new date (to scale: where it lands; evenly spaced: between its new neighbours); two-finger tap undoes the move.
 - A short guide opens the first time the Pencil touches ThinkIt and from the ? button; drawing again puts it away.
 - Pen and highlighter ink is included in SVG and PNG exports and the print sheet (the sheet grows to hold it); hidden ink stays out.
+
+## ThinkIt Pencil fixes after first iPad use (Dec 2026)
+- The Pencil no longer always draws: the editor's handles (connector ends, bend, resize) work with it, and pressing and holding still on a shape picks it up to move; held near a connector's end, that end can be dropped on another shape. Sketched connectors keep the normal right-angled route unless clearly bowed.
+- Safari scrolled the Swimlanes, Outline and Timeline panels under a moving Pencil, cancelling drags and marks (simulated tests never scroll). Pencil touches there now don't scroll (fingers still do), and a finger can drag after pressing and holding.
+- Swimlanes: one compact row of controls; notes and warnings fold under a Notes button so the lanes get the screen.
+- Editable after creation: a shape's kind can be changed in Properties (Shape menu) or by drawing the new shape over it with the Pencil (words, size and connections stay); resize corners, connector end and bend handles work with the Pencil; taps on a shape's small buttons press them while strokes starting there still draw. A browser test covers each edit.
