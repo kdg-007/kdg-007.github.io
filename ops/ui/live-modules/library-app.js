@@ -122,7 +122,7 @@ function Qi({ workspace: e, getLibrary: t, getReadLibrary: readLibrary=t, getTar
       N(P);
     }, p.append(z), z;
   }, h = document.createElement("iframe");
-  h.title = "LiveIt journal workspace", h.src = "/partners/liveit/thinkit/connected-w18e-c15396/index.html?v=trip-sync-1", h.style.cssText = "border:0;flex:1;width:100%;min-height:0", p.append(d, m, f), s.append(p, h), document.body.append(s);
+  h.title = "LiveIt journal workspace", h.src = "/partners/liveit/thinkit/connected-w18e-c15396/index.html?v=calendars-1", h.style.cssText = "border:0;flex:1;width:100%;min-height:0", p.append(d, m, f), s.append(p, h), document.body.append(s);
   mountLiveItKeepItLinks({ frame: h, getLibrary: readLibrary, getTarget: i, openItem: openKeepItItem, isNote: ue,prepareOffline:prepareOfflineItem });
   let b = Hi({ frame: h, getLibrary: t, getTarget: i, canSync: r }), y = null, I = null, C = false, l = null, c = () => {
     let O = h.contentWindow?.liveItOwnedAccess?.getScope();
