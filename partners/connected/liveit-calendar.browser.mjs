@@ -401,7 +401,11 @@ try{
   console.log('TRAVELIT_AUTOMATIC_WORKSPACE_AND_LIVEIT_PERSONAL_SPAN_'+engine.name().toUpperCase()+'_PASS');
 
   // FundIt: one workspace in KeepIt / FundIt follows you to a new device, and edits flow back.
+  assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
   await a.page.goto(connectedPath('fundit'));await b.page.goto(connectedPath('fundit'));
+  // WebKit reports a still-loading TravelIt file preview (a blob address) as blocked when the page is left; nothing else is ignored.
+  const aborted=m=>/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} due to access control checks\.$/.test(m);
+  for(const list of [a.errors,b.errors])for(let i=list.length-1;i>=0;i--)if(aborted(list[i]))list.splice(i,1);
   const fundState=page=>page.evaluate(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state||null);
   const fund=a.page.frameLocator('iframe[title="FundIt money workspace"]');
   await fund.getByRole('button',{name:'Start FundIt'}).click();
@@ -414,6 +418,7 @@ try{
   assert.ok((await fundState(b.page)).journals.some(j=>j.memo==='Second device lunch'));
   await a.page.bringToFront();
   await a.page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state?.journals?.some(j=>j.memo==='Second device lunch'),null,{timeout:60000,polling:1000}).catch(async e=>{console.error('FUNDIT_SYNC_STATE',await a.page.evaluate(()=>localStorage.getItem('keepit-app-file-binding-v1:fundit')),await b.page.evaluate(()=>localStorage.getItem('keepit-app-file-binding-v1:fundit')));throw e;});
+  for(const list of [a.errors,b.errors])for(let i=list.length-1;i>=0;i--)if(aborted(list[i]))list.splice(i,1);
   console.log('FUNDIT_WORKSPACE_FOLLOWS_TO_SECOND_DEVICE_AND_BACK_'+engine.name().toUpperCase()+'_PASS');
 
   assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
