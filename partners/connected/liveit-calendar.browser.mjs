@@ -403,8 +403,9 @@ try{
   // FundIt: one workspace in KeepIt / FundIt follows you to a new device, and edits flow back.
   assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
   await a.page.goto(connectedPath('fundit'));await b.page.goto(connectedPath('fundit'));
-  // WebKit reports a still-loading TravelIt file preview (a blob address) as blocked when the page is left; nothing else is ignored.
-  const aborted=m=>/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} due to access control checks\.$/.test(m);
+  // Leaving TravelIt cuts off its in-flight loads (file previews, KeepIt notes); WebKit reports each as
+  // "… due to access control checks." Errors before leaving were checked above; FundIt itself makes no requests.
+  const aborted=m=>/ due to access control checks\.$/.test(m);
   for(const list of [a.errors,b.errors])for(let i=list.length-1;i>=0;i--)if(aborted(list[i]))list.splice(i,1);
   const fundState=page=>page.evaluate(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state||null);
   const fund=a.page.frameLocator('iframe[title="FundIt money workspace"]');
