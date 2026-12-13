@@ -415,7 +415,8 @@ try{
   await b.page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state?.accounts?.some(x=>x.name==='Shared bank'),null,{timeout:45000});
   const fundB=b.page.frameLocator('iframe[title="FundIt money workspace"]');
   await fundB.getByRole('button',{name:'Add expense'}).click();await fundB.locator('#sheet-form [name="amount"]').fill('250');await fundB.locator('#sheet-form [name="memo"]').fill('Second device lunch');await fundB.locator('#sheet-form [data-submit]').click();
-  assert.ok((await fundState(b.page)).journals.some(j=>j.memo==='Second device lunch'));
+  await b.page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state?.journals?.some(j=>j.memo==='Second device lunch'),null,{timeout:30000});
+  await fundB.locator('#sheet[open]').waitFor({state:'detached'}).catch(()=>{});
   await a.page.bringToFront();
   await a.page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state?.journals?.some(j=>j.memo==='Second device lunch'),null,{timeout:60000,polling:1000}).catch(async e=>{console.error('FUNDIT_SYNC_STATE',await a.page.evaluate(()=>localStorage.getItem('keepit-app-file-binding-v1:fundit')),await b.page.evaluate(()=>localStorage.getItem('keepit-app-file-binding-v1:fundit')));throw e;});
   for(const list of [a.errors,b.errors])for(let i=list.length-1;i>=0;i--)if(aborted(list[i]))list.splice(i,1);
