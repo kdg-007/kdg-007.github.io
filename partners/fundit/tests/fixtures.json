@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "synthetic": true,
+  "currency": "PHP",
+  "minor_unit": 2,
+  "cases": [
+    {"id":"payday_basic","available_minor":4000000,"requirements":[{"name":"Rent","minor":1500000},{"name":"Loan","minor":1000000},{"name":"Food","minor":600000},{"name":"Utilities","minor":300000}],"expected_unallocated_minor":600000},
+    {"id":"shortfall","available_minor":4000000,"required_minor":4300000,"expected_shortfall_minor":300000},
+    {"id":"monthly_cap","target_minor":600000,"previous_funding_minor":600000,"expected_remaining_minor":0},
+    {"id":"rounding","package_minor":3592200,"transfer_minor":3600000,"expected_rounding_minor":7800},
+    {"id":"statement","opening_minor":1000000,"purchases_minor":200000,"installments_minor":100000,"interest_minor":30000,"fees_minor":5000,"payments_minor":400000,"credits_minor":10000,"expected_closing_minor":925000},
+    {"id":"unknown_frequency","amount_minor":350000,"frequency":null,"expected_status":"unresolved"}
+  ]
+}

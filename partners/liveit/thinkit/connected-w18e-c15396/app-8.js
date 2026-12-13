@@ -202,7 +202,9 @@
   }
   function taskList() { return allScoped().filter(x=>x.type==='task'||x.type==='reminder'); }
   function taskSaving(rec){return pendingTaskMutations.has(rec.workspace+':'+rec.id);}
-  function eventsOn(iso) { return [...[...W12.listEvents(data.records,iso,'work'),...W12.listEvents(data.records,iso,'personal')], ...D.listForDay(projections,iso,ui.scope)]; }
+  function eventsOn(iso) { return [...[...W12.listEvents(data.records,iso,'work'),...W12.listEvents(data.records,iso,'personal')], ...D.listForDay(projections,iso,ui.scope), ...externalOn(iso)]; }
+  // Events from connected Outlook / Microsoft 365 / Google calendars (calendar-accounts.mjs): shown, not stored here.
+  function externalOn(iso){try{return window.LiveItCalendarAccounts?.listForDay(iso,ui.scope)||[];}catch{return [];}}
   function activityOn(iso) { return allScoped().filter(x=>['note','quote','journal'].includes(x.type) && (x.type==='journal' ? (x.occurredOn || x.date) : x.date)===iso); }
   function dayCount(iso) { return eventsOn(iso).length + activityOn(iso).length + taskList().filter(x=>x.dueDate===iso).length; }
   function tag(name){return `<span class="category-label">${esc(name)}</span>`;}
@@ -252,14 +254,14 @@
   function feedCard(x, description='') {
     const isTask=x.type==='task'||x.type==='reminder';
     const dueState=isTask?(W12.validDate(x.dueDate)?'scheduled':x.dueDate?'invalid':'undated'):null;
-    const label=x.source==='travelit'?'TravelIt · read-only':x.type==='event'?'Planned event':x.type==='journal'?'Recorded activity':x.type==='task'?(dueState==='scheduled'?'Due task':'Task'):x.type==='reminder'?'Reminder':'Captured '+x.type;
+    const label=x.source==='external'?`${x.accountLabel}${x.calendarName?' · '+x.calendarName:''}`:x.source==='travelit'?'TravelIt · read-only':x.type==='event'?'Planned event':x.type==='journal'?'Recorded activity':x.type==='task'?(dueState==='scheduled'?'Due task':'Task'):x.type==='reminder'?'Reminder':'Captured '+x.type;
     const metaDate=x.type==='journal'?x.occurredOn||x.date:isTask&&dueState==='scheduled'?x.dueDate:x.date;
     const displayMeta=isTask&&dueState!=='scheduled'?(dueState==='invalid'?'Due date needs review':'No due date'):dateShort(metaDate);
     const displayClock=x.allDay?'':x.type==='reminder'&&dueState==='scheduled'?(x.remindAt||''):x.type==='task'?'':x.time;
-    return `<article class="feed-card" data-record-id="${esc(x.id)}">
+    return `<article class="feed-card${x.source==='external'?' external':''}" data-record-id="${esc(x.id)}"${x.source==='external'?` style="--mark:${esc(x.color)}"`:''}>
        <div class="feed-symbol ${esc(x.type)}" aria-hidden="true">${icons[x.type]||'✎'}</div>
-       <div class="feed-main"><div class="feed-meta"><span class="type-tag">${esc(label)}</span><span>${x.source==='travelit'&&x.allDay?esc(dateShort(x.origin.startDate))+' – '+esc(dateShort(C.dayAdd(x.origin.endDateExclusive,-1))):esc(displayMeta)}${displayClock?' · '+esc(displayClock):''}${x.endDate&&x.endDate!==x.date?' – '+esc(dateShort(x.endDate)):''}${x.endTime&&!x.allDay?' → '+esc(x.endTime):''}${x.allDay?' · All day':''}${x.type==='event'?' · '+esc(scopes[x.workspace]):''}${x.repeat==='yearly'?' · Repeats yearly':''}${x.source==='travelit'?' · '+esc(x.timezone):''}</span>${x.complete?'<span class="type-tag inbox-tag">Completed</span>':''}${x.archived?'<span class="type-tag">Archived · restore from details</span>':''}</div>
-       <button type="button" class="text-link feed-title ${x.type==='quote'?'italic':''}" data-action="${x.source==='travelit'?'travel-detail':'detail'}" data-id="${esc(x.id)}" style="text-align:left;display:block">${esc(x.body)}</button>
+       <div class="feed-main"><div class="feed-meta"><span class="type-tag">${esc(label)}</span><span>${x.source==='travelit'&&x.allDay?esc(dateShort(x.origin.startDate))+' – '+esc(dateShort(C.dayAdd(x.origin.endDateExclusive,-1))):esc(displayMeta)}${displayClock?' · '+esc(displayClock):''}${x.endDate&&x.endDate!==x.date?' – '+esc(dateShort(x.endDate)):''}${x.endTime&&!x.allDay?' → '+esc(x.endTime):''}${x.allDay?' · All day':''}${x.type==='event'&&x.source!=='external'?' · '+esc(scopes[x.workspace]):''}${x.repeat==='yearly'?' · Repeats yearly':''}${x.source==='travelit'?' · '+esc(x.timezone):''}</span>${x.complete?'<span class="type-tag inbox-tag">Completed</span>':''}${x.archived?'<span class="type-tag">Archived · restore from details</span>':''}</div>
+       <button type="button" class="text-link feed-title ${x.type==='quote'?'italic':''}" data-action="${x.source==='travelit'?'travel-detail':x.source==='external'?'external-detail':'detail'}" data-id="${esc(x.id)}" style="text-align:left;display:block">${esc(x.body)}</button>
        ${x.categories.map(tag).join('')}${description?`<div class="feed-desc">${esc(description)}</div>`:''}</div>
        ${isTask?`<label class="feed-actions"><input type="checkbox" data-action="task-toggle" data-id="${esc(x.id)}" ${x.complete?'checked':''} ${taskSaving(x)?'disabled aria-busy="true"':''} aria-label="${taskSaving(x)?'Saving task change for':x.complete?'Mark incomplete':'Complete'} ${esc(x.body)}"/>${taskSaving(x)?'<span class="task-save-status" role="status">Saving…</span>':''}</label>`:''}
      </article>`;
@@ -346,13 +348,13 @@
     const count=dayCount(iso);
     const list=eventsOn(iso).slice(0,2);
     return `<button type="button" data-action="calendar-day" data-date="${iso}" class="calendar-cell ${iso===ui.selected?'selected':''} ${iso.slice(0,7)!==ui.selected.slice(0,7)?'other':''}" aria-label="${esc(C.dateLabel(iso))}, ${count} entries">
-      <span class="calendar-daynum">${ui.calendarMode==='week'?new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'}).format(new Date(iso+'T12:00:00Z'))+' ':''}${Number(iso.slice(8))}</span>${list.map(x=>`<span class="calendar-mark">▣ ${esc(x.body.slice(0,23))}</span>`).join('')}${count>list.length?`<span class="calendar-mark">+ ${count-list.length} more</span>`:''}</button>`;
+      <span class="calendar-daynum">${ui.calendarMode==='week'?new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'}).format(new Date(iso+'T12:00:00Z'))+' ':''}${Number(iso.slice(8))}</span>${list.map(x=>x.source==='external'?`<span class="calendar-mark external" style="--mark:${esc(x.color)}">● ${esc(x.body.slice(0,23))}</span>`:`<span class="calendar-mark">▣ ${esc(x.body.slice(0,23))}</span>`).join('')}${count>list.length?`<span class="calendar-mark">+ ${count-list.length} more</span>`:''}</button>`;
   }
   function calendar() {
     const mode=ui.calendarMode;
     const dates=mode==='week'?Array.from({length:7},(_,i)=>C.dayAdd(weekStart(ui.selected),i)) : monthGrid(ui.selected);
     const tabs=['day','week','month'].map(s=>`<button data-action="calendar-mode" data-mode="${s}" class="${mode===s?'active':''}" aria-pressed="${mode===s}">${s[0].toUpperCase()+s.slice(1)}</button>`).join('');
-    return `<div class="row-between" style="flex-wrap:wrap"><div class="calendar-view-controls">${tabs}</div><button class="button secondary" data-action="capture" data-type="event">+ Add event</button></div>
+    return `<div class="row-between" style="flex-wrap:wrap"><div class="calendar-view-controls">${tabs}</div><div class="row" style="gap:8px"><button class="button secondary" data-action="calendar-accounts">Calendars…</button><button class="button secondary" data-action="capture" data-type="event">+ Add event</button></div></div>
       ${mode==='day'?today():`<div class="${mode==='week'?'calendar-week':'calendar-grid'}" style="margin-top:17px">
       ${mode==='month'?`<div class="calendar-weekdays" aria-label="Days of the week" style="grid-column:1 / -1;display:grid;grid-template-columns:subgrid;gap:inherit">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(day=>`<div class="calendar-wd">${day}</div>`).join('')}</div>`:''}
       ${dates.map(calendarCell).join('')}</div>
@@ -465,7 +467,7 @@
     const overdue=taskList().filter(x=>!x.complete&&x.dueDate&&x.dueDate<ui.selected).sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
     return {ahead,recent,memories,overdue};
   }
-  function dailyInsightRows(rows){return rows.map(x=>`<div class="small-record"><button type="button" data-action="${x.source==='travelit'?'travel-detail':'detail'}" data-id="${esc(x.id)}">${esc(x.body)}</button><div class="small-sub">${esc(dateShort(x.displayDate||x.dueDate||x.date))} · ${esc(x.source==='travelit'?'TravelIt (read-only)':x.type==='event'?'Planned':x.type==='task'?'Task due':x.type==='reminder'?'Reminder':'Captured')}</div></div>`).join('');}
+  function dailyInsightRows(rows){return rows.map(x=>`<div class="small-record"><button type="button" data-action="${x.source==='travelit'?'travel-detail':x.source==='external'?'external-detail':'detail'}" data-id="${esc(x.id)}">${esc(x.body)}</button><div class="small-sub">${esc(dateShort(x.displayDate||x.dueDate||x.date))} · ${esc(x.source==='travelit'?'TravelIt (read-only)':x.type==='event'?'Planned':x.type==='task'?'Task due':x.type==='reminder'?'Reminder':'Captured')}</div></div>`).join('');}
   function compactDailyPanels(){
     const {ahead,memories,overdue}=dailyInsights();
     const context=W12.dayContext(ui.selected,todayDate);
@@ -482,8 +484,8 @@
     return `<aside class="rightbar" id="liveit-right-panel" aria-label="Look ahead and recent records"><section class="right-section"><h2 class="section-label">${esc(context.aheadLabel)}</h2><div class="range-selector">${[7,14,30].map(n=>`<button data-action="range" data-days="${n}" class="${ui.range===n?'active':''}" aria-pressed="${ui.range===n}">${n} days</button>`).join('')}</div>
       ${rangeEntries.length?dailyInsightRows(rangeEntries):'<p class="muted small">Nothing upcoming in this range.</p>'}</section>
       ${overdue.length?`<section class="right-section" aria-label="Overdue tasks and reminders"><h2 class="section-label">${esc(context.overdueLabel)} · ${overdue.length}</h2>${dailyInsightRows(overdue.slice(0,3))}${overdue.length>3?'<button type="button" class="text-link" data-action="nav" data-view="tasks">See all in Tasks</button>':''}</section>`:''}
-      <section class="right-section"><h2 class="section-label">Recent captures</h2>${recent.map(x=>`<div class="small-record"><button data-action="${x.source==='travelit'?'travel-detail':'detail'}" data-id="${esc(x.id)}">${esc(x.body)}</button><div class="small-sub">${esc(x.type)} · ${esc(dateShort(x.date))}</div></div>`).join('')||'<p class="muted small">No captures.</p>'}</section>
-      <section class="right-section"><h2 class="section-label">On this day</h2>${ui.scope==='work'?'<div class="notice">Hidden in Work by default to protect personal memories.</div>':historic.length?historic.map(x=>`<div class="small-record"><button data-action="${x.source==='travelit'?'travel-detail':'detail'}" data-id="${esc(x.id)}">${esc(x.body)}</button><div class="small-sub">${esc(dateShort(x.occurredOn||x.date))} · ${esc((x.occurredOn||x.date).slice(0,4))}</div></div>`).join(''):'<div class="notice">Older memories appear here when recorded.</div>'}</section>
+      <section class="right-section"><h2 class="section-label">Recent captures</h2>${recent.map(x=>`<div class="small-record"><button data-action="${x.source==='travelit'?'travel-detail':x.source==='external'?'external-detail':'detail'}" data-id="${esc(x.id)}">${esc(x.body)}</button><div class="small-sub">${esc(x.type)} · ${esc(dateShort(x.date))}</div></div>`).join('')||'<p class="muted small">No captures.</p>'}</section>
+      <section class="right-section"><h2 class="section-label">On this day</h2>${ui.scope==='work'?'<div class="notice">Hidden in Work by default to protect personal memories.</div>':historic.length?historic.map(x=>`<div class="small-record"><button data-action="${x.source==='travelit'?'travel-detail':x.source==='external'?'external-detail':'detail'}" data-id="${esc(x.id)}">${esc(x.body)}</button><div class="small-sub">${esc(dateShort(x.occurredOn||x.date))} · ${esc((x.occurredOn||x.date).slice(0,4))}</div></div>`).join(''):'<div class="notice">Older memories appear here when recorded.</div>'}</section>
       ${backupProtectionPanel()}
       <section class="right-section" aria-label="Application integration status"><h2 class="section-label">App connections</h2>
         <div class="notice" role="status"><strong>KeepIt · Separate note owner</strong><p>Tasks and journal entries save through your connected KeepIt library. The sync status above shows whether the workspace has reached KeepIt. Native notes use the KeepIt toolbar.</p>
@@ -1013,6 +1015,8 @@
     if(action==='calendar-keep-both'){void keepBothCalendar(el.dataset.id);return;}
     if(action==='detail') {const r=data.records.find(x=>x.id===el.dataset.id&&x.type==='event');if(r&&r.workspace!==ui.scope)void changeScope(r.workspace).then(()=>{if(ui.scope===r.workspace)openDetail(el.dataset.id);});else openDetail(el.dataset.id);return;}
     if(action==='travel-detail') {openTravelDetail(el.dataset.id);return;}
+    if(action==='external-detail') {window.LiveItCalendarAccounts?.openDetail(el.dataset.id);return;}
+    if(action==='calendar-accounts') {if(window.LiveItCalendarAccounts)window.LiveItCalendarAccounts.openAccounts();else notify('Calendars are still loading. Try again in a moment.');return;}
     if(action==='detail-close') {details.close();ui.detail=null;return;}
     if(action==='edit') {const rec=allScoped({includeArchived:true}).find(x=>x.id===el.dataset.id);if(!rec)return;details.close();openCapture('',rec.type,{editing:rec});return;}
     if(action==='move-record') {beginWorkspaceMove(el.dataset.id,el.dataset.destination);return;}
@@ -1562,6 +1566,21 @@
     async conflict(id,saved,target){await enqueueMutation(next=>{const row=next.records.find(r=>r.id===id);if(row?._calendarSync?.target===target)row._calendarSync.conflict=saved;},{calendarImport:true,skipUnchanged:true});paintCalendarStatus();}
   };
   window.liveItCalendarAccess=Object.freeze(calendarAccess);
+  // For calendar-accounts.mjs: redraw when outside calendars change, import calendar files as LiveIt events
+  // (through the normal save queue, so they sync like any event), and list LiveIt events for export.
+  window.addEventListener('liveit-external-change',()=>{try{if(ready&&!composer.open&&!details.open)render();}catch{}});
+  window.LiveItNotify=text=>notify(text);
+  window.LiveItCalendarEvents=workspace=>data.records.filter(r=>r.type==='event'&&!r.archived&&r.workspace===workspace).map(r=>({...r}));
+  window.LiveItCalendarImport=async(events,workspace)=>{
+    if(!scopes[workspace])throw Error('Choose Personal or Work.');
+    if(composer.open||details.open)throw Error('Close the editor first.');
+    const key=(ws,body,date,time,end)=>[ws,C.normalize(body),date,time,end].join('|'),have=new Set(data.records.filter(r=>r.type==='event').map(r=>key(r.workspace,r.body,r.date,r.time||'12:00',r.endDate||r.date)));
+    const fresh=events.filter(e=>!have.has(key(workspace,e.body,e.date,e.allDay?'12:00':(e.time||'12:00'),e.endDate||e.date)));
+    if(!fresh.length)return 0;
+    await enqueueMutation(next=>{for(const e of fresh){const allDay=!!e.allDay,time=allDay?'12:00':(e.time||'12:00'),endDate=e.endDate&&e.endDate>=e.date?e.endDate:e.date,endTime=allDay?'':(e.endTime&&!(endDate===e.date&&e.endTime<=time)?e.endTime:'');
+      C.create(next,{workspace,body:e.body,type:'event',categories:['Imported'],keepItLinks:[],date:e.date,time,dueDate:'',remindAt:'',occurredOn:'',endDate,endTime,allDay,repeat:e.repeat==='yearly'?'yearly':'none',opId:C.uid()});}});
+    render();window.dispatchEvent(new Event('liveit-calendar-change'));return fresh.length;
+  };
 
   async function captureKeepItLiveIt(){
     await ready;

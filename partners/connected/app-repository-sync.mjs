@@ -1,11 +1,12 @@
-import {APP_FOLDERS,createAppRepository,hashText,newFileKey,travelWorkspaceKey,findTravelWorkspace,projectFileKey,liveWorkspaceKey,findLiveWorkspace} from './app-repository-store.mjs?v=liveit-auto-1';
+import {APP_FOLDERS,createAppRepository,hashText,newFileKey,travelWorkspaceKey,findTravelWorkspace,projectFileKey,liveWorkspaceKey,findLiveWorkspace,fundWorkspaceKey,findFundWorkspace} from './app-repository-store.mjs?v=fundit-1';
 import {mountTravelCalendar} from './travel-calendar.mjs?v=1';
 import {createSyncBindings} from './app-sync-bindings.mjs?v=1';
 
 const FRAMES={
  thinkit:'/thinkit/ae77075fb58b3483a94b/index.html',
  liveit:'/partners/liveit/thinkit/connected-w18e-c15396/index.html',
- travelit:'/partners/travelit/thinkit/afda98f5ced9406d0fe5/index.html'
+ travelit:'/partners/travelit/thinkit/afda98f5ced9406d0fe5/index.html',
+ fundit:'/partners/fundit/app/index.html'
 };
 const request=req=>new Promise((resolve,reject)=>{req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
 let cache;
@@ -196,10 +197,10 @@ export function mountAppRepository({getLibrary}){
     }else{status.textContent='This project has another saved version in KeepIt. Open ThinkIt files to review it.';return;}
    }else{binding={scope:cloud.scope,key,revision:'root',digest:'',identity:current.identity};saveBinding(binding);}
   }
-  if(!newFile&&!binding&&['travelit','liveit'].includes(app)){
+  if(!newFile&&!binding&&['travelit','liveit','fundit'].includes(app)){
    if(quiet&&Date.now()-lastRead<15000)return;
    lastRead=Date.now();
-   const found=app==='liveit'?await findLiveWorkspace(cloud.repo,cloud.scope):await findTravelWorkspace(cloud.repo);
+   const found=app==='liveit'?await findLiveWorkspace(cloud.repo,cloud.scope):app==='fundit'?await findFundWorkspace(cloud.repo,cloud.scope):await findTravelWorkspace(cloud.repo);
    if(found.state==='ready'){
     const digest=await hashText(current.payload);
     if(current.empty){if(await openCopy(found.version,cloud.scope,cloud.isCurrent,{background:true}))adapter()?.syncStatus?.(contentLabel+' opened from KeepIt.');return;}
@@ -221,7 +222,7 @@ export function mountAppRepository({getLibrary}){
     return;
    }
    if(current.empty){adapter()?.syncStatus?.('No saved '+folder+' workspace found in KeepIt.');return;}
-   const key=app==='liveit'?liveWorkspaceKey(cloud.scope):travelWorkspaceKey(cloud.scope);
+   const key=app==='liveit'?liveWorkspaceKey(cloud.scope):app==='fundit'?fundWorkspaceKey(cloud.scope):travelWorkspaceKey(cloud.scope);
    if(!cloud.isCurrent())return;
    binding={scope:cloud.scope,key,revision:'root',digest:'',identity:current.identity};
    saveBinding(binding);
@@ -382,6 +383,7 @@ export function mountAppRepository({getLibrary}){
  window.addEventListener('connected-workspace-ready',observeSaves);
  const watchFrame=new MutationObserver(observeSaves);watchFrame.observe(document.body,{childList:true,subtree:true});
  if(app==='travelit')document.addEventListener('travelit-workspace-change',()=>{if(task)void task.then(resume);else resume();});
+ if(app==='fundit')document.addEventListener('fundit-workspace-change',()=>{if(task)void task.then(resume);else resume();});
  observeSaves();auto();
  setInterval(auto,15000);
 }

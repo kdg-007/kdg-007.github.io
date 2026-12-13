@@ -6,7 +6,8 @@
   {id:'liveit',label:'LiveIt',help:'Today, tasks and journal'},
   {id:'keepit',label:'KeepIt',help:'Notes, files and photos'},
   {id:'thinkit',label:'ThinkIt',help:'Mind maps and diagrams'},
-  {id:'travelit',label:'TravelIt',help:'Trips and activities'}
+  {id:'travelit',label:'TravelIt',help:'Trips and activities'},
+  {id:'fundit',label:'FundIt',help:'Money, bills and pay plans'}
  ]);
  // No app selector means the LiveIt dashboard, never a KeepIt library landing page.
  // KeepIt itself remains available only through the explicit app launcher.
@@ -40,7 +41,7 @@
   link.append(small);list.append(link);
  }
  // Note tools live in the shared Apps menu, not on top of the LiveIt canvas.
- if(current!=='keepit'){
+ if(current!=='keepit'&&current!=='fundit'){
   const toolsButton=document.createElement('button');
   toolsButton.id='connected-note-tools-toggle';
   toolsButton.type='button';
@@ -121,9 +122,11 @@
   }
   const host=current==='thinkit'
     ?document.getElementById('thinkit-host-panel')
-    :document.querySelector('section[aria-label="'+(current==='liveit'?'LiveIt':'TravelIt')+' connected workspace"]');
+    :document.querySelector('section[aria-label="'+({liveit:'LiveIt',fundit:'FundIt'}[current]||'TravelIt')+' connected workspace"]');
   const header=host?.querySelector(':scope > header');
   if(!header)return false;
+  // FundIt has no KeepIt note tools: just the shared bar.
+  if(current==='fundit'){header.remove();mountShellBar(host);return true;}
   const oldReturn=[...header.querySelectorAll('button')].find(button=>button.textContent.trim()==='Return to KeepIt');
   oldReturn?.remove();
   const drawer=document.createElement('details');

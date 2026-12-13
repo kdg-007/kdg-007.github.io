@@ -211,6 +211,14 @@ jobs:
         run: node partners/connected/owner-connection.test.mjs
       - name: Verify event save and reload across independent devices
         run: node partners/connected/liveit-calendar.browser.mjs
+      - name: FundIt money engine passes the handover acceptance cases
+        run: node --test partners/fundit/tests/engine.test.mjs
+      - name: FundIt first use, pay plan with shortfall, paying, statement check and reload
+        run: node partners/design/fundit.browser.mjs
+      - name: LiveIt calendar files (.ics) read and write
+        run: TZ=Asia/Manila node --test partners/liveit/tests/calendar-ics.test.mjs
+      - name: LiveIt shows and edits connected Outlook and Google calendars, imports and exports calendar files
+        run: node partners/design/liveit-calendars.browser.mjs
       - name: Verify transfer host safety and content-addressed owner imports
         run: node ops/ui/transfer-host-policy.test.mjs
       - name: Verify interrupted note saving, connection renewal and nonoverlapping headers
