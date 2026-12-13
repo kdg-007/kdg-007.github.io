@@ -71,18 +71,18 @@ async function check(browser,name){
   // Mark rent paid from Payroll
   await app.locator('tr',{hasText:'Rent'}).getByRole('button',{name:'Mark paid'}).click();await save();
   await app.locator('tr',{hasText:'Rent'}).locator('.chip',{hasText:'paid'}).waitFor();
-  await app.locator('#nav a[href="#home"]').click();
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Today'}).waitFor();
   assert.match(await main(),/Cash on hand\s*₱25,000\.00/);assert.match(await main(),/Set aside for bills\s*₱25,000\.00/);assert.match(await main(),/Free to spend\s*₱0\.00/);
   await shot('home');
   // A card purchase and its repayment count once in reports
   await app.getByRole('button',{name:'Add expense'}).click();await fill('amount','1000');await fill('memo','Shoes');await pick('accountId','Visa · Credit card');await save();
-  await app.locator('#nav a[href="#reports"]').click();assert.match(await main(),/Spending\s*₱16,000\.00/);assert.match(await main(),/Food\s*₱1,000\.00/);
+  await app.locator('#nav a[href="#reports"]').click();await app.getByRole('heading',{name:'Spending by category'}).waitFor();await app.getByText('₱16,000.00').first().waitFor();assert.match(await main(),/Spending\s*₱16,000\.00/);assert.match(await main(),/Food\s*₱1,000\.00/);
   // Statement arithmetic is checked before saving
   await app.locator('#nav a[href="#debt"]').click();await app.getByRole('button',{name:'Add a statement'}).click();
   await fill('openingMinor','0');await fill('purchasesMinor','1000');await fill('paymentsMinor','0');await fill('closingMinor','1001');
   await sheet.getByText('Differs by').waitFor();await save();
   assert.match(await sheet.locator('[data-error]').textContent(),/differ/);
-  await fill('closingMinor','1000');await fill('minimumMinor','500');await save();
+  await fill('closingMinor','1000');await fill('minimumMinor','500');await save();await app.getByText('₱500.00').first().waitFor();
   await shot('debt');
   assert.match(await main(),/Minimum due\s*₱500\.00/);
   // Hide amounts blurs figures
