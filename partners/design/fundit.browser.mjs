@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:https';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { extname, join, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+
+const require=createRequire(resolve('package.json'));
+const { chromium,webkit }=require('playwright');
+const root=resolve('.'),temp=mkdtempSync(join(tmpdir(),'thinkit-tl-'));
+const key=join(temp,'key.pem'),cert=join(temp,'cert.pem');
+execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,
+ '-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'});
+const mime={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.webmanifest':'application/manifest+json'};
+const server=createServer({key:readFileSync(key),cert:readFileSync(cert)},async(req,res)=>{
+ try{
+  const url=new URL(req.url,'https://127.0.0.1');
+  const path=resolve(root,'.'+url.pathname+(url.pathname.endsWith('/')?'index.html':''));
+  assert.ok(path.startsWith(root+sep));
+  const bytes=await readFile(path);
+  res.writeHead(200,{'Content-Type':mime[extname(path)]||'application/octet-stream','Cache-Control':'no-store'});
+  res.end(bytes);
+ }catch{res.writeHead(404).end();}
+});
+await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
+const origin='https://127.0.0.1:'+server.address().port;
+
+// FundIt end to end in the real suite page: first use, accounts, income, bills, a pay plan with a shortfall,
+// approval, paying a line, a card statement check, reload persistence, KeepIt capture and the LiveIt calendar feed.
+const pad=n=>String(n).padStart(2,'0'),day=n=>{const t=new Date();t.setDate(t.getDate()+n);return `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`;};
+async function check(browser,name){
+ const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
+ try{
+  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+  await page.goto(origin+'/partners/connected/?connected-app=fundit',{waitUntil:'domcontentloaded'});
+  const app=page.frameLocator('iframe[title="FundIt money workspace"]');
+  await app.getByRole('button',{name:'Start FundIt'}).click();
+  await app.getByRole('heading',{name:'Welcome to FundIt'}).waitFor();
+  assert.equal(await app.locator('.stat').count(),0,'no zero balances before any account exists');
+  const sheet=app.locator('#sheet-form'),fill=async(n,v)=>sheet.locator(`[name="${n}"]`).fill(v),pick=async(n,label)=>sheet.locator(`[name="${n}"]`).selectOption({label});
+  const shot=async n=>{if(process.env.SHOTS)await page.screenshot({path:`/tmp/sk/fundit-${n}.png`});};
+  const save=async()=>{await sheet.locator('[data-submit]').click();await app.locator('#sheet[open]').waitFor({state:'detached'}).catch(()=>{});await page.waitForTimeout(150);};
+  // Accounts
+  await app.getByRole('button',{name:'Add account'}).click();await fill('name','Payroll');await fill('opening','40,000');await save();
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('button',{name:'Add an account'}).click();
+  await fill('name','Visa');await pick('type','Credit card');await fill('opening','0');await fill('limit','50000');await save();
+  assert.match(await app.locator('main').textContent(),/Payroll[\s\S]*40,000\.00/);
+  // Income and bills
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('button',{name:'Set up income'}).first().click();
+  await fill('name','Salary');await fill('amount','45000');await fill('anchor',day(10));await save();
+  await app.locator('#nav a[href="#bills"]').click();
+  const bill=async(name,amount,{freq='Monthly',anchor=day(3),priority,type}={})=>{await app.getByRole('button',{name:'Add a bill'}).first().click();await fill('name',name);if(type)await pick('amountType',type);if(amount)await fill('amount',amount);await pick('freq',freq);await fill('anchor',anchor);if(priority)await pick('priority',priority);await save();};
+  await bill('Rent','15000',{priority:'Essential: fund first'});
+  await bill('Tuition','30000',{anchor:day(5)});
+  await bill('Insurance','3500',{freq:'Not known yet'});
+  await app.locator('.item',{hasText:'Rent'}).waitFor();
+  assert.match(await app.locator('main').textContent(),/Insurance[\s\S]*When due not known/);
+  // Pay plan: 40,000 available against 45,000 due → shortfall listed, nothing dropped
+  await app.locator('#nav a[href="#plan"]').click();await app.getByRole('button',{name:'New pay plan'}).click();await save();
+  await app.getByText('Short by').waitFor();
+  const main=()=>app.locator('main').textContent();
+  assert.match(await main(),/Not fully covered[\s\S]*Tuition/);assert.match(await main(),/Unresolved[\s\S]*Insurance/);
+  assert.match(await main(),/Short by\s*₱5,000\.00/);
+  await app.getByRole('button',{name:'Approve plan'}).click();
+  await app.locator('#toast',{hasText:'Confirm'}).waitFor();
+  await app.locator('#ack').check();await app.getByRole('button',{name:'Approve plan'}).click();
+  await app.locator('.chip',{hasText:/^approved$/}).waitFor();
+  await shot('plan');
+  // Mark rent paid from Payroll
+  await app.locator('tr',{hasText:'Rent'}).getByRole('button',{name:'Mark paid'}).click();await save();
+  await app.locator('tr',{hasText:'Rent'}).locator('.chip',{hasText:'paid'}).waitFor();
+  await app.locator('#nav a[href="#home"]').click();
+  assert.match(await main(),/Cash on hand\s*₱25,000\.00/);assert.match(await main(),/Set aside for bills\s*₱25,000\.00/);assert.match(await main(),/Free to spend\s*₱0\.00/);
+  await shot('home');
+  // A card purchase and its repayment count once in reports
+  await app.getByRole('button',{name:'Add expense'}).click();await fill('amount','1000');await fill('memo','Shoes');await pick('accountId','Visa · Credit card');await save();
+  await app.locator('#nav a[href="#reports"]').click();assert.match(await main(),/Spending\s*₱16,000\.00/);assert.match(await main(),/Food\s*₱1,000\.00/);
+  // Statement arithmetic is checked before saving
+  await app.locator('#nav a[href="#debt"]').click();await app.getByRole('button',{name:'Add a statement'}).click();
+  await fill('openingMinor','0');await fill('purchasesMinor','1000');await fill('paymentsMinor','0');await fill('closingMinor','1001');
+  await sheet.getByText('Differs by').waitFor();await save();
+  assert.match(await sheet.locator('[data-error]').textContent(),/differ/);
+  await fill('closingMinor','1000');await fill('minimumMinor','500');await save();
+  await shot('debt');
+  assert.match(await main(),/Minimum due\s*₱500\.00/);
+  // Hide amounts blurs figures
+  await app.getByRole('button',{name:'Hide amounts'}).click();assert.equal(await app.locator('html').getAttribute('data-hide'),'true');
+  // Everything survives a reload, and the KeepIt adapter captures one verifiable workspace
+  await page.reload({waitUntil:'domcontentloaded'});
+  const frame=()=>page.frames().find(f=>f.url().includes('/partners/fundit/app/'));
+  await page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state);
+  const cap=await frame().evaluate(()=>window.keepItAppFiles.capture());
+  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,2);
+  assert.ok(ws.journals.every(j=>j.postings.reduce((a,p)=>a+p.d-p.c,0)===0),'every journal balances');
+  const feed=await frame().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')));
+  assert.ok(feed.items.some(i=>i.title==='Rent'));assert.ok(feed.items.every(i=>!('amountMinor' in i)),'no amounts leave FundIt for the calendar');
+  // Opening a KeepIt version over unsynced local edits is refused (the shell then keeps a recovery copy)
+  await assert.rejects(frame().evaluate(p=>window.keepItAppFiles.open(p,'999'),cap.payload),/changed/);
+  assert.equal(await page.locator('#connected-apps-list a',{hasText:'FundIt'}).count(),1,'FundIt is in the Apps menu');
+  assert.deepEqual(errors,[],errors.join('\n'));
+ }finally{await context.close();}
+}
+const engines=process.env.STABILITY_CHROMIUM_ONLY?[['chromium',chromium]]:[['chromium',chromium],['webkit',webkit]];
+try{for(const [name,engine] of engines){const browser=await engine.launch({headless:true});try{await check(browser,name);console.log(`FUNDIT_FIRST_USE_PAYDAY_PLAN_STATEMENT_RELOAD_${name.toUpperCase()}_PASS`);}finally{await browser.close();}}}
+finally{server.close();rmSync(temp,{recursive:true,force:true});}

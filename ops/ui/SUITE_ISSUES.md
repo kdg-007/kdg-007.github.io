@@ -219,3 +219,11 @@ After the earlier comments are addressed, add editable handwriting and drawings 
 - **iCloud / anything else:** Apple offers no web access, so calendar files (.ics) import into Personal/Work (duplicates skipped) and LiveIt events export as .ics.
 - Signing in for a calendar no longer opens the OneDrive dialog on return. No background sync (iPad web apps can't).
 - Tests: `partners/liveit/tests/calendar-ics.test.mjs`, `partners/design/liveit-calendars.browser.mjs` (simulated Outlook/Google).
+
+## 2026-12-13 · FundIt, first version (KI-061)
+Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`, reached from the Apps menu.
+- **Engine** (`engine.mjs`, pure): integer minor units; balanced, immutable journals with reversals; accounts (cash, bank, e-wallet, credit, loan, held-for-others); income sources with expected vs received; bills with effective-dated versions, idempotent occurrences, unknown amounts/schedules kept unresolved; pay plans (draft → approved → partly paid → paid → closed) with priorities, shortfalls never dropped, monthly budgets, recipient transfer packages with explicit rounding, locked paid lines on revision; card statements with arithmetic check; repayment check that never claims compliance without a minimum; avalanche/snowball estimates; daily forecast; CSV import with duplicate detection; passphrase-locked backups (AES-GCM, PBKDF2).
+- **Storage**: IndexedDB on the device (last 30 versions kept), synced as one workspace file in KeepIt / FundIt through the shared app-files sync; conflicting versions are kept for review, never overwritten.
+- **LiveIt**: bill names and due dates (never amounts) appear on the LiveIt calendar in Personal; can be turned off in FundIt settings.
+- Tests: `partners/fundit/tests/engine.test.mjs` (handover T01–T17, T20–T25 and fixtures), `partners/design/fundit.browser.mjs`, FundIt two-device step in `partners/connected/liveit-calendar.browser.mjs`.
+- Not yet: funds/insurance/assets/scenarios (P1), investments/retirement/tax (P2), receipt attachments from KeepIt, loan schedules, app lock (native app), encrypted KeepIt copy (the OneDrive copy is in the owner's own account, unencrypted).

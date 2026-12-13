@@ -2,7 +2,7 @@ import { readCalendarNotes } from "/partners/connected/liveit-calendar-read.mjs?
 import { CALENDAR_SOURCE as ft, CALENDAR_TAG as mt, eventRecord as Qe, eventSignature as Fe, eventNoteId as Mt, eventEnvelope as $i, readEventEnvelope as $t } from "/partners/liveit/thinkit/connected-w18e-c15396/calendar-contract.mjs?v=keepit-links-1";
 import { mountKeepItItemLinks as mountLiveItKeepItLinks } from "/partners/connected/liveit-keepit-links.mjs?v=6";
 import { mountOfflineControls } from "/partners/connected/offline-originals-ui.mjs";
-import { mountAppRepository as mountKeepItAppFiles } from "/partners/connected/app-repository-sync.mjs?v=trips-sync-2";
+import { mountAppRepository as mountKeepItAppFiles } from "/partners/connected/app-repository-sync.mjs?v=fundit-1";
 import { a as qt } from "./chunk-W72KRQYW.js";
 import { b as Ri, c as pt } from "./chunk-C6CZGXK7.js";
 import { b as Dt } from "./chunk-I45DYT36.js";
@@ -514,7 +514,7 @@ function Ji({ getLibrary: e, getTarget: t, getNoteUI: i, hostWindow: o = window,
     c || l.contentWindow?.postMessage({ channel: Ve, type: "library-ready" }, o.location.origin);
   } };
 }
-var Kt = Object.freeze({ thinkit: Object.freeze({ id: "thinkit", name: "ThinkIt" }), travelit: Object.freeze({ id: "travelit", name: "TravelIt" }), liveit: Object.freeze({ id: "liveit", name: "LiveIt" }) });
+var Kt = Object.freeze({ thinkit: Object.freeze({ id: "thinkit", name: "ThinkIt" }), travelit: Object.freeze({ id: "travelit", name: "TravelIt" }), liveit: Object.freeze({ id: "liveit", name: "LiveIt" }), fundit: Object.freeze({ id: "fundit", name: "FundIt" }) });
 function Zi(e, { enabled: t = Pe } = {}) {
   if (!t) return null;
   let i = new URLSearchParams(e).getAll("connected-app");
@@ -1414,12 +1414,28 @@ async function ce() {
 async function prepareOfflineItem(item){
   if(ue(item))await ce();
 }
+// FundIt keeps its own ledger; KeepIt only stores its workspace file (see app-repository-sync.mjs).
+function mountFundIt({ onClose = () => {} } = {}) {
+  const root = document.createElement("section");
+  root.setAttribute("aria-label", "FundIt connected workspace"), root.style.cssText = "position:fixed;inset:0;background:#f4f2ec;z-index:1100;display:flex;flex-direction:column";
+  const header = document.createElement("header"), frame = document.createElement("iframe");
+  header.append(Object.assign(document.createElement("strong"), { textContent: "FundIt" }));
+  frame.title = "FundIt money workspace", frame.src = "/partners/fundit/app/index.html?v=1", frame.style.cssText = "border:0;flex:1;width:100%;min-height:0";
+  root.append(header, frame), document.body.append(root);
+  return { root, frame, dispose() { root.remove(), onClose(); } };
+}
 var Q = null, Je = Zi(location.search, { enabled: true }), zo = false;
 Xi();
 function ii() {
   if (!(!Je || zo)) {
     if (zo = true, document.title = Je.name + " \xB7 KeepIt connected", Je.id === "liveit") {
       Q = Qi({ canSync: () => !$ && !re && !Te() && !V.running, workspace: V, getReadLibrary:()=>u, getLibrary: () => te && !ye && !J?.startTask && u && !u.readOnly ? u : null, getTarget: G, getNoteUI: ce, openItem: ot, onClose: () => {
+        Q = null;
+      } });
+      return;
+    }
+    if (Je.id === "fundit") {
+      Q = mountFundIt({ onClose: () => {
         Q = null;
       } });
       return;

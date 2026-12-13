@@ -1,5 +1,5 @@
 // KeepIt owns the selected library. These app folders sit outside its gallery catalog.
-export const APP_FOLDERS = Object.freeze({thinkit:'ThinkIt',liveit:'LiveIt',travelit:'TravelIt'});
+export const APP_FOLDERS = Object.freeze({thinkit:'ThinkIt',liveit:'LiveIt',travelit:'TravelIt',fundit:'FundIt'});
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const keyPattern = new RegExp(`^${uuid}--[a-z0-9-]{1,60}$`);
 const revisionPattern = /^([0-9a-f]{64})--(root|[0-9a-f]{64})\.json$/;
@@ -153,6 +153,19 @@ export async function findTravelWorkspace(repo,key){
  if(!keys.length)return {state:'absent'};
  if(keys.length!==1)return {state:'review'};
  return repo.openSingle(keys[0]);
+}
+
+export function fundWorkspaceKey(scope){
+ return travelWorkspaceKey(scope).replace('--travelit-workspace','--fundit-workspace');
+}
+// FundIt keeps one workspace per KeepIt folder; copies or forks are never guessed between.
+export async function findFundWorkspace(repo,scope){
+ const key=fundWorkspaceKey(scope);
+ if((await repo.heads(key)).length)return repo.openSingle(key);
+ const files=await repo.list({includeTrashed:true});
+ if(!files.length)return {state:'absent'};
+ if(files.length!==1)return {state:'review'};
+ return repo.openSingle(files[0].key);
 }
 
 export function liveWorkspaceKey(scope){

@@ -190,8 +190,14 @@ function listForDay(iso, scope) {
         source: 'external', accountLabel: ACCOUNTS[acct].label, calendarName: calName(acct, e.cal), color: ACCOUNTS[acct].color});
     }
   }
+  // FundIt bill due dates (names, dates and states only; FundIt never shares amounts). Shown in Personal.
+  if (scope === 'personal') for (const b of fundItBills()) if (b.date === iso)
+    out.push({id: 'fundit:' + b.id, body: b.title + (b.state.startsWith('overdue') ? ' (overdue)' : b.state === 'settled' ? ' (paid)' : ''), type: 'event', date: iso, time: '', endDate: iso, endTime: '', allDay: true, repeat: 'none', categories: [], workspace: scope,
+      source: 'external', accountLabel: 'FundIt', calendarName: 'Bills', color: '#a8691e'});
   return out.sort((a, b) => (a.allDay ? '' : a.time || '99').localeCompare(b.allDay ? '' : b.time || '99'));
 }
+function fundItBills() { try { return JSON.parse(localStorage.getItem('fundit.calendar.v1') || 'null')?.items || []; } catch { return []; } }
+window.addEventListener('storage', ev => { if (ev.key === 'fundit.calendar.v1') changed(); });
 const find = key => { const [, acct, ...rest] = key.split(':'), id = rest.pop(), cal = rest.join(':');return {acct, cal, e: cache[acct]?.events?.find(x => x.id === id && x.cal === cal)}; };
 
 /* ---------- Screens ---------- */
@@ -301,6 +307,7 @@ async function onChange(ev) {
 function notice(text) { window.LiveItNotify ? window.LiveItNotify(text) : alert(text);const s = dlg?.querySelector('.ca-body > .ca-status');if (s && dlg.open) s.textContent = text; }
 
 function openDetail(key) {
+  if (key.startsWith('fundit:')) { window.open('/partners/connected/?connected-app=fundit#bills', '_blank', 'noopener'); return; }
   const {acct, cal, e} = find(key);if (!e) return;
   if (!detail) { detail = document.createElement('dialog');detail.className = 'ca-dialog';detail.id = 'externalEvent';detail.innerHTML = '<div class="ca-body"></div>';document.body.append(detail);
     detail.addEventListener('click', async ev => {

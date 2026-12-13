@@ -37,7 +37,7 @@ async function check(browser,name){
  const context=await browser.newContext({viewport:{width:1180,height:820},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
  const writes=[];let outlookTitle='Outlook standup',outlookGone=false;
  try{
-  await context.addInitScript(()=>{window.__liveitCalendarTest={token:acct=>'test-'+acct,connect(){}};});
+  await context.addInitScript(d=>{window.__liveitCalendarTest={token:acct=>'test-'+acct,connect(){}};if(!localStorage.getItem('fundit.calendar.v1'))localStorage.setItem('fundit.calendar.v1',JSON.stringify({items:[{id:'b1',date:d,title:'Water bill',state:'open'}]}));},day(new Date(),4));
   await context.route('**/*',async route=>{const req=route.request(),u=new URL(req.url());
    const json=(v,status=200)=>route.fulfill({status,contentType:'application/json',headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*'},body:v===null?'':JSON.stringify(v)});
    if(req.method()==='OPTIONS'&&/graph\.microsoft|googleapis/.test(u.host))return route.fulfill({status:204,headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*'}});
@@ -74,6 +74,8 @@ async function check(browser,name){
   await live.locator(`.calendar-cell[data-date="${today}"] .calendar-mark.external`,{hasText:'Outlook standup'}).waitFor();
   await live.locator(`.calendar-cell[data-date="${day(new Date(),1)}"] .calendar-mark.external`,{hasText:'Dinner with family'}).waitFor();
   await live.locator(`.calendar-cell[data-date="${day(new Date(),2)}"] .calendar-mark.external`,{hasText:'Bonifacio Day'}).waitFor();
+  // FundIt bills appear by name only (no amounts) in Personal.
+  await live.locator(`.calendar-cell[data-date="${day(new Date(),4)}"] .calendar-mark.external`,{hasText:'Water bill'}).waitFor();
   await live.locator(`.calendar-cell[data-date="${today}"]`).click();
   const card=live.locator('.feed-card.external',{hasText:'Outlook standup'});await card.waitFor();
   assert.match(await card.textContent(),/Outlook · Calendar.*09:00/s);

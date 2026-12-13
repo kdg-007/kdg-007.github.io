@@ -400,6 +400,22 @@ try{
   assert.equal(await live.locator('.feed-title').filter({hasText:'App folder trip'}).count(),0);
   console.log('TRAVELIT_AUTOMATIC_WORKSPACE_AND_LIVEIT_PERSONAL_SPAN_'+engine.name().toUpperCase()+'_PASS');
 
+  // FundIt: one workspace in KeepIt / FundIt follows you to a new device, and edits flow back.
+  await a.page.goto(connectedPath('fundit'));await b.page.goto(connectedPath('fundit'));
+  const fundState=page=>page.evaluate(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state||null);
+  const fund=a.page.frameLocator('iframe[title="FundIt money workspace"]');
+  await fund.getByRole('button',{name:'Start FundIt'}).click();
+  await fund.getByRole('button',{name:'Add account'}).click();await fund.locator('#sheet-form [name="name"]').fill('Shared bank');await fund.locator('#sheet-form [name="opening"]').fill('1000');await fund.locator('#sheet-form [data-submit]').click();
+  await a.page.waitForFunction(()=>{try{return !!JSON.parse(localStorage.getItem('keepit-app-file-binding-v1:fundit')||'null')?.revision&&JSON.parse(localStorage.getItem('keepit-app-file-binding-v1:fundit')).revision!=='root';}catch{return false;}},null,{timeout:45000});
+  await b.page.bringToFront();await b.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await b.page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state?.accounts?.some(x=>x.name==='Shared bank'),null,{timeout:45000});
+  const fundB=b.page.frameLocator('iframe[title="FundIt money workspace"]');
+  await fundB.getByRole('button',{name:'Add expense'}).click();await fundB.locator('#sheet-form [name="amount"]').fill('250');await fundB.locator('#sheet-form [name="memo"]').fill('Second device lunch');await fundB.locator('#sheet-form [data-submit]').click();
+  assert.ok((await fundState(b.page)).journals.some(j=>j.memo==='Second device lunch'));
+  await a.page.bringToFront();
+  await a.page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state?.journals?.some(j=>j.memo==='Second device lunch'),null,{timeout:60000,polling:1000}).catch(async e=>{console.error('FUNDIT_SYNC_STATE',await a.page.evaluate(()=>localStorage.getItem('keepit-app-file-binding-v1:fundit')),await b.page.evaluate(()=>localStorage.getItem('keepit-app-file-binding-v1:fundit')));throw e;});
+  console.log('FUNDIT_WORKSPACE_FOLLOWS_TO_SECOND_DEVICE_AND_BACK_'+engine.name().toUpperCase()+'_PASS');
+
   assert.deepEqual(a.errors,[]);assert.deepEqual(b.errors,[]);
   console.log('KEEPIT_DEDICATED_APP_FILES_TWO_DEVICES_'+engine.name().toUpperCase()+'_PASS');
   for(const context of contexts)await context.close();await browser.close();browser=null;
