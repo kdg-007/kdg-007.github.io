@@ -289,3 +289,13 @@ From the FundIt developer recommendations v1.1 (accepted items; acceptance tests
 - Also: budgets can be spread over the month's paydays (funding "split"); new categories are created on import.
 - Tests: `partners/fundit/tests/profile-import.test.mjs` with the synthetic `profile-sample.xlsx`; FundIt browser test imports it twice through the screen.
 - The owner's own workbook was reformatted into this format as private sample input and is not in the repository.
+
+## 2026-12-14 · FundIt: lessons from the earlier personal budget workbook (KI-070)
+- **Accounts with a job:** an account can say what it is for (e.g. Bill payments, Daily expenses, Emergency fund). Each pay plan lists **Money to move into your accounts**: lines paid from an account other than the one your pay lands in, grouped by that account, with **Record moved** (a transfer, never spending; counted once per plan). Budgets can name the account they are paid from (import column paid_from).
+- **Needs / wants / savings and debt:** each spending category has a kind (built-in categories start with sensible defaults; change in Settings → Categories). Reports show spending by kind with its share of income, and **An average month**: commitments by kind against expected pay, and by the account that pays them.
+- **Subcategories:** one level (e.g. Utilities › Electricity). Pickers show "Main › Sub"; Reports add subcategories into their main category with the breakdown underneath.
+- **Loan schedules:** a loan can carry its yearly rate and usual monthly payment. The loan page shows an estimated payoff date, interest still to pay and the next 12 payments (reducing balance; marked as an estimate). Paying a loan from a plan or from Bills splits interest (spending) from principal (off the balance) when the rate is known; Add payment suggests this month's interest.
+- **Depreciation:** an asset can carry years of life and an end value. FundIt suggests the straight-line value and changes it only when you tap **Use this value** (net worth only, never spending).
+- Import format v1 additions: Categories sheet (category, main_category, group), Accounts purpose / rate_pct / monthly_payment / life_years / end_value, Budgets paid_from, categories written "Main › Sub". A built-in category's group is filled in from the workbook only if you never chose one.
+- Budget lines in plans now carry their month, e.g. "Food budget (Jan)".
+- Tests: 5 engine tests; import tests extended; FundIt browser test covers the loan estimate, depreciation note, category kinds, Reports and money to move.

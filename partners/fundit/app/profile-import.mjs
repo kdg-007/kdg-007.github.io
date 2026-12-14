@@ -8,12 +8,13 @@ import * as F from './engine.mjs?v=7';
 export const FORMAT = 'fundit-import', VERSION = 1;
 export const SHEETS = {
   Manifest: ['field', 'value', 'notes'],
-  Accounts: ['account_id', 'name', 'type', 'kind', 'currency', 'opening_balance', 'opening_date', 'institution', 'last4', 'credit_limit', 'include', 'notes'],
+  Categories: ['category', 'main_category', 'group', 'notes'],
+  Accounts: ['account_id', 'name', 'type', 'kind', 'purpose', 'currency', 'opening_balance', 'opening_date', 'institution', 'last4', 'credit_limit', 'rate_pct', 'monthly_payment', 'life_years', 'end_value', 'include', 'notes'],
   People: ['person_id', 'name', 'include', 'notes'],
   Income: ['income_id', 'name', 'account_id', 'expected_net', 'frequency', 'day', 'second_day', 'first_date', 'weekend', 'include', 'notes'],
   Bills: ['bill_id', 'name', 'payee', 'category', 'amount_type', 'amount', 'frequency', 'every', 'first_due_date', 'due_day', 'weekend', 'priority', 'pay_in_full',
     'paid_from', 'paid_into', 'for_person', 'send_to', 'funding', 'funding_parts', 'funding_shares', 'ends_on', 'include', 'notes'],
-  Budgets: ['budget_id', 'category', 'amount', 'from_month', 'funding', 'funding_parts', 'include', 'notes'],
+  Budgets: ['budget_id', 'category', 'amount', 'from_month', 'paid_from', 'funding', 'funding_parts', 'include', 'notes'],
 };
 const CODES = {
   type: ['cash', 'bank', 'wallet', 'credit', 'loan', 'receivable', 'asset', 'custody'],
@@ -66,6 +67,29 @@ export function analyseProfile(ws, input, {apply = false} = {}) {
   const find = (list, id) => list.find(x => x.externalId === id);
   const plan = {people: {}, accounts: {}};
 
+  // Categories: main categories first, so subcategories can sit inside them.
+  const catRows = get('Categories').filter(r => !Object.values(r).every(blank));
+  for (const r of [...catRows.filter(r => blank(r.main_category)), ...catRows.filter(r => !blank(r.main_category))]) {
+    const name = str(r.category), problems = [], notes = [];
+    if (!name) problems.push('category is missing.');
+    const group = blank(r.group) ? undefined : ({needs: 'need', need: 'need', wants: 'want', want: 'want', savings: 'save', save: 'save', 'savings-and-debt': 'save'})[code(r.group)];
+    if (!blank(r.group) && !group) problems.push(`group "${str(r.group)}" should be need, want or save.`);
+    const mainName = str(r.main_category);
+    let main = mainName ? ws.categories.find(c => c.kind === 'expense' && !c.parentId && c.name.toLowerCase() === mainName.toLowerCase()) : null;
+    if (mainName && !main && !catRows.some(x => blank(x.main_category) && str(x.category).toLowerCase() === mainName.toLowerCase())) { notes.push(`New main category "${mainName}".`); }
+    if (problems.length) { row('Categories', name, name, 'error', problems); continue; }
+    const have = ws.categories.find(c => c.kind === 'expense' && c.name.toLowerCase() === name.toLowerCase() && ((c.parentId && byIdCat(ws, c.parentId)?.name.toLowerCase()) || '') === mainName.toLowerCase());
+    if (have) {
+      // A group you never chose yourself is filled in; one you chose is left alone.
+      const set = group && have.group === undefined && F.categoryGroup(ws, have.id) !== group;
+      if (set && apply) F.updateCategory(ws, have.id, {group});
+      row('Categories', name, mainName ? mainName + ' › ' + name : name, 'existing', set ? [`Group set to ${F.CATEGORY_GROUPS[group]}.`] : group && F.categoryGroup(ws, have.id) !== group ? ['Already in FundIt with a different group you chose; not changed.'] : []);
+      continue;
+    }
+    if (apply) { if (mainName && !main) main = F.addCategory(ws, {name: mainName}); F.addCategory(ws, {name, parentId: main?.id || null, ...(group ? {group} : {})}); }
+    row('Categories', name, mainName ? mainName + ' › ' + name : name, 'create', notes);
+  }
+
   // People
   for (const r of get('People')) {
     if (Object.values(r).every(blank)) continue;
@@ -88,6 +112,11 @@ export function analyseProfile(ws, input, {apply = false} = {}) {
     if (type === 'bank' && kind && !F.BANK_KINDS[kind]) problems.push(`kind "${str(r.kind)}" should be one of: ${Object.keys(F.BANK_KINDS).join(', ')}.`);
     if (type === 'asset' && kind && !F.ASSET_KINDS[kind]) problems.push(`kind "${str(r.kind)}" should be one of: ${Object.keys(F.ASSET_KINDS).join(', ')}.`);
     const opening = money(r.opening_balance, 'opening_balance', problems), limit = money(r.credit_limit, 'credit_limit', problems);
+    const payment = money(r.monthly_payment, 'monthly_payment', problems), endValue = money(r.end_value, 'end_value', problems);
+    const rate = blank(r.rate_pct) ? null : Number(str(r.rate_pct).replace('%', '')); if (rate != null && !(rate >= 0 && rate < 100)) problems.push(`rate_pct "${str(r.rate_pct)}" should be a yearly percentage such as 12.5.`);
+    const life = blank(r.life_years) ? null : Number(r.life_years); if (life != null && !(life > 0 && life <= 100)) problems.push(`life_years "${str(r.life_years)}" should be a number of years.`);
+    if ((rate != null || payment != null) && type && type !== 'loan') problems.push('rate_pct and monthly_payment are for loan accounts.');
+    if ((life != null || endValue != null) && type && type !== 'asset') problems.push('life_years and end_value are for assets (property, vehicles, other).');
     const openingDate = date(r.opening_date, 'opening_date', problems) || asOf;
     const cur = (str(r.currency) || currency).toUpperCase();
     if (problems.length) { row('Accounts', id, name, 'error', problems); continue; }
@@ -96,7 +125,8 @@ export function analyseProfile(ws, input, {apply = false} = {}) {
     if (have) { plan.accounts[id] = have.id; row('Accounts', id, name, 'existing', have.name !== name ? [`Already in FundIt as "${have.name}"; not changed.`] : []); continue; }
     if (opening == null) notes.push(F.isLiability({type}) ? 'No amount owed given: starts at zero. Set the real balance with Edit.' : 'No starting balance given: starts at zero. Set it with Edit before making a pay plan.');
     if (apply) {
-      const a = F.addAccount(ws, {name, type, subtype: kind, currency: cur, openingMinor: opening || 0, openingDate, institution: str(r.institution), masked: str(r.last4), creditLimitMinor: limit});
+      const a = F.addAccount(ws, {name, type, subtype: kind, currency: cur, openingMinor: opening || 0, openingDate, institution: str(r.institution), masked: str(r.last4), creditLimitMinor: limit,
+        purpose: str(r.purpose), ratePct: rate, paymentMinor: payment, depreciation: life ? {lifeYears: life, residualMinor: endValue || 0} : null});
       a.externalId = id; plan.accounts[id] = a.id;
     } else plan.accounts[id] = 'new:' + type;
     row('Accounts', id, name, 'create', notes);
@@ -117,11 +147,16 @@ export function analyseProfile(ws, input, {apply = false} = {}) {
     if (ref === 'excluded') { notes.push(`${label} ${str(v)} is not being imported; left empty.`); return null; }
     return ref;
   };
+  // A category is named by itself or as "Main › Sub" (or "Main > Sub").
   const category = (v, notes) => {
-    const name = str(v) || 'Other', found = ws.categories.find(c => c.kind === 'expense' && c.name.toLowerCase() === name.toLowerCase());
+    const full = str(v) || 'Other', [mainPart, subPart] = full.split(/\s*[›>]\s*/), name = subPart || mainPart;
+    const parent = subPart ? ws.categories.find(c => c.kind === 'expense' && !c.parentId && c.name.toLowerCase() === mainPart.toLowerCase()) : null;
+    const found = ws.categories.find(c => c.kind === 'expense' && c.name.toLowerCase() === name.toLowerCase() && (!subPart || c.parentId === parent?.id));
     if (found) return found.id;
-    notes.push(`New category "${name}".`);
-    return apply ? F.addCategory(ws, {name}).id : 'new';
+    notes.push(`New category "${full}".`);
+    if (!apply) return 'new';
+    const main = subPart ? (parent || F.addCategory(ws, {name: mainPart})) : null;
+    return F.addCategory(ws, {name, parentId: main?.id || null}).id;
   };
   const fundingOf = (r, problems, {budget = false} = {}) => {
     const mode = blank(r.funding) ? (budget ? 'once' : 'due') : code(r.funding);
@@ -211,20 +246,23 @@ export function analyseProfile(ws, input, {apply = false} = {}) {
     const amount = money(r.amount, 'amount', problems, {required: true});
     const month = blank(r.from_month) ? F.monthKey(asOf) : (dateOf(r.from_month) || (/^\d{4}-\d\d$/.test(str(r.from_month)) ? str(r.from_month) + '-01' : null))?.slice(0, 7);
     if (!month) problems.push(`from_month "${str(r.from_month)}" should be YYYY-MM.`);
-    const funding = fundingOf(r, problems, {budget: true});
+    const funding = fundingOf(r, problems, {budget: true}), budgetNotes = [];
+    const paidFrom = flag(r.include, true) ? accountRef(r.paid_from, 'paid_from', problems, budgetNotes) : null;
     if (problems.length) { row('Budgets', id, name, 'error', problems); continue; }
+    notes.push(...budgetNotes);
     if (!flag(r.include, true)) { row('Budgets', id, name, 'skip', ['Not included (include = 0).', ...(str(r.notes) ? [str(r.notes)] : [])]); continue; }
     if (find(ws.obligations, id)) { row('Budgets', id, name, 'existing'); continue; }
     const catId = category(name, notes), existing = catId !== 'new' && F.categoryBudget(ws, catId);
     if (existing) { row('Budgets', id, name, 'skip', ['This category already has a budget in FundIt; not changed.']); continue; }
     if (funding.mode === 'split') notes.push(funding.parts >= F.MONTH_PAYDAYS ? 'Set aside in equal parts on each payday of the month.' : `Set aside over the month's last ${funding.parts} paydays.`);
-    if (apply) Object.assign(F.setCategoryBudget(ws, {categoryId: catId, amountMinor: amount, month, funding}), {externalId: id});
+    if (apply) Object.assign(F.setCategoryBudget(ws, {categoryId: catId, amountMinor: amount, month, funding, fundingAccountId: paidFrom}), {externalId: id});
     row('Budgets', id, name, 'create', notes);
   }
-  for (const s of Object.keys(sheets)) if (!['manifest', 'accounts', 'people', 'income', 'bills', 'budgets', 'review', 'how to fill'].includes(s)) out.warnings.push(`Sheet "${s}" is not part of the import format and was not read.`);
+  for (const s of Object.keys(sheets)) if (!['manifest', 'categories', 'accounts', 'people', 'income', 'bills', 'budgets', 'review', 'how to fill'].includes(s)) out.warnings.push(`Sheet "${s}" is not part of the import format and was not read.`);
   if (apply) { ws.imports.push({kind: 'profile', at: new Date().toISOString(), asOf, rows: out.rows.filter(x => x.action === 'create').length}); }
   return out;
 }
+const byIdCat = (ws, id) => ws.categories.find(c => c.id === id);
 export const importProfile = (ws, input) => analyseProfile(ws, input, {apply: true});
 
 // Excel stores dates as day numbers since 1899-12-30; text dates must be YYYY-MM-DD.

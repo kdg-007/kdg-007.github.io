@@ -43,6 +43,7 @@ export function addMonthsClamped(anchor, months, day) {
   return iso(new Date(Date.UTC(yy, mm, Math.min(want, monthLength(yy, mm)))));
 }
 export const monthKey = s => s.slice(0, 7);
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const monthEnd = s => { const d = D(s); return iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0))); };
 export const monthStart = s => s.slice(0, 7) + '-01';
 export function today(timeZone = 'Asia/Manila', now = new Date()) {
@@ -100,6 +101,7 @@ export function createWorkspace({currency = 'PHP', timeZone = 'Asia/Manila', now
 function defaultCategories() {
   return [['Housing', 'expense'], ['Food', 'expense'], ['Utilities', 'expense'], ['Transport', 'expense'], ['Health', 'expense'], ['Education', 'expense'], ['Insurance', 'expense'], ['Family support', 'expense'], ['Debt interest and fees', 'expense'], ['Shopping', 'expense'], ['Leisure', 'expense'], ['Other', 'expense'], ['Salary', 'income'], ['Other income', 'income']]
     .map(([name, kind]) => ({id: 'cat-' + name.toLowerCase().replace(/[^a-z]+/g, '-'), name, kind}));
+  // Groups for the default categories come from DEFAULT_GROUP until you change them.
 }
 export function validateWorkspace(ws) {
   req(ws && ws.schema === SCHEMA, 'This is not a FundIt workspace.');
@@ -137,7 +139,23 @@ export function setAutoRates(ws, rates, {date, source}) {
 
 // ---------- accounts and people ----------
 export function addPerson(ws, {name, roles = []}) { req(name?.trim(), 'Enter a name.'); const p = {id: uid(), name: name.trim(), roles}; ws.people.push(p); return p; }
-export function addAccount(ws, {name, type = 'bank', subtype = null, linkedLoanId = null, currency = ws.settings.currency, openingMinor = 0, openingDate, ownerId = null, institution = '', masked = '', creditLimitMinor = null}) {
+// Optional details that only some accounts have: what the account is for, a loan's rate and usual payment,
+// and how an asset loses value. All are your own figures; FundIt only projects from them.
+function accountExtras(type, {purpose, ratePct, paymentMinor, depreciation}) {
+  const x = {purpose: String(purpose || '').trim().slice(0, 60)};
+  if (type === 'loan') {
+    req(ratePct == null || ratePct === '' || (Number.isFinite(Number(ratePct)) && Number(ratePct) >= 0 && Number(ratePct) < 100), 'Enter the interest rate as a percentage a year, e.g. 12.5.');
+    req(paymentMinor == null || (isInt(paymentMinor) && paymentMinor >= 0), 'Enter the usual monthly payment.');
+    x.ratePct = ratePct == null || ratePct === '' ? null : Number(ratePct); x.paymentMinor = paymentMinor ?? null;
+  } else { x.ratePct = null; x.paymentMinor = null; }
+  if (type === 'asset' && depreciation?.lifeYears) {
+    const life = Number(depreciation.lifeYears), res = depreciation.residualMinor ?? 0;
+    req(Number.isFinite(life) && life > 0 && life <= 100, 'Enter how many years it lasts.'); req(isInt(res) && res >= 0, 'Enter the value at the end of its life.');
+    x.depreciation = {lifeYears: life, residualMinor: res};
+  } else x.depreciation = null;
+  return x;
+}
+export function addAccount(ws, {name, type = 'bank', subtype = null, linkedLoanId = null, currency = ws.settings.currency, openingMinor = 0, openingDate, ownerId = null, institution = '', masked = '', creditLimitMinor = null, purpose = '', ratePct = null, paymentMinor = null, depreciation = null}) {
   req(name?.trim(), 'Enter an account name.');
   req(ACCOUNT_TYPES.includes(type), 'Unknown account type.');
   req(type !== 'bank' || !subtype || BANK_KINDS[subtype], 'Unknown bank account kind.');
@@ -146,6 +164,7 @@ export function addAccount(ws, {name, type = 'bank', subtype = null, linkedLoanI
   req(isInt(openingMinor), 'Enter a valid opening balance.');
   req(!/\d{12,}/.test(masked.replace(/\D/g, '').length > 4 ? masked : ''), 'Only keep the last four digits of an account or card number.');
   const a = {id: uid(), name: name.trim(), type, subtype: type === 'bank' ? subtype || 'savings' : type === 'asset' ? subtype || 'other' : null, linkedLoanId: type === 'asset' ? linkedLoanId : null, currency, openingDate: openingDate || today(ws.settings.timeZone), ownerId, institution, masked: masked.replace(/\D/g, '').slice(-4), creditLimitMinor, archived: false, reconciledAt: null};
+  Object.assign(a, accountExtras(type, {purpose, ratePct, paymentMinor, depreciation}));
   ws.accounts.push(a);
   if (openingMinor) postJournal(ws, {date: a.openingDate, type: 'opening', memo: 'Opening balance', currency, source: 'opening:' + a.id,
     postings: isLiability(a) ? [{l: 'equity:opening', d: openingMinor}, {l: 'acct:' + a.id, c: openingMinor}] : [{l: 'acct:' + a.id, d: openingMinor}, {l: 'equity:opening', c: openingMinor}]});
@@ -199,6 +218,7 @@ export function updateAccount(ws, id, changes) {
     linkedLoanId: next.type === 'asset' ? next.linkedLoanId || null : null,
     institution: next.institution || '', masked: masked.replace(/\D/g, '').slice(-4), ownerId: next.ownerId ?? null,
     creditLimitMinor: next.type === 'credit' ? next.creditLimitMinor ?? null : null, openingDate,
+    ...accountExtras(next.type, next),
   });
   const sideChanged = isLiability(before) !== isLiability(a) || before.currency !== a.currency;
   if (openingMinor !== old.amountMinor || openingDate !== old.date || (sideChanged && old.journalId)) {
@@ -609,11 +629,11 @@ export function generatePlan(ws, cycleId, {mode = 'actual', extras = [], asOf} =
     // Must-pay-in-full items are never part-funded: all of it, or none of it and a visible gap.
     const give = line.locked && free < line.remaining ? 0 : Math.max(0, Math.min(line.remaining, free));
     const ob = line.ob, occ = line.occ;
-    allocations.push({id: uid(), occurrenceId: occ?.id || null, obligationId: ob?.id || null, name: ob?.name || line.extra.name, categoryId: ob?.categoryId || line.extra.categoryId || 'cat-other',
+    allocations.push({id: uid(), occurrenceId: occ?.id || null, obligationId: ob?.id || null, name: ob ? ob.name + (occ.periodStart ? ' (' + MONTH_ABBR[Number(occ.periodStart.slice(5, 7)) - 1] + ')' : '') : line.extra.name, categoryId: ob?.categoryId || line.extra.categoryId || 'cat-other',
       dueDate: occ?.dueDate || null, requiredMinor: line.remaining, amountMinor: give, sourceAccountId: ob?.fundingAccountId || null, recipientId: ob?.recipientId || null, beneficiaryId: ob?.beneficiaryId || null, payToAccountId: ob?.payToAccountId || null,
       priority: Object.keys(PRIORITY)[line.priority], estimated: !!occ?.estimated, overdue: line.overdue, executedMinor: 0, locked: false, indivisible: !!line.locked, kind: occ ? 'bill' : 'extra', note: line.note || '', earlierMinor: line.earlier || 0});
     free -= give;
-    if (give < line.remaining) unfunded.push({name: ob?.name || line.extra.name, occurrenceId: occ?.id || null, missingMinor: line.remaining - give,
+    if (give < line.remaining) unfunded.push({name: allocations.at(-1).name, occurrenceId: occ?.id || null, missingMinor: line.remaining - give,
       reason: line.locked ? 'Must be paid in full; not enough money, so nothing was set aside for it' : line.priority === 2 ? 'Optional item reduced' : 'Not enough money in this cycle'});
   }
   const required = sum(lines.map(l => l.remaining)) + lockedOpen;
@@ -683,7 +703,7 @@ export function executeAllocation(ws, cycleId, allocationId, {date, accountId, a
   const src = account(ws, from);
   req(isLiability(src) || balance(ws, from, {}) >= pay, 'Not enough money in ' + src.name + '. Choose another account or pay less.');
   const when = date || today(ws.settings.timeZone);
-  const j = a.payToAccountId ? recordTransfer(ws, {date: when, fromId: from, toId: a.payToAccountId, amountMinor: pay, memo: a.name})
+  const j = a.payToAccountId ? payInto(ws, {date: when, fromId: from, toId: a.payToAccountId, amountMinor: pay, memo: a.name})
     : recordExpense(ws, {date: when, accountId: from, amountMinor: pay, categoryId: a.categoryId, memo: a.name, budget: !a.occurrenceId});
   j.settles = {cycleId, allocationId};
   if (occ) {
@@ -703,12 +723,41 @@ export function payOccurrence(ws, occurrenceId, {date, accountId, amountMinor, a
   req(isInt(amountMinor) && amountMinor > 0, 'Enter the amount paid.');
   if (occ.amountMinor != null) req(amountMinor <= occ.amountMinor - settledAmount(occ) || allowExtra, `This bill needs ${formatMoney(occ.amountMinor - settledAmount(occ), ws.settings.currency)}. Confirm it as an extra payment to pay more.`);
   const src = account(ws, accountId); req(isLiability(src) || balance(ws, accountId) >= amountMinor, 'Not enough money in ' + src.name + '.');
-  const j = ob.payToAccountId ? recordTransfer(ws, {date, fromId: accountId, toId: ob.payToAccountId, amountMinor, memo: ob.name}) : recordExpense(ws, {date, accountId, amountMinor, categoryId: ob.categoryId, memo: ob.name, budget: false});
+  const j = ob.payToAccountId ? payInto(ws, {date, fromId: accountId, toId: ob.payToAccountId, amountMinor, memo: ob.name}) : recordExpense(ws, {date, accountId, amountMinor, categoryId: ob.categoryId, memo: ob.name, budget: false});
   const links = drawReservations(ws, occ.id, amountMinor);
   occ.settlements.push({journalId: j.id, amountMinor, allocations: links});
   audit(ws, 'occurrence.pay', occ.id, ob.name);
   return j;
 }
+// Money to move into your own accounts for this plan: lines paid from an account other than the one your
+// pay lands in, grouped by that account, less what you already moved for this plan.
+export function mainIncomeAccount(ws) {
+  const counts = {}; for (const s of ws.incomeSources) if (!s.archived) counts[s.accountId] = (counts[s.accountId] || 0) + 1;
+  return Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+}
+export function accountMoves(ws, cycleId, {fromAccountId = mainIncomeAccount(ws)} = {}) {
+  const c = byId(ws.cycles, cycleId), rev = c && (activeRevision(c) || latestRevision(c)); if (!rev || !fromAccountId) return [];
+  const out = {};
+  for (const a of rev.allocations) {
+    const to = a.sourceAccountId; if (!to || to === fromAccountId || !a.amountMinor) continue;
+    const acct = byId(ws.accounts, to); if (!acct || acct.archived || isLiability(acct)) continue;
+    (out[to] ||= {toAccountId: to, plannedMinor: 0, lines: []}).plannedMinor += a.amountMinor; out[to].lines.push({name: a.name, amountMinor: a.amountMinor});
+  }
+  return Object.values(out).map(m => {
+    const moved = sum((c.moves || []).filter(x => x.toAccountId === m.toAccountId && !byId(ws.journals, x.journalId)?.reversedBy).map(x => x.amountMinor));
+    return {...m, fromAccountId, movedMinor: moved, leftMinor: Math.max(0, m.plannedMinor - moved)};
+  });
+}
+export function recordAccountMove(ws, cycleId, {toAccountId, fromAccountId, amountMinor, date}) {
+  const c = byId(ws.cycles, cycleId); req(c, 'Plan not found.');
+  const from = fromAccountId || mainIncomeAccount(ws); req(from, 'Choose the account the money comes from.');
+  req(isInt(amountMinor) && amountMinor > 0, 'Enter the amount moved.');
+  const j = recordTransfer(ws, {date: date || today(ws.settings.timeZone), fromId: from, toId: toAccountId, amountMinor, memo: 'For ' + (c.label || 'pay plan ' + c.start)});
+  (c.moves ||= []).push({toAccountId, fromAccountId: from, amountMinor, journalId: j.id});
+  audit(ws, 'plan.move', c.id, account(ws, toAccountId).name);
+  return j;
+}
+
 // Closing a plan keeps money set aside for bills that are still unpaid (carried to later plans),
 // unless you choose to release it. Extras, rounding and budgets for months that have ended are released.
 export function closeCycle(ws, cycleId, {release = [], on = today(ws.settings.timeZone)} = {}) {
@@ -854,15 +903,79 @@ export function fundBacking(ws, {eligibleMinor, reservedMinor, newTargetMinor}) 
 export function categoryBudget(ws, categoryId) { return ws.obligations.find(o => o.status === 'active' && o.categoryId === categoryId && currentVersion(o).schedule?.freq === 'budget') || null; }
 // Set or change a category's monthly budget from a month onward; earlier months keep their budget.
 export const MONTH_PAYDAYS = 26; // "every payday in the month" for a budget spread over the month
-export function addCategory(ws, {name, kind = 'expense'}) {
+// Spending categories can sit inside one main category (one level), and belong to a group:
+// needs, wants, or savings and debt. A subcategory takes its main category's group unless set.
+export const CATEGORY_GROUPS = {need: 'Needs', want: 'Wants', save: 'Savings and debt'};
+const DEFAULT_GROUP = {'cat-housing': 'need', 'cat-food': 'need', 'cat-utilities': 'need', 'cat-transport': 'need', 'cat-health': 'need', 'cat-education': 'need',
+  'cat-insurance': 'save', 'cat-family-support': 'need', 'cat-debt-interest-and-fees': 'save', 'cat-shopping': 'want', 'cat-leisure': 'want'};
+export function categoryGroup(ws, id) {
+  const c = byId(ws.categories, id); if (!c || c.kind !== 'expense') return null;
+  if (c.group !== undefined && c.group !== null) return c.group || null;
+  if (c.parentId) return categoryGroup(ws, c.parentId);
+  return c.group === null ? null : DEFAULT_GROUP[c.id] || null;
+}
+export const mainCategory = (ws, id) => { const c = byId(ws.categories, id); return c?.parentId && byId(ws.categories, c.parentId) ? c.parentId : id; };
+export function categoryLabel(ws, id) { const c = byId(ws.categories, id); if (!c) return 'Other'; const p = c.parentId && byId(ws.categories, c.parentId); return p ? p.name + ' › ' + c.name : c.name; }
+function checkCategory(ws, c, {group, parentId}) {
+  if (group !== undefined) req(group === null || group === '' || CATEGORY_GROUPS[group], 'Choose needs, wants, or savings and debt.');
+  if (parentId) {
+    const p = byId(ws.categories, parentId); req(p && p.kind === c.kind, 'Choose a main category of the same kind.');
+    req(p.id !== c.id && !p.parentId, 'A subcategory can only sit inside a main category.');
+    req(!ws.categories.some(x => x.parentId === c.id), `${c.name} has its own subcategories, so it stays a main category.`);
+  }
+}
+export function addCategory(ws, {name, kind = 'expense', group, parentId = null}) {
   req(name?.trim(), 'Name the category.'); req(['expense', 'income'].includes(kind), 'Unknown kind of category.');
-  const found = ws.categories.find(c => c.kind === kind && c.name.toLowerCase() === name.trim().toLowerCase());
+  const found = ws.categories.find(c => c.kind === kind && c.name.toLowerCase() === name.trim().toLowerCase() && (c.parentId || null) === (parentId || null));
   if (found) return found;
   let id = 'cat-' + name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   if (byId(ws.categories, id)) id += '-' + uid().slice(0, 4);
-  const c = {id, name: name.trim(), kind}; ws.categories.push(c); audit(ws, 'category.create', id, c.name); return c;
+  const c = {id, name: name.trim(), kind};
+  checkCategory(ws, c, {group, parentId});
+  if (parentId) c.parentId = parentId;
+  if (group !== undefined && kind === 'expense') c.group = group || '';
+  ws.categories.push(c); audit(ws, 'category.create', id, c.name); return c;
 }
-export function setCategoryBudget(ws, {categoryId, amountMinor, month, funding}) {
+export function updateCategory(ws, id, {name, group, parentId}) {
+  const c = byId(ws.categories, id); req(c, 'Category not found.');
+  checkCategory(ws, c, {group, parentId});
+  if (name !== undefined) { req(String(name).trim(), 'Name the category.'); c.name = String(name).trim(); }
+  // null: follow the main category (or the default); '': deliberately not grouped.
+  if (group !== undefined && c.kind === 'expense') { if (group === null) delete c.group; else c.group = group; }
+  if (parentId !== undefined) { if (parentId) c.parentId = parentId; else delete c.parentId; }
+  audit(ws, 'category.update', id, c.name); return c;
+}
+// Spending in a period by group (needs, wants, savings and debt) and by main category.
+export function spendingByGroup(ws, opts = {}) {
+  const out = {need: 0, want: 0, save: 0, none: 0};
+  for (const [id, v] of Object.entries(expensesByCategory(ws, opts))) out[categoryGroup(ws, id) || 'none'] += v;
+  return out;
+}
+export function spendingByMainCategory(ws, opts = {}) {
+  const out = {};
+  for (const [id, v] of Object.entries(expensesByCategory(ws, opts))) { const m = mainCategory(ws, id); (out[m] ||= {totalMinor: 0, parts: {}}).totalMinor += v; if (m !== id) out[m].parts[id] = (out[m].parts[id] || 0) + v; }
+  return out;
+}
+// What a commitment costs in an average month (bills, budgets), for the monthly overview.
+const PER_MONTH = {monthly: 1, budget: 1, semimonthly: 2, weekly: 52 / 12, fortnightly: 26 / 12, quarterly: 1 / 3, annual: 1 / 12};
+export function monthlyEquivalent(v) {
+  const f = v.schedule?.freq; if (v.amountMinor == null || !f || f === 'once') return null;
+  const k = PER_MONTH[f] ?? (f === 'months' ? 1 / (v.schedule.interval || 1) : f === 'days' ? 30.4375 / (v.schedule.interval || 1) : null);
+  return k == null ? null : Math.round(v.amountMinor * k);
+}
+// The month at a glance: expected income, commitments by group and by the account that pays them.
+export function monthlyOverview(ws) {
+  const inc = sum(ws.incomeSources.filter(x => !x.archived).map(x => { const v = x.versions.at(-1); return v.expectedMinor == null ? 0 : Math.round(v.expectedMinor * (PER_MONTH[v.schedule?.freq] ?? 0)); }));
+  const groups = {need: 0, want: 0, save: 0, none: 0}, accounts = {}, unknown = [];
+  for (const o of ws.obligations) if (o.status === 'active' && o.kind !== 'card') {
+    const v = currentVersion(o), m = monthlyEquivalent(v);
+    if (m == null) { if (v.schedule?.freq !== 'once') unknown.push(o.name); continue; }
+    groups[categoryGroup(ws, o.categoryId) || 'none'] += m;
+    const acct = o.fundingAccountId || ''; accounts[acct] = (accounts[acct] || 0) + m;
+  }
+  return {incomeMinor: inc, groups, accounts, totalMinor: sum(Object.values(groups)), unknown};
+}
+export function setCategoryBudget(ws, {categoryId, amountMinor, month, funding, fundingAccountId}) {
   const cat = byId(ws.categories, categoryId); req(cat && cat.kind === 'expense', 'Choose a spending category.');
   const from = month + '-01', existing = categoryBudget(ws, categoryId);
   if (!amountMinor) {
@@ -872,7 +985,8 @@ export function setCategoryBudget(ws, {categoryId, amountMinor, month, funding})
     return null;
   }
   req(isInt(amountMinor) && amountMinor > 0, 'Enter a budget above zero.');
-  if (!existing) return addObligation(ws, {name: cat.name + ' budget', categoryId, amountMinor, schedule: {freq: 'budget', anchor: from}, from, priority: 'normal', kind: 'bill', funding});
+  if (!existing) return addObligation(ws, {name: cat.name + ' budget', categoryId, amountMinor, schedule: {freq: 'budget', anchor: from}, from, priority: 'normal', kind: 'bill', funding, fundingAccountId: fundingAccountId || null});
+  if (fundingAccountId !== undefined) existing.fundingAccountId = fundingAccountId || null;
   reviseObligation(ws, existing.id, {amountMinor, amountType: 'fixed', from, schedule: {...currentVersion(existing).schedule}, ...(funding ? {funding} : {})});
   // An unfunded occurrence for this month follows the new amount right away.
   for (const occ of ws.occurrences) if (occ.obligationId === existing.id && occ.periodStart >= from && occ.status !== 'cancelled') occ.amountMinor = amountMinor;
@@ -898,6 +1012,57 @@ export function billsVsPaid(ws, month) {
   const from = month + '-01', to = monthEnd(from);
   const list = ws.occurrences.filter(o => !o.periodStart && o.status !== 'cancelled' && o.dueDate >= from && o.dueDate <= to && o.amountMinor != null);
   return {dueMinor: sum(list.map(o => o.amountMinor)), paidMinor: sum(list.map(o => Math.min(o.amountMinor, settledAmount(o)))), count: list.length, paidCount: list.filter(o => settledAmount(o) >= o.amountMinor).length};
+}
+
+// ---------- loan schedules ----------
+// Projects a loan from today's balance with the rate and monthly payment you entered (reducing balance).
+// An estimate: lenders may charge differently (add-on or flat rates, fees).
+export function loanInterestFor(ws, loanId, {asOf} = {}) {
+  const a = account(ws, loanId); if (a.type !== 'loan' || a.ratePct == null) return null;
+  return Math.round(balance(ws, loanId, {asOf}) * a.ratePct / 1200);
+}
+export function loanSchedule(ws, loanId, {from, months = 600} = {}) {
+  const a = account(ws, loanId); req(a.type === 'loan', 'Choose a loan account.');
+  if (!from) { const t = today(ws.settings.timeZone); from = a.openingDate > t ? a.openingDate : t; } // a loan entered ahead of its start
+  if (a.ratePct == null || !a.paymentMinor) return {ready: false, message: 'Add the interest rate and the usual monthly payment (Edit) to see when it is paid off.'};
+  const bill = ws.obligations.find(o => o.payToAccountId === a.id && o.status === 'active' && currentVersion(o).schedule?.anchor);
+  const next = bill && scheduleDates(currentVersion(bill).schedule, from, addDays(from, 400), ws.settings.holidays)[0]?.due;
+  const first = next || addMonthsClamped(from, 1);
+  let bal = balance(ws, loanId, {asOf: from}), interestTotal = 0; const rows = [];
+  if (bal <= 0) return {ready: true, rows, payoffDate: null, totalInterestMinor: 0, paidOff: true, estimate: true};
+  for (let n = 1; n <= months && bal > 0; n++) {
+    const interest = Math.round(bal * a.ratePct / 1200), pay = Math.min(a.paymentMinor, bal + interest);
+    if (pay <= interest) return {ready: true, rows, never: true, message: `A payment of ${formatMoney(a.paymentMinor, a.currency)} does not cover the monthly interest (${formatMoney(interest, a.currency)}), so the balance never falls.`, estimate: true};
+    bal -= pay - interest; interestTotal += interest;
+    rows.push({n, date: addMonthsClamped(first, n - 1), paymentMinor: pay, interestMinor: interest, principalMinor: pay - interest, balanceMinor: bal});
+  }
+  return {ready: true, rows, payoffDate: rows.at(-1)?.date || null, totalInterestMinor: interestTotal, months: rows.length, estimate: true};
+}
+// Paying a loan from a plan or from Bills: when the loan has a rate, the interest part is shown as an expense
+// and only the rest reduces the balance.
+function payInto(ws, {date, fromId, toId, amountMinor, memo}) {
+  const to = account(ws, toId);
+  if (to.type === 'loan' && to.ratePct != null) {
+    const interest = Math.min(amountMinor, loanInterestFor(ws, toId, {asOf: date}) || 0);
+    return recordLoanPayment(ws, {date, fromId, loanId: toId, principalMinor: amountMinor - interest, interestMinor: interest, memo});
+  }
+  return recordTransfer(ws, {date, fromId, toId, amountMinor, memo});
+}
+
+// ---------- depreciation ----------
+// Straight-line from the value when you added the asset to its value at the end of its life.
+// FundIt only suggests the figure; the value changes when you accept it.
+export function depreciatedValue(ws, assetId, on = today(ws.settings.timeZone)) {
+  const a = account(ws, assetId); if (a.type !== 'asset' || !a.depreciation) return null;
+  const start = openingOf(ws, assetId), life = a.depreciation.lifeYears * 12;
+  const d0 = D(start.date), d1 = D(on), months = Math.max(0, (d1.getUTCFullYear() - d0.getUTCFullYear()) * 12 + d1.getUTCMonth() - d0.getUTCMonth() - (d1.getUTCDate() < d0.getUTCDate() ? 1 : 0));
+  const res = Math.min(a.depreciation.residualMinor, start.amountMinor);
+  return Math.max(res, Math.round(start.amountMinor - (start.amountMinor - res) * Math.min(1, months / life)));
+}
+export function depreciationSuggestion(ws, assetId, on = today(ws.settings.timeZone)) {
+  const v = depreciatedValue(ws, assetId, on); if (v == null) return null;
+  const now = balance(ws, assetId, {asOf: on});
+  return v < now - 10 ** minorDigits(account(ws, assetId).currency) ? {suggestedMinor: v, currentMinor: now} : null;
 }
 
 // ---------- property, vehicles and other assets ----------

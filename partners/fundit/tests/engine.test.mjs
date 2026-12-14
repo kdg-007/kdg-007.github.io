@@ -449,7 +449,7 @@ test('AT-01 monthly groceries funded once on the first payday, even after that p
   const {ws, bank, pay} = payroll(10000);
   F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(3000), month: '2027-01'});
   const {c: c1, r: r1} = plan(ws, '2027-01-01', '2027-01-14');
-  assert.equal(line(r1, 'Food budget').amountMinor, P(3000));
+  assert.equal(line(r1, 'Food budget (Jan)').amountMinor, P(3000));
   F.approvePlan(ws, c1.id, {acknowledge: true});
   F.recordExpense(ws, {date: '2027-01-10', accountId: bank.id, amountMinor: P(1000), categoryId: 'cat-food'});
   const closed = F.closeCycle(ws, c1.id, {on: '2027-01-15'});
@@ -637,4 +637,93 @@ test('stopping an income keeps received pay and removes expected pay from that d
   assert.equal(ws.incomeOccurrences.filter(o => o.journalId).length, 1, 'received pay stays');
   F.ensureIncome(ws, '2027-04-01');
   assert.equal(ws.incomeOccurrences.filter(o => o.sourceId === pay.id && o.date >= '2027-01-20').length, 0, 'not regenerated');
+});
+
+// ---------- lessons from the earlier personal budget workbook (synthetic figures) ----------
+test('accounts with a job: a plan lists the money to move into them, and moving it is recorded once', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const payroll = F.addAccount(ws, {name: 'Payroll', type: 'bank', openingMinor: P(50000), openingDate: '2027-01-01'});
+  const bills = F.addAccount(ws, {name: 'Bills account', type: 'bank', purpose: 'Bill payments', openingDate: '2027-01-01'});
+  const daily = F.addAccount(ws, {name: 'Daily', type: 'wallet', purpose: 'Daily expenses', openingDate: '2027-01-01'});
+  assert.equal(F.account(ws, bills.id).purpose, 'Bill payments');
+  F.addIncomeSource(ws, {name: 'Pay', accountId: payroll.id, expectedMinor: P(40000), schedule: {freq: 'monthly', anchor: '2027-01-15'}});
+  F.addObligation(ws, {name: 'Mortgage', amountMinor: P(19000), schedule: monthly('2027-01-19'), fundingAccountId: bills.id});
+  F.addObligation(ws, {name: 'Car loan', amountMinor: P(15000), schedule: monthly('2027-01-20'), fundingAccountId: bills.id});
+  F.addObligation(ws, {name: 'Water', amountMinor: P(600), schedule: monthly('2027-01-20'), fundingAccountId: daily.id});
+  F.addObligation(ws, {name: 'Gym', amountMinor: P(1000), schedule: monthly('2027-01-20'), fundingAccountId: payroll.id});
+  const c = F.createCycle(ws, {start: '2027-01-15', end: '2027-01-29'}); F.generatePlan(ws, c.id, {asOf: '2027-01-15'}); F.approvePlan(ws, c.id);
+  const moves = F.accountMoves(ws, c.id);
+  assert.deepEqual(moves.map(m => [F.account(ws, m.toAccountId).name, m.leftMinor]).sort(), [['Bills account', P(34000)], ['Daily', P(600)]]);
+  F.recordAccountMove(ws, c.id, {toAccountId: bills.id, amountMinor: P(34000), date: '2027-01-15'});
+  assert.equal(F.accountMoves(ws, c.id).find(m => m.toAccountId === bills.id).leftMinor, 0);
+  assert.equal(F.balance(ws, bills.id), P(34000)); assert.equal(F.balance(ws, payroll.id), P(16000));
+  assert.equal(F.expenseTotal(ws), 0, 'moving money between your accounts is not spending');
+  const mo = F.monthlyOverview(ws);
+  assert.equal(mo.accounts[bills.id], P(34000)); assert.equal(mo.incomeMinor, P(40000));
+});
+
+test('category groups and subcategories: needs, wants, savings and debt; roll-up into main categories', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const bank = F.addAccount(ws, {name: 'Bank', type: 'bank', openingMinor: P(10000), openingDate: '2027-01-01'});
+  const elec = F.addCategory(ws, {name: 'Electricity', parentId: 'cat-utilities'});
+  const dining = F.addCategory(ws, {name: 'Dining out', group: 'want'});
+  assert.equal(F.categoryGroup(ws, elec.id), 'need', 'takes the group of its main category');
+  assert.equal(F.categoryLabel(ws, elec.id), 'Utilities › Electricity');
+  assert.throws(() => F.addCategory(ws, {name: 'Deeper', parentId: elec.id}), /main category/);
+  assert.throws(() => F.updateCategory(ws, 'cat-utilities', {parentId: 'cat-housing'}), /own subcategories/);
+  assert.throws(() => F.updateCategory(ws, dining.id, {group: 'luxury'}), /needs, wants/);
+  F.recordExpense(ws, {date: '2027-01-05', accountId: bank.id, amountMinor: P(3000), categoryId: elec.id});
+  F.recordExpense(ws, {date: '2027-01-06', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-utilities'});
+  F.recordExpense(ws, {date: '2027-01-07', accountId: bank.id, amountMinor: P(2000), categoryId: dining.id});
+  F.recordExpense(ws, {date: '2027-01-08', accountId: bank.id, amountMinor: P(700), categoryId: 'cat-other'});
+  assert.deepEqual(F.spendingByGroup(ws), {need: P(3500), want: P(2000), save: 0, none: P(700)});
+  const main = F.spendingByMainCategory(ws);
+  assert.equal(main['cat-utilities'].totalMinor, P(3500)); assert.equal(main['cat-utilities'].parts[elec.id], P(3000));
+  F.updateCategory(ws, 'cat-other', {group: 'save'});
+  assert.equal(F.spendingByGroup(ws).save, P(700));
+});
+
+test('loan schedule: projected payoff from the rate and payment; plan payments split interest from principal', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const bank = F.addAccount(ws, {name: 'Bank', type: 'bank', openingMinor: P(100000), openingDate: '2027-01-01'});
+  const loan = F.addAccount(ws, {name: 'Personal loan', type: 'loan', openingMinor: P(120000), openingDate: '2027-01-01', ratePct: 12, paymentMinor: P(10000)});
+  const s = F.loanSchedule(ws, loan.id, {from: '2027-01-01'});
+  assert.equal(s.rows[0].interestMinor, P(1200)); assert.equal(s.rows[0].principalMinor, P(8800));
+  assert.equal(s.months, 13); assert.equal(s.rows.at(-1).balanceMinor, 0);
+  assert.equal(s.rows[1].date, '2027-03-01');
+  assert.ok(s.totalInterestMinor > P(8000) && s.totalInterestMinor < P(9000));
+  const bill = F.addObligation(ws, {name: 'Loan payment', amountMinor: P(10000), schedule: monthly('2027-01-25'), payToAccountId: loan.id, fundingAccountId: bank.id});
+  F.payOccurrence(ws, (F.ensureOccurrences(ws, '2027-01-31'), ws.occurrences.find(o => o.obligationId === bill.id)).id, {date: '2027-01-25', accountId: bank.id, amountMinor: P(10000)});
+  assert.equal(F.balance(ws, loan.id), P(111200), 'principal 8,800 off the balance');
+  assert.equal(F.expenseTotal(ws), P(1200), 'interest 1,200 is spending');
+  F.updateAccount(ws, loan.id, {paymentMinor: P(1000)});
+  assert.equal(F.loanSchedule(ws, loan.id, {from: '2027-02-01'}).never, true, 'a payment below the interest never pays it off');
+  F.updateAccount(ws, loan.id, {ratePct: null});
+  assert.equal(F.loanSchedule(ws, loan.id, {from: '2027-02-01'}).ready, false, 'no rate: asks for it instead of guessing');
+});
+
+test('depreciation: straight-line suggestion, applied only when accepted, never below the end value', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const car = F.addAccount(ws, {name: 'Car', type: 'asset', subtype: 'vehicle', openingMinor: P(960000), openingDate: '2027-01-15', depreciation: {lifeYears: 8, residualMinor: P(0)}});
+  assert.equal(F.depreciatedValue(ws, car.id, '2027-02-14'), P(960000), 'a month is not up yet');
+  assert.equal(F.depreciatedValue(ws, car.id, '2027-02-15'), P(950000), '960,000 over 96 months: 10,000 a month');
+  const sug = F.depreciationSuggestion(ws, car.id, '2028-01-15');
+  assert.deepEqual(sug, {suggestedMinor: P(840000), currentMinor: P(960000)});
+  assert.equal(F.balance(ws, car.id), P(960000), 'nothing changes until accepted');
+  F.revalueAsset(ws, {accountId: car.id, valueMinor: sug.suggestedMinor, date: '2028-01-15', memo: 'Depreciation'});
+  assert.equal(F.depreciationSuggestion(ws, car.id, '2028-01-15'), null);
+  assert.equal(F.expenseTotal(ws), 0, 'depreciation changes net worth, not spending');
+  F.updateAccount(ws, car.id, {depreciation: {lifeYears: 8, residualMinor: P(200000)}});
+  assert.equal(F.depreciatedValue(ws, car.id, '2040-01-01'), P(200000));
+});
+
+test('a subcategory set back to "same as main" follows its main category again', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const sub = F.addCategory(ws, {name: 'Takeout', parentId: 'cat-food', group: 'want'});
+  assert.equal(F.categoryGroup(ws, sub.id), 'want');
+  F.updateCategory(ws, sub.id, {group: null});
+  assert.equal(F.categoryGroup(ws, sub.id), 'need');
+  F.updateCategory(ws, 'cat-food', {group: ''});
+  assert.equal(F.categoryGroup(ws, 'cat-food'), null, 'deliberately not grouped');
+  assert.equal(F.categoryGroup(ws, sub.id), null);
 });
