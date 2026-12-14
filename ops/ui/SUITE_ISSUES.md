@@ -299,3 +299,25 @@ From the FundIt developer recommendations v1.1 (accepted items; acceptance tests
 - Import format v1 additions: Categories sheet (category, main_category, group), Accounts purpose / rate_pct / monthly_payment / life_years / end_value, Budgets paid_from, categories written "Main › Sub". A built-in category's group is filled in from the workbook only if you never chose one.
 - Budget lines in plans now carry their month, e.g. "Food budget (Jan)".
 - Tests: 5 engine tests; import tests extended; FundIt browser test covers the loan estimate, depreciation note, category kinds, Reports and money to move.
+
+## 2026-12-15 · FundIt: Start over (KI-071)
+
+- **Start over** in Settings empties FundIt (accounts, people, bills, budgets, pay plans, entries) but keeps currency, time zone and rates. You type START OVER to confirm, and the sheet offers a locked backup first.
+- It saves as a new version of the same FundIt, so a connected KeepIt copy is replaced by the empty one on the next sync, instead of the old data coming back. The data from before is kept in Settings → Earlier versions on this device (last 30 saves).
+- "Remove FundIt from this device" is unchanged: it deletes the local copy only.
+- Tests: engine test for startOver; new browser test partners/design/fundit-start-over.browser.mjs (import → start over → empty → import again adds everything again → earlier version restores the data with its pay plan). Set IMPORT_WORKBOOK=<path> to try your own workbook privately; it prints the results and asserts nothing about them.
+
+## 2026-12-15 · FundIt: graphical dashboard (KI-072)
+
+- Home now leads with graphics: **Your month** (donut of a month's pay: needs, wants, savings and debt, left over; a red note when commitments exceed pay), **Each payday** (stacked bars of what each of the next 6 paydays covers, with the pay as a marker and +/− above each bar), **Where it goes** (bars by main category), **Cash ahead** (area line, lowest point marked), **Budgets this month** (rings). Net worth and Income and spending charts appear once there is history to show, instead of empty charts.
+- Colours follow the data-viz palette (blue, orange, aqua; validated light and dark); every chart has hover values and a table view; Hide amounts blurs them.
+- Getting started moves below the dashboard once accounts exist.
+- Engine: paydayLoads, monthlyOverview().mains. Forecast fix: today's expected pay counts before today's bills (it warned "cash runs out" on payday).
+- Revised the same day (owner feedback): one-screen Home on iPad landscape. Four tiles at the top (free to spend, next payday and what is left after its bills, left each month, net worth). Below them: **Where your pay goes** (donut of the six largest categories plus "everything else" and "left over", with what is left in the middle), **Paydays** (green is covered, gold is left, red is short), **Cash, next 60 days**, **Due soon** (14 days), **Budgets** rings (or what is owed on cards and loans). Colours come from FundIt's own green-and-gold family: forest, slate, terracotta, teal, gold, plum. They pass the colour-blind check in light and dark when slices have gaps and labels. Net worth and income-and-spending history moved to Reports. Portrait and phone sizes stack the same cards.
+
+## 2026-12-15 · FundIt on iPhone: tab bar and quick add (KI-073)
+
+- Phone layout (up to 700 px wide): the sidebar becomes a bottom tab bar: Home, Pay plans, a large **+** in thumb reach, Bills, More (all other sections). The header keeps the name, a sync dot and an eye icon for Hide amounts. Forms rise from the bottom with a full-width button.
+- **Quick add** replaces the long entry form behind Add expense / Add income / Transfer and the + button. The amount comes first, on the number pad. Then one tap each for category and account (most used first; the last account is preselected; a category is preselected only once you have used one), an optional note, and Today / Yesterday / Other day. Spent, Received and Moved are tabs at the top. The full form (card or loan payment, refund, someone paid for me) is one tap away.
+- `#add` opens quick add directly, for a Home Screen shortcut.
+- Tests: new partners/design/fundit-phone.browser.mjs (iPhone-sized; Chromium locally, WebKit in CI); the FundIt test now adds its expenses through quick add.

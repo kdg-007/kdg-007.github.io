@@ -727,3 +727,40 @@ test('a subcategory set back to "same as main" follows its main category again',
   assert.equal(F.categoryGroup(ws, 'cat-food'), null, 'deliberately not grouped');
   assert.equal(F.categoryGroup(ws, sub.id), null);
 });
+
+test('start over empties the workspace but keeps its identity, settings and an audit note', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  ws.settings.rates = {USD: {rate: 58}}; ws.settings.hide = true;
+  F.addAccount(ws, {name: 'Bank', type: 'bank', openingMinor: P(1000), openingDate: '2027-01-01'});
+  F.addObligation(ws, {name: 'Rent', amountMinor: P(500), schedule: monthly('2027-01-05')});
+  ws.revision = 7;
+  const fresh = F.startOver(ws);
+  assert.equal(fresh.id, ws.id); assert.equal(fresh.revision, 7);
+  assert.deepEqual([fresh.accounts.length, fresh.obligations.length, fresh.journals.length, fresh.people.length], [0, 0, 0, 0]);
+  assert.deepEqual(fresh.settings, ws.settings); assert.notEqual(fresh.settings, ws.settings, 'a copy, not shared');
+  assert.match(fresh.audit[0].detail, /cleared 1 accounts, 1 commitments, 1 entries; previous revision 7/);
+  assert.equal(F.validateWorkspace(fresh), fresh);
+  assert.equal(ws.accounts.length, 1, 'the old workspace object is untouched');
+});
+
+test('on payday, expected pay not yet received counts before that day\'s bills', () => {
+  const {ws, bank} = setup(0);
+  F.addIncomeSource(ws, {name: 'Salary', accountId: bank.id, expectedMinor: P(40000), schedule: monthly('2027-01-15')});
+  F.addObligation(ws, {name: 'Parking', amountMinor: P(4000), schedule: monthly('2027-01-15')});
+  const f = F.forecast(ws, {from: '2027-01-15', days: 10});
+  assert.equal(f.firstNegative, null);
+  assert.equal(f.series[0].cashMinor, P(36000));
+});
+
+test('payday loads: each payday covers the bills up to the next one, by group, next to its pay', () => {
+  const {ws, bank} = setup(0);
+  const food = ws.categories.find(c => c.name === 'Food'), fun = F.addCategory(ws, {name: 'Fun', kind: 'expense', group: 'want'});
+  F.addIncomeSource(ws, {name: 'Salary', accountId: bank.id, expectedMinor: P(30000), schedule: {freq: 'semimonthly', days: [15, 'last'], anchor: '2027-01-15'}});
+  F.addObligation(ws, {name: 'Rent', amountMinor: P(20000), categoryId: food.id, schedule: monthly('2027-01-20')});
+  F.addObligation(ws, {name: 'Movies', amountMinor: P(1000), categoryId: fun.id, schedule: monthly('2027-02-02')});
+  const loads = F.paydayLoads(ws, {from: '2027-01-15', count: 2});
+  assert.deepEqual(loads.map(x => x.date), ['2027-01-15', '2027-01-31']);
+  assert.equal(loads[0].payMinor, P(30000)); assert.equal(loads[0].totalMinor, P(20000));
+  assert.equal(loads[1].want, P(1000));
+  const mo = F.monthlyOverview(ws); assert.equal(mo.mains[food.id], P(20000));
+});

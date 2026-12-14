@@ -1,7 +1,7 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=7';
+import * as F from './engine.mjs?v=8';
 import {readXlsx, sheetObjects} from './xlsx-read.mjs?v=1';
-import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=1';
+import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=2';
 import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
@@ -115,11 +115,17 @@ async function refreshSchedule() {
 // ---------- render ----------
 function render() {
   document.documentElement.dataset.hide = String(localStorage.getItem('fundit.hide') === 'true');
-  $('#hide').setAttribute('aria-pressed', document.documentElement.dataset.hide); $('#hide').textContent = document.documentElement.dataset.hide === 'true' ? 'Show amounts' : 'Hide amounts';
+  const hidden = document.documentElement.dataset.hide === 'true'; $('#hide').setAttribute('aria-pressed', String(hidden)); $('#hide').setAttribute('aria-label', hidden ? 'Show amounts' : 'Hide amounts');
+  $('#hide').innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${hidden ? '<path d="M4 4l16 16"/>' : ''}</svg><span class="lbl">${hidden ? 'Show amounts' : 'Hide amounts'}</span>`;
   paintSync();
   const ws = W(), view = $('#view');
-  if (!ws) { $('#nav').innerHTML = ''; view.innerHTML = setupView(); return; }
+  if (!ws) { $('#nav').innerHTML = ''; $('#tabbar').innerHTML = ''; view.innerHTML = setupView(); return; }
   const ov = F.overview(structuredClone(ws), {on: today()});
+  const tab = (id, label, icon) => `<a href="#${id}" ${route.section === id ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></a>`;
+  $('#tabbar').innerHTML = tab('home', 'Home', '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>') + tab('plan', 'Pay plans', '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>')
+    + `<button type="button" class="tab-add" data-act="quick-add" aria-label="Quick add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>`
+    + tab('bills', `Bills${ov.overdue.length ? ` <b class="dot">${ov.overdue.length}</b>` : ''}`, '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>')
+    + `<button type="button" data-act="more-sections" ${['home', 'plan', 'bills'].includes(route.section) ? '' : 'aria-current="page"'}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>More</span></button>`;
   $('#nav').innerHTML = SECTIONS.map(([id, label]) => `<a href="#${id}" ${route.section === id ? 'aria-current="page"' : ''}>${esc(label)}${id === 'bills' && ov.overdue.length ? `<span class="count">${ov.overdue.length}</span>` : ''}</a>`).join('');
   try { view.innerHTML = ({home: homeView, plan: planView, budgets: budgetsView, bills: billsView, activity: activityView, accounts: accountsView, forecast: forecastView, debt: debtView, reports: reportsView, settings: settingsView})[route.section](ov); }
   catch (e) { console.error(e); view.innerHTML = `<div class="notice bad">This screen could not be shown: ${esc(e.message)}. Your data is unchanged.</div>`; }
@@ -138,8 +144,9 @@ function homeView(ov) {
   const guide = firstOpen < 0 ? '' : `<section class="card stack" aria-label="Getting started"><h2>Getting started</h2>${steps.map(([t, s, a, label, done], i) => `<div class="item"><span class="chip ${done ? '' : 'quiet'}">${done ? 'Done' : i + 1}</span><div class="main"><div class="title">${t}</div><div class="sub">${s}</div></div>${done ? '' : `<button class="btn sm${i === firstOpen ? ' primary' : ''}" data-act="${a}">${label}</button>`}</div>`).join('')}</section>`;
   if (!ov.hasAccounts) return `<h1>Welcome to FundIt</h1><p class="muted">Four steps get you to your first pay plan. Balances appear once you add an account.</p>${guide}`;
   const next = ov.nextIncome;
-  return `${guide ? guide + '<div style="height:18px"></div>' : ''}<div class="row between"><h1>Today</h1><div class="row"><button class="btn primary" data-act="add-entry" data-kind="expense">Add expense</button><button class="btn" data-act="add-entry" data-kind="income">Add income</button><button class="btn" data-act="add-entry" data-kind="transfer">Transfer</button></div></div>
+  return `<div class="row between"><h1>Today</h1><div class="row home-actions"><button class="btn primary" data-act="add-entry" data-kind="expense">Add expense</button><button class="btn" data-act="add-entry" data-kind="income">Add income</button><button class="btn" data-act="add-entry" data-kind="transfer">Transfer</button></div></div>
   ${dashboard(ov)}
+  ${guide ? '<div style="height:14px"></div>' + guide : ''}
   ${ov.overdue.length ? `<div class="notice bad" style="margin-top:14px"><strong>${ov.overdue.length} overdue:</strong> ${ov.overdue.map(o => esc(o.name)).join(', ')}.</div>` : ''}
   <div class="grid" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
     <section class="card"><div class="section-title" style="margin-top:0"><h2>Bills in the next 30 days</h2><a class="btn sm" href="#bills">All bills</a></div>
@@ -169,28 +176,31 @@ const cashWarning = f => { if (!f.firstNegative) return ''; const next = f.event
 const monthName = (m, long = false) => new Date(m + '-01T00:00:00').toLocaleDateString(undefined, {month: long ? 'long' : 'short', year: long ? 'numeric' : undefined});
 const plain = (minor, o) => F.formatMoney(minor, cur(), o);
 function dashboard(ov) {
-  const ws = W(), clone = structuredClone(ws), m = F.monthKey(today()), nw = F.netWorth(clone), bva = F.budgetVsActual(clone, m), bills = F.billsVsPaid(clone, m);
-  const series = F.netWorthSeries(clone, {months: 12}), flows = F.monthlyFlows(clone, {months: 6}), fc = F.forecast(clone, {from: today(), days: 60});
-  const thisFlow = flows.at(-1), savingsRate = thisFlow.incomeMinor > 0 ? Math.round((thisFlow.incomeMinor - thisFlow.spendingMinor) / thisFlow.incomeMinor * 100) : null;
-  const kpi = (label, value, sub, cls = '') => `<div class="card stat ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="small muted">${sub}</div></div>`;
-  return `<div class="grid kpis" style="margin-top:14px">
-    ${kpi('Net worth', money(nw.netMinor), `Own ${money(nw.ownMinor)}${nw.assetsMinor ? ` (property and vehicles ${money(nw.assetsMinor)})` : ''} · owe ${money(nw.oweMinor)}${nw.incomplete.length ? ' · ' + esc(nw.incomplete.join(', ')) + ' not counted' : ''}`, nw.netMinor < 0 ? 'neg' : '')}
-    ${kpi('Cash on hand', money(ov.cashMinor), `Set aside for bills ${money(ov.reservedMinor)}`)}
-    ${kpi('Free to spend', money(ov.freeMinor), 'Cash on hand minus what is set aside', ov.freeMinor < 0 ? 'neg' : 'free')}
-    ${kpi('Spent this month', money(thisFlow.spendingMinor), bva.budgetMinor ? `${money(bva.spentInBudgetsMinor)} of ${money(bva.budgetMinor)} budgeted` : savingsRate != null ? `Saved ${savingsRate}% of income` : 'No budgets set yet')}
-  </div>
-  <div class="dash">
-    <section class="card"><div class="section-title" style="margin-top:0"><h2>Budget this month</h2><a class="btn sm" href="#budgets">All budgets</a></div>${budgetBars(bva, 6)}
-      ${bills.count ? `<p class="small muted" style="margin:10px 0 0">Bills due in ${esc(monthName(m, true))}: ${bills.paidCount} of ${bills.count} paid · ${money(bills.paidMinor)} of ${money(bills.dueMinor)}</p>` : ''}</section>
-    <section class="card"><h2>Net worth</h2>${series.length > 1 ? lineChart(series.map(p => ({label: monthName(p.month), value: p.netMinor, tip: `${monthName(p.month, true)}: ${plain(p.netMinor)}`})), {name: 'Net worth by month end'}) : '<p class="muted">The trend appears after your first month.</p>'}
-      ${tableView('Net worth by month', ['Month', 'Net worth'], series.map(p => [monthName(p.month, true), plain(p.netMinor)]))}</section>
-    <section class="card"><h2>Income and spending</h2>${groupedBars(flows)}
-      ${tableView('Income and spending by month', ['Month', 'Income', 'Spending'], flows.map(f => [monthName(f.month, true), plain(f.incomeMinor), plain(f.spendingMinor)]))}</section>
-    <section class="card"><div class="section-title" style="margin-top:0"><h2>Cash ahead</h2><a class="btn sm" href="#forecast">Forecast</a></div>
-      ${lineChart(fc.series.filter((_, i) => i % 2 === 0 || i === fc.series.length - 1).map(p => ({label: dateLabel(p.date), value: p.cashMinor, tip: `${dateLabel(p.date)}: ${plain(p.cashMinor)}${p.events.length ? ' · ' + p.events.map(e => e.name).join(', ') : ''}`})), {name: 'Projected cash, next 60 days', zero: true, markLow: true})}
-      <p class="small ${fc.warning ? '' : 'muted'}" style="margin:8px 0 0">${fc.warning ? '⚠ ' + esc(cashWarning(fc)) : `Lowest point ${money(fc.low?.cashMinor ?? 0)} on ${esc(dateLabel(fc.low?.date))}.`}</p></section>
+  const ws = W(), clone = structuredClone(ws), m = F.monthKey(today()), nw = F.netWorth(clone), bva = F.budgetVsActual(clone, m);
+  const fc = F.forecast(clone, {from: today(), days: 60}), mo = F.monthlyOverview(clone), loads = F.paydayLoads(clone, {from: today(), count: 6});
+  const nextPay = loads[0], soon = ov.upcoming.filter(o => o.dueDate <= F.addDays(today(), 14));
+  const left = nextPay ? nextPay.payMinor - nextPay.totalMinor : null;
+  const tile = (label, value, sub, cls = '') => `<div class="g-tile ${cls}"><div class="label">${label}</div><div class="value amt">${value}</div><div class="sub">${sub}</div></div>`;
+  const card = (cls, title, body, link = '') => `<section class="card g-card ${cls}"><div class="g-head"><h2>${title}</h2>${link}</div>${body}</section>`;
+  const side = bva.budgetMinor ? card('g-side', 'Budgets', budgetRings(bva), '<a class="btn sm" href="#budgets">Budgets</a>')
+    : ov.owed.length ? card('g-side', 'Owed', owedBars(ov.owed), '<a class="btn sm" href="#debt">Details</a>')
+    : card('g-side', 'Budgets', '<p class="muted small">Set monthly budgets for food, transport and other day-to-day spending to see how much is left as you spend.</p><a class="btn sm" href="#budgets">Set budgets</a>');
+  return `<div class="glance">
+    <div class="card g-tiles">
+      ${tile('Free to spend', whole(ov.freeMinor), `Cash ${whole(ov.cashMinor)} · set aside ${whole(ov.reservedMinor)}`, ov.freeMinor < 0 ? 'neg' : 'hero')}
+      ${tile('Next payday', nextPay ? esc(dateLabel(nextPay.date).replace(/,? \d{4}$/, '')) : '—', nextPay ? `${whole(nextPay.payMinor)} in · ${left < 0 ? `<b class="bad">${whole(-left)} short</b>` : `<b class="good">${whole(left)} left</b>`} after bills` : 'No income set up')}
+      ${tile('Left each month', whole(mo.incomeMinor - mo.totalMinor), `of ${whole(mo.incomeMinor)} pay, after bills and budgets`, mo.incomeMinor - mo.totalMinor < 0 ? 'neg' : '')}
+      ${tile('Net worth', whole(nw.netMinor), `Own ${whole(nw.ownMinor)}${nw.assetsMinor ? ` (property and vehicles ${whole(nw.assetsMinor)})` : ''} · owe ${whole(nw.oweMinor)}`)}
+    </div>
+    ${card('g-pie', 'Where your pay goes', payDonut(mo), '<a class="btn sm" href="#reports">Reports</a>')}
+    ${card('g-pay', 'Paydays', loads.length ? paydayChart(loads) : '<p class="muted small">Add your income to see what each payday covers.</p>', '<a class="btn sm" href="#plan">Pay plans</a>')}
+    ${card('g-cash', 'Cash, next 60 days', lineChart(fc.series.filter((_, i) => i % 2 === 0 || i === fc.series.length - 1).map(p => ({label: dateLabel(p.date).replace(/,? \d{4}$/, ''), value: p.cashMinor, tip: `${dateLabel(p.date)}: ${plain(p.cashMinor)}${p.events.length ? ' · ' + p.events.map(e => e.name).join(', ') : ''}`})), {name: 'Projected cash, next 60 days', zero: true, markLow: true, area: true, w: 360, h: 150})
+      + `<p class="small ${fc.warning ? 'bad' : 'muted'} g-note">${fc.warning ? '⚠ ' + esc(cashWarning(fc)) : `Lowest ${whole(fc.low?.cashMinor ?? 0)} on ${esc(dateLabel(fc.low?.date).replace(/,? \d{4}$/, ''))}`}</p>`, '<a class="btn sm" href="#forecast">Forecast</a>')}
+    ${card('g-due', 'Due soon', soon.length ? `<div class="g-due-list">${soon.slice(0, 8).map(o => `<a class="g-due-row ${o.state === 'overdue' ? 'late' : ''}" href="#bills/${o.obligationId}"><span class="d">${esc(dateLabel(o.dueDate).replace(/,? \d{4}$/, ''))}</span><span class="n">${esc(o.name)}</span><span class="a amt">${o.leftMinor == null ? '?' : esc(short(o.leftMinor))}</span></a>`).join('')}${soon.length > 8 ? `<a class="small muted" href="#bills">+${soon.length - 8} more</a>` : ''}</div>` : '<p class="muted small">Nothing due in the next two weeks.</p>', '<a class="btn sm" href="#bills">Bills</a>')}
+    ${side}
   </div>`;
 }
+const whole = minor => `${minor < 0 ? '−' : ''}${esc(F.formatMoney(Math.abs(Math.round(minor / 100)) * 100, cur()).replace(/\.00$/, ''))}`;
 function tableView(caption, head, rows) {
   return rows.length ? `<details class="tableview"><summary class="small">Show as table</summary><table><caption class="sr">${esc(caption)}</caption><thead><tr>${head.map((h, i) => `<th${i ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i ? ' class="num amt"' : ''}>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></details>` : '';
 }
@@ -205,18 +215,19 @@ function budgetBars(bva, limit = 99) {
     ${extra.length ? `<p class="small muted" style="margin:8px 0 0">Also spent without a budget: <span class="num amt">${esc(plain(bva.unbudgetedMinor))}</span></p>` : ''}`;
 }
 // A single-series line with a hover point per value (crosshair + tooltip via data-tip).
-function lineChart(points, {name, zero = false, markLow = false} = {}) {
-  if (points.length < 2) return '';
-  const w = 520, h = 170, l = 8, r = 8, t = 12, b = 26, vals = points.map(p => p.value), max = Math.max(...vals, zero ? 0 : -Infinity), min = Math.min(...vals, zero ? 0 : Infinity);
+function lineChart(points, {name, zero = false, markLow = false, area = false, w: W_ = 440, h: H_ = 190} = {}) {
+  if (points.length < 2) return ''; const gid = ++gradSeq;
+  const w = W_, h = H_, l = 6, r = 6, t = 14, b = 24, vals = points.map(p => p.value), max = Math.max(...vals, zero ? 0 : -Infinity), min = Math.min(...vals, zero ? 0 : Infinity);
   const pad = (max - min) * 0.08 || Math.abs(max) * 0.1 || 1, hi = max + pad, lo = min - pad;
   const X = i => l + i / (points.length - 1) * (w - l - r), Y = v => t + (hi - v) / (hi - lo) * (h - t - b);
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(p.value).toFixed(1)}`).join('');
   const lowI = markLow ? vals.indexOf(Math.min(...vals)) : -1, step = (w - l - r) / (points.length - 1);
   return `<svg class="chart amt" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(name)}">
     ${lo < 0 && hi > 0 ? `<line x1="${l}" x2="${w - r}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)" stroke-width="1"/><text x="${w - r}" y="${Y(0) - 4}" text-anchor="end" font-size="11" fill="var(--muted)">0</text>` : ''}
-    <path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${area ? `<defs><linearGradient id="g${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--s1)" stop-opacity=".32"/><stop offset="1" stop-color="var(--s1)" stop-opacity="0"/></linearGradient></defs><path d="${d}L${X(points.length - 1).toFixed(1)} ${h - b}L${X(0).toFixed(1)} ${h - b}Z" fill="url(#g${gid})"/>` : ''}
+    <path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
     ${lowI >= 0 ? `<circle cx="${X(lowI)}" cy="${Y(vals[lowI])}" r="5" fill="${vals[lowI] < 0 ? 'var(--bad)' : 'var(--s1)'}" stroke="var(--paper)" stroke-width="2"/>` : `<circle cx="${X(points.length - 1)}" cy="${Y(vals.at(-1))}" r="4.5" fill="var(--s1)" stroke="var(--paper)" stroke-width="2"/>`}
-    <text x="${l}" y="${h - 6}" font-size="11" fill="var(--muted)">${esc(points[0].label)}</text><text x="${w - r}" y="${h - 6}" font-size="11" fill="var(--muted)" text-anchor="end">${esc(points.at(-1).label)}</text>
+    <text x="${l}" y="${h - 6}" font-size="12" fill="var(--muted)">${esc(points[0].label)}</text><text x="${w - r}" y="${h - 6}" font-size="11" fill="var(--muted)" text-anchor="end">${esc(points.at(-1).label)}</text>
     ${points.map((p, i) => `<rect class="hit" x="${(X(i) - step / 2).toFixed(1)}" y="${t}" width="${step.toFixed(1)}" height="${h - t - b}" fill="transparent" data-tip="${esc(p.tip)}" data-x="${X(i).toFixed(1)}"/>`).join('')}
     <line class="cross" x1="0" x2="0" y1="${t}" y2="${h - b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/>
   </svg>`;
@@ -232,6 +243,56 @@ function groupedBars(flows) {
     ${flows.map((f, i) => { const cx = l + slot * i + slot / 2; return `<g>${bar(cx - bw - 1, f.incomeMinor, '--s1')}${bar(cx + 1, f.spendingMinor, '--s2')}<text x="${cx}" y="${h - 8}" font-size="11" text-anchor="middle" fill="var(--muted)">${esc(monthName(f.month))}</text>
       <rect class="hit" x="${l + slot * i}" y="${t}" width="${slot}" height="${h - t - b}" fill="transparent" data-tip="${esc(`${monthName(f.month, true)} · income ${plain(f.incomeMinor)} · spending ${plain(f.spendingMinor)}`)}"/></g>`; }).join('')}
   </svg>`;
+}
+
+// ---------- dashboard graphics ----------
+// Category colours come from FundIt's own earthy palette (validated for colour-blind separation, light and dark, with gaps between slices).
+const CATS = ['--c1', '--c2', '--c3', '--c4', '--c5', '--c6'];
+const short = minor => { try { return new Intl.NumberFormat(undefined, {style: 'currency', currency: cur(), notation: 'compact', maximumFractionDigits: Math.abs(minor) >= 1e8 ? 1 : 0}).format(minor / 100); } catch { return plain(minor); } };
+const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
+let gradSeq = 0;
+function donut(segments, {total, center, sub, name, centerCls = ''}) {
+  const r = 80, c = 2 * Math.PI * r, shown = segments.filter(x => x.value > 0), gap = shown.length > 1 ? 2.5 : 0; let at = 0;
+  const arcs = shown.map(x => { const len = x.value / total * c, a = `<circle cx="110" cy="110" r="${r}" fill="none" stroke="var(${x.color})" stroke-width="34" stroke-dasharray="${Math.max(0, len - gap).toFixed(2)} ${(c - Math.max(0, len - gap)).toFixed(2)}" stroke-dashoffset="${(-at).toFixed(2)}" transform="rotate(-90 110 110)" data-tip="${esc(`${x.label}: ${plain(x.value)} a month · ${pct(x.value, total)}%`)}" class="slice"/>`; at += len; return a; }).join('');
+  return `<svg class="chart amt donut" viewBox="0 0 220 220" role="img" aria-label="${esc(name)}"><circle cx="110" cy="110" r="${r}" fill="none" stroke="var(--track)" stroke-width="34"/>${arcs}
+    <text x="110" y="108" text-anchor="middle" font-size="28" font-weight="750" fill="${centerCls === 'neg' ? 'var(--bad)' : 'var(--green-strong)'}" letter-spacing="-.5">${esc(center)}</text><text x="110" y="130" text-anchor="middle" font-size="12.5" fill="var(--muted)">${esc(sub)}</text></svg>`;
+}
+// Where your pay goes: the six largest categories of bills and budgets, the rest together, and what is left.
+function payDonut(mo) {
+  const ws = W(), rows = Object.entries(mo.mains).filter(([, v]) => v > 0).map(([id, v]) => ({label: F.byId(ws.categories, id)?.name || 'No category', value: v})).sort((a, b) => b.value - a.value);
+  if (!rows.length && !mo.incomeMinor) return '<p class="muted small">Add bills, budgets and income to see where your pay goes.</p>';
+  const top = rows.slice(0, 6).map((x, i) => ({...x, color: CATS[i]})), rest = rows.slice(6).reduce((a, x) => a + x.value, 0), left = mo.incomeMinor - mo.totalMinor;
+  if (rest) top.push({label: 'Everything else', value: rest, color: '--c0'});
+  if (left > 0) top.push({label: 'Left over', value: left, color: '--track-strong'});
+  const total = Math.max(mo.incomeMinor, mo.totalMinor);
+  return `<div class="g-donut">${donut(top, {total, center: short(left), sub: left < 0 ? 'short each month' : 'left each month', name: 'Where a month of pay goes', centerCls: left < 0 ? 'neg' : ''})}
+    <ul class="dlegend">${top.map(x => `<li data-tip="${esc(`${x.label}: ${plain(x.value)} a month`)}"><i style="background:var(${x.color})"></i><span class="name">${esc(x.label)}</span><span class="pct">${pct(x.value, total)}%</span></li>`).join('')}</ul></div>
+    ${left < 0 ? `<p class="small bad g-note">Bills and budgets are ${esc(short(-left))} more than your pay each month.</p>` : ''}`;
+}
+// Paydays: green is what the payday has to cover, gold what is left; red past the pay line is a shortfall.
+function paydayChart(loads) {
+  const w = 360, h = 190, l = 2, r = 2, t = 22, b = 22, max = Math.max(1, ...loads.flatMap(x => [x.payMinor, x.totalMinor])) * 1.02;
+  const slot = (w - l - r) / loads.length, bw = Math.min(36, slot * .62), base = h - b, H = v => v / max * (base - t);
+  const bars = loads.map((x, i) => {
+    const cx = l + slot * i + slot / 2, x0 = cx - bw / 2, covered = Math.min(x.totalMinor, x.payMinor), short_ = Math.max(0, x.totalMinor - x.payMinor), left = Math.max(0, x.payMinor - x.totalMinor);
+    const yC = base - H(covered), yTop = base - H(covered + left + short_), rnd = (y0, y1, fill, top) => { const hh = y0 - y1; if (hh <= 0) return ''; return top && hh > 5 ? `<path d="M${x0} ${y0}V${y1 + 5}q0 -5 5 -5h${bw - 10}q5 0 5 5V${y0}z" fill="var(${fill})"/>` : `<rect x="${x0}" y="${y1}" width="${bw}" height="${hh}" fill="var(${fill})"/>`; };
+    return `<g>${rnd(base, yC, '--c1', !left && !short_)}${left ? rnd(yC - 2, yTop, '--c5', true) : ''}${short_ ? rnd(yC - 2, yTop, '--bad', true) : ''}
+      <text x="${cx}" y="${yTop - 6}" text-anchor="middle" font-size="12" font-weight="750" fill="${short_ ? 'var(--bad)' : 'var(--gold-ink)'}">${short_ ? '−' + esc(short(short_)) : '+' + esc(short(left))}</text>
+      <text x="${cx}" y="${h - 5}" text-anchor="middle" font-size="11.5" fill="var(--muted)">${esc(dateLabel(x.date).replace(/,? \d{4}$/, ''))}</text>
+      <rect class="hit" x="${l + slot * i}" y="0" width="${slot}" height="${base}" fill="transparent" data-tip="${esc(`${dateLabel(x.date)} · pay ${plain(x.payMinor)} · to cover ${plain(x.totalMinor)} · ${short_ ? 'short ' + plain(short_) : plain(left) + ' left'}`)}"/></g>`; }).join('');
+  return `<div class="legend small"><span><i style="background:var(--c1)"></i>Bills and budgets</span><span><i style="background:var(--c5)"></i>Left</span>${loads.some(x => x.totalMinor > x.payMinor) ? '<span><i style="background:var(--bad)"></i>Short</span>' : ''}</div>
+  <svg class="chart amt" viewBox="0 0 ${w} ${h}" role="img" aria-label="What each coming payday covers"><line x1="${l}" x2="${w - r}" y1="${base}" y2="${base}" stroke="var(--line)"/>${bars}</svg>`;
+}
+function budgetRings(bva) {
+  const rows = bva.rows.filter(r => r.budgetMinor).slice(0, 3);
+  return `<div class="rings">${rows.map(r => { const used = Math.min(1, r.spentMinor / r.budgetMinor), c = 2 * Math.PI * 34, over = r.state === 'over', near = r.state === 'near';
+    return `<figure class="ring" data-tip="${esc(`${r.name}: ${plain(r.spentMinor)} of ${plain(r.budgetMinor)}`)}"><svg viewBox="0 0 90 90" class="amt" role="img" aria-label="${esc(`${r.name}: ${pct(r.spentMinor, r.budgetMinor)}% used`)}"><circle cx="45" cy="45" r="34" fill="none" stroke="var(--track)" stroke-width="10"/>
+      ${used > 0 ? `<circle cx="45" cy="45" r="34" fill="none" stroke="var(${over ? '--bad' : near ? '--c5' : '--c1'})" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(used * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 45 45)"/>` : ''}
+      <text x="45" y="50" text-anchor="middle" font-size="16" font-weight="750" fill="var(--ink)">${pct(r.spentMinor, r.budgetMinor)}%</text></svg><figcaption>${esc(r.name)}<span class="small muted">${over ? esc(short(-r.leftMinor)) + ' over' : esc(short(r.leftMinor)) + ' left'}</span></figcaption></figure>`; }).join('')}</div>`;
+}
+function owedBars(owed) {
+  const max = Math.max(1, ...owed.map(o => o.owedMinor));
+  return `<div class="hbars">${owed.slice(0, 5).map(o => `<div class="hbar" data-tip="${esc(`${o.account.name}: ${plain(o.owedMinor)}`)}"><span class="name">${esc(o.account.name)}</span><span class="track"><span class="fill" style="width:${(o.owedMinor / max * 100).toFixed(1)}%"></span></span><span class="amt num small">${esc(short(o.owedMinor))}</span></div>`).join('')}</div>`;
 }
 
 // ---------- budgets ----------
@@ -417,6 +478,57 @@ function activityView() {
   ${list.length ? `<div class="card list">${list.map(j => { const amt = amountOf(j), neutral = ['transfer', 'card-payment', 'loan-payment', 'loan-draw', 'reimburse'].includes(j.type);
     return `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${acctName(j) ? ' · ' + esc(acctName(j)) : ''}${j.categoryId && !neutral ? ' · ' + catName(j.categoryId) : ''}</div></div>${j.reversedBy ? chip('reversed', 'quiet') : ''}<div class="num">${neutral ? money(amt) : money(amt, {sign: true})}</div>${j.reversedBy || j.reversalOf ? '' : `<button class="btn sm" data-act="reverse" data-id="${j.id}" aria-label="Reverse ${esc(j.memo)}">Reverse</button>`}</div>`; }).join('')}</div>`
     : `<div class="card empty"><h2>No entries ${q ? 'match' : 'yet'}</h2><p>Add expenses as they happen, or import a CSV from your bank.</p></div>`}`;
+}
+// Quick add: the phone-first way to record spending. Amount first (number pad), then one tap each for category and account.
+// Categories and accounts you use most come first; the last account used is preselected. Other entry types use the full form.
+function usage(ws, days = 120) {
+  const since = F.addDays(today(), -days), cats = {}, accts = {}, used = {};
+  for (const j of ws.journals) if (j.date >= since && !j.reversedBy && !j.reversalOf && j.type !== "opening") {
+    if (j.categoryId) { cats[j.categoryId] = (cats[j.categoryId] || 0) + 1; used[j.categoryId] = true; }
+    if (j.accountId) accts[j.accountId] = (accts[j.accountId] || 0) + 1;
+  }
+  for (const o of ws.obligations) if (o.status === 'active' && o.categoryId) cats[o.categoryId] = (cats[o.categoryId] || 0) + .5;
+  return {cats, accts, used};
+}
+function quickAddSheet(kind = 'expense') {
+  const ws = W();
+  if (!ws.accounts.some(a => !a.archived)) { toast('Add an account first.'); return accountSheet(); }
+  const u = usage(ws), byUse = (list, counts) => [...list].sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0));
+  const remembered = (() => { try { return localStorage.getItem('fundit.lastAccount'); } catch { return null; } })();
+  const accts = k => byUse(ws.accounts.filter(a => !a.archived && (k === 'expense' ? a.type !== 'loan' && a.type !== 'asset' : k === 'income' ? !F.isLiability(a) && a.type !== 'asset' : a.type !== 'asset')), u.accts);
+  const pickAcct = list => (list.find(a => a.id === remembered) || list[0])?.id;
+  const cats = k => byUse(ws.categories.filter(c => c.kind === k && !c.archived), u.cats);
+  const chips = (name, items, selected, more = 0) => `<div class="qa-chips" role="radiogroup">${items.map((x, i) => `<label class="qa-chip${more && i >= more ? ' extra' : ''}"><input type="radio" name="${name}" value="${x.id}" ${x.id === selected ? 'checked' : ''}><span>${esc(x.name)}</span></label>`).join('')}${more && items.length > more ? `<button type="button" class="qa-chip more" data-more>More…</button>` : ''}</div>`;
+  const yesterday = F.addDays(today(), -1);
+  const f = sheet({title: 'Quick add', submit: 'Add', body: `
+    <div class="qa-kinds" role="radiogroup" aria-label="Kind of entry">${[['expense', 'Spent'], ['income', 'Received'], ['transfer', 'Moved']].map(([k, l]) => `<label><input type="radio" name="kind" value="${k}" ${k === kind ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+    <label class="qa-amount"><span class="cur" aria-hidden="true">${esc(F.formatMoney(0, cur()).replace(/[\d.,\s]/g, ''))}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" required></label>
+    <div data-for="expense"><div class="qa-label">Category</div>${chips('categoryId', cats('expense'), cats('expense').find(c => u.used[c.id])?.id, 8)}</div>
+    <div data-for="income"><div class="qa-label">Category</div>${chips('incomeCategoryId', cats('income'), cats('income').find(c => u.used[c.id])?.id || cats('income')[0]?.id)}</div>
+    <div data-for="expense"><div class="qa-label">Paid from</div>${chips('accountId', accts('expense'), pickAcct(accts('expense')))}</div>
+    <div data-for="income"><div class="qa-label">Into</div>${chips('incomeAccountId', accts('income'), pickAcct(accts('income')))}</div>
+    <div data-for="transfer"><div class="qa-label">From</div>${chips('fromId', accts('transfer'), pickAcct(accts('transfer')))}<div class="qa-label">To</div>${chips('toId', accts('transfer'), accts('transfer').find(a => a.id !== pickAcct(accts('transfer')))?.id)}</div>
+    <input name="memo" class="qa-memo" placeholder="Note (optional)" autocomplete="off">
+    <div class="qa-dates" role="radiogroup" aria-label="Date"><label><input type="radio" name="when" value="${today()}" checked><span>Today</span></label><label><input type="radio" name="when" value="${yesterday}"><span>Yesterday</span></label><label class="qa-other"><input type="radio" name="when" value="other"><span>Other day</span></label>${dateInput('date', today(), 'hidden aria-label="Date"')}</div>
+    <button type="button" class="linklike small" data-full>Card payment, loan, refund, someone paid for me…</button>`,
+    async onSubmit(f) {
+      const k = f.elements.kind.value, date = f.elements.when.value === 'other' ? val(f, 'date') : f.elements.when.value, amountMinor = readMoney(f, 'amount'), memo = val(f, 'memo');
+      const pick = n => f.querySelector(`input[name="${n}"]:checked`)?.value;
+      let label = '';
+      await act(d => {
+        if (k === 'expense') { const c = pick('categoryId'), a = pick('accountId'); if (!c) throw Error('Tap a category.'); if (!a) throw Error('Choose the account you paid from.'); F.recordExpense(d, {date, accountId: a, amountMinor, categoryId: c, memo: memo || F.byId(d.categories, c)?.name || 'Expense'}); label = F.byId(d.categories, c)?.name; try { localStorage.setItem('fundit.lastAccount', a); } catch {} }
+        else if (k === 'income') { const a = pick('incomeAccountId'); F.recordIncome(d, {date, accountId: a, amountMinor, categoryId: pick('incomeCategoryId'), memo: memo || 'Income'}); label = 'income'; }
+        else { const from = pick('fromId'), to = pick('toId'); if (!from || !to || from === to) throw Error('Choose two different accounts.'); F.recordTransfer(d, {date, fromId: from, toId: to, amountMinor, memo: memo || 'Transfer'}); label = 'moved'; }
+      });
+      toast(`Added ${plain(amountMinor)}${label ? ' · ' + label : ''}`);
+    }});
+  const sync = () => { const k = f.elements.kind.value; for (const el of f.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== k; f.querySelector('[data-submit]').textContent = {expense: 'Add expense', income: 'Add income', transfer: 'Move money'}[k]; };
+  for (const r of f.querySelectorAll('input[name="kind"]')) r.addEventListener('change', sync); sync();
+  for (const r of f.querySelectorAll('input[name="when"]')) r.addEventListener('change', () => { f.elements.date.hidden = f.elements.when.value !== 'other'; if (!f.elements.date.hidden) f.elements.date.focus(); });
+  f.addEventListener('change', () => { f.querySelector('[data-error]').hidden = true; });
+  for (const m of f.querySelectorAll('[data-more]')) m.onclick = () => { m.closest('.qa-chips').classList.add('open'); m.remove(); };
+  f.querySelector('[data-full]').onclick = () => { $('#sheet').close(); entrySheet(f.elements.kind.value === 'transfer' ? 'transfer' : f.elements.kind.value); };
+  setTimeout(() => f.elements.amount.focus(), 50);
 }
 function entrySheet(kind = 'expense') {
   const ws = W();
@@ -760,11 +872,21 @@ function reportsView() {
   return `<div class="row between"><h1>Reports</h1><div class="tabs-inline">${[['month', 'This month'], ['last', 'Last month'], ['year', 'This year']].map(([k, l]) => `<button data-act="period" data-id="${k}" aria-pressed="${k === period}">${l}</button>`).join('')}</div></div>
   <p class="muted">${dateLabel(from)} – ${dateLabel(to)}. Transfers between your accounts and card repayments are not counted as spending.</p>
   <div class="grid"><div class="card stat"><div class="label">Income</div><div class="value">${money(inc)}</div></div><div class="card stat"><div class="label">Spending</div><div class="value">${money(exp)}</div></div><div class="card stat ${inc - exp < 0 ? 'neg' : 'free'}"><div class="label">Difference</div><div class="value">${money(inc - exp, {sign: true})}</div></div></div>
+  ${trendSection()}
   ${groupSection(F.spendingByGroup(ws, {from, to}), inc, 'Spending by kind', 'of income in this period')}
   <section class="card bars" style="margin-top:14px"><h2>Spending by category</h2>${mains.length ? mains.map(([id, x]) => `<div class="bar-row"><span>${catName(id)}</span><div class="track"><div class="fill" style="width:${Math.max(2, x.totalMinor / topMain * 100)}%"></div></div><span class="num" style="text-align:right">${money(x.totalMinor)}</span></div>${Object.keys(x.parts).length ? `<div class="small muted" style="margin:-4px 0 8px 12px">${Object.entries(x.parts).sort((a, b) => b[1] - a[1]).map(([pid, v]) => `${esc(F.byId(ws.categories, pid)?.name)} ${money(v)}`).join(' · ')}${x.totalMinor - F.sum(Object.values(x.parts)) ? ` · not split ${money(x.totalMinor - F.sum(Object.values(x.parts)))}` : ''}</div>` : ''}`).join('') : '<p class="muted">No spending recorded in this period.</p>'}</section>
   ${monthSection()}
   ${cycles.length ? `<section class="card" style="margin-top:14px"><h2>Plans against what was paid</h2><table><thead><tr><th>Plan</th><th class="num">Planned</th><th class="num">Paid</th><th class="num">Short</th></tr></thead><tbody>${cycles.map(c => { const r = F.latestRevision(c); return `<tr><td>${esc(c.label || 'Pay plan')} · ${dateLabel(c.start)}</td><td class="num">${money(r.allocatedMinor)}</td><td class="num">${money(F.sum(r.allocations.map(a => a.executedMinor || 0)))}</td><td class="num">${money(r.shortfallMinor)}</td></tr>`; }).join('')}</tbody></table></section>` : ''}
   <div class="row" style="margin-top:14px"><button class="btn" data-act="export-csv" data-from="${from}" data-to="${to}">Export entries as CSV</button></div>`;
+}
+
+// History charts: net worth by month end and income against spending (they need a few months of entries to say anything).
+function trendSection() {
+  const clone = structuredClone(W()), series = F.netWorthSeries(clone, {months: 12}), flows = F.monthlyFlows(clone, {months: 6});
+  const hasFlows = flows.some(f => f.incomeMinor || f.spendingMinor), hasTrend = series.filter(p => p.netMinor != null).length > 1;
+  if (!hasFlows && !hasTrend) return '';
+  return `<div class="dash">${hasTrend ? `<section class="card"><h2>Net worth</h2>${lineChart(series.map(p => ({label: monthName(p.month), value: p.netMinor, tip: `${monthName(p.month, true)}: ${plain(p.netMinor)}`})), {name: 'Net worth by month end', area: true})}${tableView('Net worth by month', ['Month', 'Net worth'], series.map(p => [monthName(p.month, true), plain(p.netMinor)]))}</section>` : ''}
+    ${hasFlows ? `<section class="card"><h2>Income and spending</h2>${groupedBars(flows)}${tableView('Income and spending by month', ['Month', 'Income', 'Spending'], flows.map(f => [monthName(f.month, true), plain(f.incomeMinor), plain(f.spendingMinor)]))}</section>` : ''}</div>`;
 }
 
 // ---------- settings ----------
@@ -795,6 +917,7 @@ function settingsView() {
   <section class="card stack" style="margin-top:14px"><h2>Backup and recovery</h2>
     <p class="small muted">FundIt saves on this device and, when KeepIt is connected, in your KeepIt folder on OneDrive with earlier versions kept. A backup file is an extra copy you control, locked with a passphrase.</p>
     <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
+  <section class="card stack" style="margin-top:14px"><h2>Start over</h2><p class="small muted">Empties FundIt — accounts, income, bills, budgets, plans, people and all entries — on this device and in your KeepIt copy. Your settings stay. The current data stays in Earlier versions on this device and in any backup you download.</p><div><button class="btn danger" data-act="start-over">Start over…</button></div></section>
   <section class="card stack" style="margin-top:14px"><h2>Remove from this device</h2><p class="small muted">Deletes FundIt’s copy on this device only. Your KeepIt copy and backups stay.</p><div><button class="btn danger" data-act="wipe">Remove FundIt from this device</button></div></section>`;
 }
 
@@ -838,7 +961,9 @@ document.addEventListener('click', async ev => {
       case 'start': await store.start({currency: $('#setup-currency').value}); break;
       case 'add-account': accountSheet(); break;
       case 'add-person': sheet({title: 'Add a person', body: field('Name', '<input name="name" required>'), onSubmit: async f => { await act(d => F.addPerson(d, {name: val(f, 'name')}), 'Added.'); }}); break;
-      case 'add-entry': entrySheet(b.dataset.kind); break;
+      case 'add-entry': quickAddSheet(b.dataset.kind === 'transfer' ? 'transfer' : b.dataset.kind); break;
+      case 'quick-add': quickAddSheet(); break;
+      case 'more-sections': sheet({title: 'FundIt', submit: '', body: `<nav class="more-list">${SECTIONS.map(([id, label]) => `<a href="#${id}" onclick="this.closest('dialog').close()">${esc(label)}</a>`).join('')}</nav>`}); break;
       case 'import': importSheet(); break;
       case 'import-profile': profileImportSheet(); break;
       case 'stop-income': if (confirm('Stop expecting this income? Pay already received stays in your records; future expected pay is removed.')) await act(d => F.stopIncomeSource(d, id), 'Income stopped.'); break;
@@ -950,6 +1075,16 @@ document.addEventListener('click', async ev => {
           onSubmit: async f => { const next = F.validateWorkspace(JSON.parse(await decryptBackup(text, val(f, 'p')))); if (W()) next.revision = W().revision + 1; await store.replace(next, 'restore'); toast('Backup restored.'); go('home'); }}); }); break;
       case 'history': { const list = await store.history(); sheet({title: 'Earlier versions on this device', submit: '', body: `<p class="small muted">The last 30 saves on this device. Restoring one makes it the newest version; nothing is deleted.</p><div class="list">${list.map((h, i) => `<div class="item"><div class="main">${esc(new Date(h.at).toLocaleString())}<div class="sub">${esc(h.reason)} · version ${h.revision}</div></div><button class="btn sm" data-act="restore-history" data-id="${i}">Restore</button></div>`).join('')}</div>`}); restoreHistory.list = list; break; }
       case 'restore-history': { const h = restoreHistory.list?.[Number(id)]; if (!h || !confirm('Restore this version? The current one stays in the list.')) break; const next = F.validateWorkspace(JSON.parse(h.text)); next.revision = W().revision + 1; await store.replace(next, 'restore'); $('#sheet').close(); toast('Version restored.'); break; }
+      case 'start-over': { const d0 = W();
+        sheet({title: 'Start over', submit: 'Start over', body: `<p>This removes <strong>${d0.accounts.length} account${d0.accounts.length === 1 ? '' : 's'}, ${d0.obligations.length} bill${d0.obligations.length === 1 ? '' : 's'} and budget${d0.obligations.length === 1 ? '' : 's'}, ${d0.cycles.length} pay plan${d0.cycles.length === 1 ? '' : 's'} and ${d0.journals.length} entr${d0.journals.length === 1 ? 'y' : 'ies'}</strong>, here and in your KeepIt copy. Currency, time zone and rates stay.</p>
+          <p class="small muted">To get it back later: Settings → Earlier versions on this device, or a backup. A backup is the safe copy — earlier versions keep only the last 30 saves.</p>
+          <div class="row"><button class="btn" type="button" data-act="backup">Download a locked backup first</button></div>
+          <div class="form">${field('Type START OVER to confirm', '<input name="confirm" autocomplete="off" autocapitalize="characters">')}</div>`,
+          async onSubmit(f) {
+            if (val(f, 'confirm').trim().toUpperCase() !== 'START OVER') throw Error('Type START OVER to confirm.');
+            const next = F.startOver(W()); next.revision = W().revision + 1; next.updatedAt = new Date().toISOString();
+            await store.replace(next, 'start over'); location.hash = '#home'; toast('Started over. The previous data is in Earlier versions.');
+          }}); break; }
       case 'wipe': if (prompt('Type REMOVE to delete FundIt from this device. Your KeepIt copy and backups stay.') === 'REMOVE') { await store.clear(); toast('Removed from this device.'); } break;
     }
   } catch (e) { if (e?.message) toast(e.message); }
@@ -977,7 +1112,11 @@ document.addEventListener('input', ev => {
   }
 });
 $('#hide').addEventListener('click', () => { localStorage.setItem('fundit.hide', String(localStorage.getItem('fundit.hide') !== 'true')); render(); });
-window.addEventListener('hashchange', () => { route = parseRoute(); render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#add') { history.replaceState(null, '', '#home'); route = parseRoute(); render(); quickAddSheet(); return; }
+  if ($('#sheet').open && $('#sheet-form .more-list')) $('#sheet').close();
+  route = parseRoute(); render(); window.scrollTo(0, 0);
+});
 window.addEventListener('online', () => { syncText = 'Saved on this device'; paintSync(); });
 
 window.addEventListener('online', () => updateRates());

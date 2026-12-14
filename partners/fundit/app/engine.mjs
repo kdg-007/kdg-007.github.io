@@ -103,6 +103,14 @@ function defaultCategories() {
     .map(([name, kind]) => ({id: 'cat-' + name.toLowerCase().replace(/[^a-z]+/g, '-'), name, kind}));
   // Groups for the default categories come from DEFAULT_GROUP until you change them.
 }
+// Start over: an empty workspace with the same identity and settings (currency, time zone, rates, holidays).
+// Saved as a new version, so the previous data stays in the device's earlier versions and in backups.
+export function startOver(ws, {now = new Date().toISOString()} = {}) {
+  const fresh = createWorkspace({currency: ws.settings.currency, timeZone: ws.settings.timeZone, now});
+  Object.assign(fresh, {id: ws.id, createdAt: ws.createdAt, revision: ws.revision, settings: structuredClone(ws.settings)});
+  fresh.audit.push({at: now, action: 'workspace.start-over', id: ws.id, detail: `cleared ${ws.accounts.length} accounts, ${ws.obligations.length} commitments, ${ws.journals.length} entries; previous revision ${ws.revision}`});
+  return fresh;
+}
 export function validateWorkspace(ws) {
   req(ws && ws.schema === SCHEMA, 'This is not a FundIt workspace.');
   for (const k of ['people', 'accounts', 'categories', 'journals', 'incomeSources', 'incomeOccurrences', 'obligations', 'occurrences', 'cycles', 'statements', 'imports', 'audit']) req(Array.isArray(ws[k]), 'FundIt workspace is missing ' + k + '.');
@@ -832,7 +840,7 @@ export function forecast(ws, {from = today(ws.settings.timeZone), days = 90} = {
   ensureOccurrences(ws, to); ensureIncome(ws, to);
   const start = liquidCash(ws, {asOf: from}), reserved = reservedTotal(ws);
   const events = [];
-  for (const o of ws.incomeOccurrences) if (!o.journalId && o.date > from && o.date <= to) events.push({date: o.date, amountMinor: o.expectedMinor, name: byId(ws.incomeSources, o.sourceId)?.name || 'Income', kind: 'income', status: o.expectedMinor == null ? 'unknown' : 'expected'});
+  for (const o of ws.incomeOccurrences) if (!o.journalId && o.date >= from && o.date <= to) events.push({date: o.date, amountMinor: o.expectedMinor, name: byId(ws.incomeSources, o.sourceId)?.name || 'Income', kind: 'income', status: o.expectedMinor == null ? 'unknown' : 'expected'});
   for (const occ of ws.occurrences) {
     if (occ.status === 'cancelled' || occ.dueDate > to || occ.dueDate < from && occ.periodStart) continue;
     const left = occ.amountMinor == null ? null : occ.amountMinor - settledAmount(occ);
@@ -966,14 +974,33 @@ export function monthlyEquivalent(v) {
 // The month at a glance: expected income, commitments by group and by the account that pays them.
 export function monthlyOverview(ws) {
   const inc = sum(ws.incomeSources.filter(x => !x.archived).map(x => { const v = x.versions.at(-1); return v.expectedMinor == null ? 0 : Math.round(v.expectedMinor * (PER_MONTH[v.schedule?.freq] ?? 0)); }));
-  const groups = {need: 0, want: 0, save: 0, none: 0}, accounts = {}, unknown = [];
+  const groups = {need: 0, want: 0, save: 0, none: 0}, accounts = {}, mains = {}, unknown = [];
   for (const o of ws.obligations) if (o.status === 'active' && o.kind !== 'card') {
     const v = currentVersion(o), m = monthlyEquivalent(v);
     if (m == null) { if (v.schedule?.freq !== 'once') unknown.push(o.name); continue; }
     groups[categoryGroup(ws, o.categoryId) || 'none'] += m;
     const acct = o.fundingAccountId || ''; accounts[acct] = (accounts[acct] || 0) + m;
+    const main = o.categoryId ? mainCategory(ws, o.categoryId) : ''; mains[main] = (mains[main] || 0) + m;
   }
-  return {incomeMinor: inc, groups, accounts, totalMinor: sum(Object.values(groups)), unknown};
+  return {incomeMinor: inc, groups, accounts, mains, totalMinor: sum(Object.values(groups)), unknown};
+}
+// What each coming payday has to cover (bills and budgets set aside from it, by group) next to the pay expected that day.
+// A bill not split over paydays is covered by the last payday on or before its due date.
+export function paydayLoads(ws, {from = today(ws.settings.timeZone), count = 6} = {}) {
+  const horizon = addDays(from, 40 * (count + 1));
+  ensureIncome(ws, horizon); ensureOccurrences(ws, horizon);
+  const days = [...new Set(ws.incomeOccurrences.filter(o => o.date >= from && o.date <= horizon).map(o => o.date))].sort().slice(0, count + 1);
+  if (days.length < 2) return [];
+  const shown = days.slice(0, -1), end = days.at(-1), out = shown.map(date => ({date, payMinor: 0, need: 0, want: 0, save: 0, none: 0}));
+  for (const o of ws.incomeOccurrences) { const r = out.find(x => x.date === o.date); if (r) r.payMinor += o.journalId ? (o.receivedMinor ?? o.expectedMinor ?? 0) : (o.expectedMinor ?? 0); }
+  const owner = d => { let k = -1; for (let i = 0; i < shown.length; i++) if (shown[i] <= d) k = i; return k; };
+  for (const occ of ws.occurrences) {
+    if (occ.status === 'cancelled' || occ.amountMinor == null || occ.dueDate < from || occ.dueDate >= end) continue;
+    const ob = byId(ws.obligations, occ.obligationId); if (!ob || ob.kind === 'card' || ob.status === 'retired') continue;
+    const g = categoryGroup(ws, ob.categoryId) || 'none';
+    for (const sl of fundingSlots(ws, occ)) { const k = owner(sl.date ?? occ.dueDate); if (k >= 0 && (!sl.date || shown.includes(sl.date))) out[k][g] += sl.amountMinor; }
+  }
+  return out.map(r => ({...r, totalMinor: r.need + r.want + r.save + r.none}));
 }
 export function setCategoryBudget(ws, {categoryId, amountMinor, month, funding, fundingAccountId}) {
   const cat = byId(ws.categories, categoryId); req(cat && cat.kind === 'expense', 'Choose a spending category.');

@@ -6,14 +6,15 @@
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>FundIt</title>
-<link rel="stylesheet" href="./fundit.css?v=4">
+<link rel="stylesheet" href="./fundit.css?v=5">
 </head>
 <body>
-<header class="top"><div class="bar"><span class="brand">FundIt</span><span class="grow"></span><span class="sync" id="sync" role="status">Opening…</span><button class="eye" id="hide" type="button" aria-pressed="false">Hide amounts</button></div></header>
+<header class="top"><div class="bar"><span class="brand">FundIt</span><span class="grow"></span><span class="sync" id="sync" role="status">Opening…</span><button class="eye" id="hide" type="button" aria-pressed="false" aria-label="Hide amounts">Hide amounts</button></div></header>
 <div class="layout"><nav class="side" id="nav" aria-label="FundIt sections"></nav><main id="view"><p class="muted">Opening FundIt…</p></main></div>
+<nav class="tabbar" id="tabbar" aria-label="FundIt"></nav>
 <dialog class="sheet" id="sheet" aria-labelledby="sheet-title"><form method="dialog" id="sheet-form" novalidate></form></dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="pick-file" hidden>
-<script type="module" src="./app.mjs?v=8"></script>
+<script type="module" src="./app.mjs?v=9"></script>
 </body>
 </html>

@@ -415,7 +415,7 @@ try{
   await b.page.bringToFront();await b.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await b.page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state?.accounts?.some(x=>x.name==='Shared bank'),null,{timeout:45000});
   const fundB=b.page.frameLocator('iframe[title="FundIt money workspace"]');
-  await fundB.getByRole('button',{name:'Add expense'}).click();await fundB.locator('#sheet-form [name="amount"]').fill('250');await fundB.locator('#sheet-form [name="memo"]').fill('Second device lunch');await fundB.locator('#sheet-form [data-submit]').click();
+  await fundB.getByRole('button',{name:'Add expense'}).or(fundB.getByRole('button',{name:'Quick add'})).first().click();await fundB.locator('#sheet-form [name="amount"]').fill('250');await fundB.locator('#sheet-form [name="memo"]').fill('Second device lunch');await fundB.locator('#sheet-form .qa-chip',{hasText:/^Food$/}).click();await fundB.locator('#sheet-form [data-submit]').click();
   await b.page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state?.journals?.some(j=>j.memo==='Second device lunch'),null,{timeout:30000});
   await fundB.locator('#sheet[open]').waitFor({state:'detached'}).catch(()=>{});
   await a.page.bringToFront();
