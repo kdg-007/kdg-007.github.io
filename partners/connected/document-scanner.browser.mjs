@@ -57,13 +57,13 @@ try {
         const errors = []; page.on('pageerror', e => errors.push(e.message));
         await page.goto(origin + '/scan.html');
         await page.evaluate(async () => {
-          const m = await import('/partners/connected/document-scanner.mjs?v=1');
+          const m = await import('/partners/connected/document-scanner.mjs?v=2');
           window.result = m.scanDocument({ start: null }).then(f => f && f.arrayBuffer().then(b => ({ name: f.name, type: f.type, size: f.size, head: new TextDecoder('latin1').decode(new Uint8Array(b)) })));
         });
         const dialog = page.getByRole('dialog', { name: 'Scan document' });
         await dialog.waitFor();
         const tag = engine.name() + '-' + viewport.width;
-        for (const name of ['Take photo', 'Choose photos', 'Cancel']) {
+        for (const name of ['Scan with camera', 'Use Camera app', 'Choose photos', 'Cancel']) {
           const box = await dialog.getByRole('button', { name, exact: true }).boundingBox();
           assert.ok(box.height >= 44 && box.width >= 44, name + ' is a touch-size button');
         }
@@ -99,7 +99,9 @@ try {
         await dialog.getByRole('button', { name: 'Keep scan' }).click();
         await dialog.getByText(/Saved page 1/).waitFor();
         const look = await page.evaluate(async () => {
-          const img = document.querySelector('.kscan-review'); await img.decode();
+          const img = document.querySelector('.kscan-review');
+          for (let i = 0; i < 100 && !(img.getAttribute('src') && img.complete && img.naturalWidth); i++) await new Promise(r => setTimeout(r, 50));
+          await img.decode();
           const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
           const g = c.getContext('2d'); g.drawImage(img, 0, 0);
           const at = (x, y) => g.getImageData(x, y, 1, 1).data[1];
@@ -147,7 +149,7 @@ try {
 
         // One page as an image; Cancel asks before discarding a scan.
         await page.evaluate(async () => {
-          const m = await import('/partners/connected/document-scanner.mjs?v=1');
+          const m = await import('/partners/connected/document-scanner.mjs?v=2');
           window.result = m.scanDocument({ start: null }).then(f => f && { name: f.name, type: f.type });
         });
         await givePhoto(page, 'library');
@@ -163,7 +165,7 @@ try {
 
         // No page in view: the scanner says so and offers corners to drag.
         await page.evaluate(async () => {
-          const m = await import('/partners/connected/document-scanner.mjs?v=1');
+          const m = await import('/partners/connected/document-scanner.mjs?v=2');
           window.result = m.scanDocument({ start: null });
         });
         await givePhoto(page, 'camera', [[-50, -50], [2050, -50], [2050, 1550], [-50, 1550]]);

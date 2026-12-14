@@ -1,10 +1,12 @@
 // KeepIt document scanner screen. Take a photo of a page; KeepIt finds the
 // corners, lets you adjust them, straightens and cleans the page, and returns a
 // PDF (or a JPEG for a single page) as a File for the normal KeepIt save flow.
+// Live mode shows the camera inside the scanner, outlines the page as you aim,
+// and takes the picture by itself once the page holds still.
 // Nothing leaves the device here; saving goes through KeepIt's upload queue.
 import { detectDocument, outputSize, warpPerspective, rotate90, enhance, buildPdf, scanFileName, MODES } from './document-scan-engine.mjs?v=1';
 
-const WORK_MAX = 3000, DETECT_MAX = 1000, PAGE_MAX = 2400;
+const WORK_MAX = 3000, DETECT_MAX = 1000, PAGE_MAX = 2400, LIVE_DETECT = 640, STEADY = 6, LIVE_EVERY = 110;
 const CORNERS = ['Top-left corner', 'Top-right corner', 'Bottom-right corner', 'Bottom-left corner'];
 
 const STYLE = `
@@ -40,6 +42,14 @@ dialog.kscan::backdrop{background:#121417}
 .kscan-pages button[aria-current=true]{border-color:#3fd3ce}
 .kscan-pages img{width:100%;height:100%;object-fit:cover;display:block}
 .kscan select{font:inherit;min-height:44px;border-radius:10px;background:#2a2f36;color:#fff;border:0;padding:0 10px}
+.kscan-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+.kscan-quad.live .shade{fill:rgba(0,0,0,.28)}
+.kscan-quad .edge{transition:stroke-width .15s}
+.kscan-flash{position:absolute;inset:0;background:#fff;pointer-events:none;animation:kscanflash .35s ease-out forwards}
+@keyframes kscanflash{from{opacity:.85}to{opacity:0}}
+.kscan .kscan-shutter{width:72px;height:72px;min-width:72px;padding:0;border-radius:50%;background:#fff;border:4px solid #121417;box-shadow:0 0 0 3px #fff;margin:0 10px}
+.kscan .kscan-shutter:active{transform:scale(.94)}
+.kscan [data-act=autotoggle][aria-pressed=true]{background:#f4f6f8;color:#121417;font-weight:600}
 .kscan [hidden]{display:none!important}
 `;
 
@@ -87,14 +97,16 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
 <header class="kscan-bar"><button type="button" data-act="cancel">Cancel</button><strong>Scan document</strong><button type="button" class="kscan-primary" data-act="save" disabled>Save</button></header>
 <p class="kscan-status" role="status" aria-live="polite"></p>
 <div class="kscan-stage">
+ <video class="kscan-video" muted playsinline autoplay hidden aria-label="Camera view"></video>
  <canvas class="kscan-view" hidden aria-label="Photo of the page"></canvas>
  <svg class="kscan-quad" hidden aria-hidden="true"><path class="shade"/><polygon class="edge"/></svg>
  ${CORNERS.map((n, i) => `<button type="button" class="kscan-handle" data-corner="${i}" aria-label="${n}. Use arrow keys to move." hidden></button>`).join('')}
  <canvas class="kscan-loupe" width="320" height="320" hidden></canvas>
  <img class="kscan-review" alt="" hidden>
- <div class="kscan-start"><p>Place the page on a contrasting surface and fit all four corners in the photo.</p><button type="button" class="kscan-primary" data-act="camera">Take photo</button><button type="button" data-act="library">Choose photos</button></div>
+ <div class="kscan-start"><p>Place the page on a contrasting surface and fit all four corners in view.</p><button type="button" class="kscan-primary" data-act="live">Scan with camera</button><button type="button" data-act="camera">Use Camera app</button><button type="button" data-act="library">Choose photos</button></div>
 </div>
 <footer class="kscan-foot">
+ <div class="kscan-tools" data-tools="live" hidden><button type="button" data-act="library">Photos</button><button type="button" data-act="camera">Camera app</button><button type="button" class="kscan-shutter" data-act="shutter" aria-label="Take picture"></button><button type="button" data-act="autotoggle" aria-pressed="true" aria-label="Automatic capture">Auto</button><button type="button" class="kscan-primary" data-act="done">Done</button></div>
  <div class="kscan-tools" data-tools="adjust" hidden><button type="button" data-act="retake">Retake</button><button type="button" data-act="whole">Whole photo</button><button type="button" data-act="auto">Find edges</button><button type="button" class="kscan-primary" data-act="keep">Keep scan</button></div>
  <div class="kscan-tools" data-tools="review" hidden>
   <div class="kscan-modes" role="group" aria-label="Page look">${Object.entries(MODES).map(([k, v]) => `<button type="button" data-mode="${k}" aria-pressed="false">${v}</button>`).join('')}</div>
@@ -107,6 +119,7 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
 <input type="file" accept="image/*" multiple hidden data-input="library">`;
   doc.body.append(dlg);
   const $ = s => dlg.querySelector(s), act = n => $(`[data-act="${n}"]`);
+  let video = $('.kscan-video'); const det = canvasOf(1, 1);
   const stage = $('.kscan-stage'), view = $('.kscan-view'), svg = $('.kscan-quad'), loupe = $('.kscan-loupe'), review = $('.kscan-review');
   const handles = [...dlg.querySelectorAll('.kscan-handle')], statusEl = $('.kscan-status'), format = $('select'), strip = $('.kscan-pages');
   const cameraInput = $('[data-input="camera"]'), libraryInput = $('[data-input="library"]');
@@ -116,20 +129,28 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
   let edit = null; // {work canvas, quad, found, page index to replace or -1, file}
   let cache = null; // {page, warped} straightened pixels of one page
   let fit = { s: 1, x: 0, y: 0 };
+  let live = null, liveFailed = false, autoCapture = true, resumeLive = false; // live camera state
 
   let finish;
   const done = new Promise(r => { finish = r; });
-  const status = t => { statusEl.textContent = t; };
+  const status = t => { if (statusEl.textContent !== t) statusEl.textContent = t; };
 
   function setMode(m) {
+    if (m !== 'live') stopLive();
     mode = m;
     $('.kscan-start').hidden = m !== 'start';
+    $('[data-tools="live"]').hidden = m !== 'live';
     $('[data-tools="adjust"]').hidden = m !== 'adjust';
     $('[data-tools="review"]').hidden = m !== 'review';
-    for (const el of [view, svg, ...handles]) el.toggleAttribute('hidden', m !== 'adjust'); // SVG has no .hidden property
+    for (const el of [view, ...handles]) el.toggleAttribute('hidden', m !== 'adjust'); // SVG has no .hidden property
+    svg.toggleAttribute('hidden', m !== 'adjust' && m !== 'live');
+    svg.classList.toggle('live', m === 'live');
+    video.toggleAttribute('hidden', m !== 'live');
     review.hidden = m !== 'review';
-    strip.hidden = !pages.length || m === 'adjust';
-    act('save').disabled = !pages.length || m !== 'review' || busy;
+    strip.hidden = !pages.length || m === 'adjust' || m === 'live';
+    act('save').disabled = !pages.length || (m !== 'review' && m !== 'live') || busy;
+    act('done').textContent = pages.length ? `Done (${pages.length})` : 'Done';
+    act('autotoggle').setAttribute('aria-pressed', String(autoCapture));
     act('retake').textContent = 'Retake';
     if (m === 'adjust') layout();
     if (m === 'review') showPage();
@@ -225,6 +246,117 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
     }
   }
 
+  // ---- Live camera -------------------------------------------------------
+  const far = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1])));
+  function stopLive() {
+    if (!live) return;
+    clearTimeout(live.timer);
+    live.stream.getTracks().forEach(t => t.stop());
+    video.srcObject = null; live = null;
+  }
+  async function startLive() {
+    if (!navigator.mediaDevices?.getUserMedia) throw Error('This browser can’t show the camera here. Use Camera app instead.');
+    stopLive();
+    status('Starting the camera…');
+    // Two tries: Safari sometimes gives a new camera stream that never sends a frame.
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      let stream, err;
+      // Ask for the sharpest rear camera; if Safari rejects the request itself,
+      // ask more simply rather than giving up.
+      for (const want of [{ facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, { facingMode: 'environment' }, true]) {
+        try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: want }); break; }
+        catch (e) { err = e; dlg.dataset.camera = `try ${attempt}: ${e?.name}: ${e?.message}`; if (e?.name === 'NotAllowedError') break; }
+      }
+      if (!stream) throw Error(err?.name === 'NotAllowedError' ? 'Camera access is off for KeepIt. Allow it in Settings, or use Camera app.' : 'The camera couldn’t start. Use Camera app instead.');
+      if (!dlg.isConnected) { stream.getTracks().forEach(t => t.stop()); return; }
+      // A fresh video element each time: Safari can refuse to play a new stream in
+      // an element whose previous camera stream was stopped.
+      const fresh = video.cloneNode(false); video.replaceWith(fresh); video = fresh;
+      video.muted = true; video.playsInline = true; video.toggleAttribute('hidden', false);
+      video.srcObject = stream;
+      live = { stream, prev: null, shown: null, steady: 0, lost: 0, armed: true, captured: null, timer: 0 };
+      const ready = new Promise(r => { video.addEventListener('loadedmetadata', r, { once: true }); video.addEventListener('resize', r, { once: true }); });
+      video.play().catch(() => {});
+      await Promise.race([ready, new Promise(r => setTimeout(r, 4000))]);
+      for (let i = 0; i < 20 && !video.videoWidth; i++) await new Promise(r => setTimeout(r, 50));
+      dlg.dataset.camera = `try ${attempt}: ready ${video.readyState}, size ${video.videoWidth}x${video.videoHeight}, track ${stream.getVideoTracks()[0]?.readyState}`;
+      if (video.videoWidth) break;
+      stopLive();
+      if (attempt === 2) throw Error('The camera couldn’t start. Use Camera app instead.');
+    }
+    if (!live) return;
+    setMode('live');
+    drawLive(null);
+    status('Point the camera at a page.');
+    tick();
+  }
+  async function openLive() {
+    try { await startLive(); }
+    catch (e) { liveFailed = true; setMode(pages.length ? 'review' : 'start'); status(String(e?.message || e)); }
+  }
+  function liveFit() {
+    const r = stage.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight, s = Math.min(r.width / vw, r.height / vh);
+    return { r, s, x: (r.width - vw * s) / 2, y: (r.height - vh * s) / 2, vw, vh };
+  }
+  function drawLive(q, strength = 0) {
+    if (!video.videoWidth) return;
+    const f = liveFit();
+    Object.assign(svg.style, { left: 0, top: 0, width: f.r.width + 'px', height: f.r.height + 'px' });
+    svg.setAttribute('viewBox', `0 0 ${f.r.width} ${f.r.height}`);
+    const poly = svg.querySelector('polygon'), shade = svg.querySelector('path');
+    if (!q) { poly.setAttribute('points', ''); shade.setAttribute('d', ''); return; }
+    const pts = q.map(p => [f.x + p[0] * f.s, f.y + p[1] * f.s]);
+    poly.setAttribute('points', pts.map(p => p.join(',')).join(' '));
+    poly.style.fillOpacity = String(0.4 + 1.6 * strength);
+    poly.style.strokeWidth = String(2 + 3 * strength);
+    shade.setAttribute('d', `M${f.x},${f.y}h${f.vw * f.s}v${f.vh * f.s}h${-f.vw * f.s}z M${pts.map(p => p.join(',')).join(' L')}z`);
+  }
+  function tick() {
+    const L = live;
+    if (!L || mode !== 'live') return;
+    if (!busy && video.videoWidth && !document.hidden) {
+      const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, LIVE_DETECT / Math.max(vw, vh));
+      det.width = Math.round(vw * k); det.height = Math.round(vh * k);
+      det.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, det.width, det.height);
+      const r = detectDocument(pixels(det)), diag = Math.hypot(vw, vh);
+      if (r.found) {
+        const q = r.quad.map(p => [p[0] / k, p[1] / k]);
+        L.steady = L.prev && far(q, L.prev) / diag < 0.018 ? L.steady + 1 : 0;
+        L.prev = q; L.lost = 0;
+        L.shown = L.shown ? L.shown.map((p, i) => [p[0] + (q[i][0] - p[0]) * 0.6, p[1] + (q[i][1] - p[1]) * 0.6]) : q;
+        if (!L.armed && L.captured && far(q, L.captured) / diag > 0.08) L.armed = true; // moved: a different page
+        drawLive(L.shown, L.armed || !autoCapture ? Math.min(1, L.steady / STEADY) : 0);
+        if (autoCapture && L.armed && L.steady >= STEADY) { capture(); return; }
+        status(!autoCapture ? 'Page found. Tap the shutter.' : !L.armed ? 'Got it. Show the next page, or tap Done.' : 'Hold steady…');
+      } else if (++L.lost >= 2) {
+        L.prev = L.shown = null; L.steady = 0; L.armed = true;
+        drawLive(null);
+        status(pages.length ? 'Point the camera at the next page, or tap Done.' : 'Point the camera at a page.');
+      }
+    }
+    L.timer = setTimeout(tick, LIVE_EVERY);
+  }
+  async function capture() {
+    const L = live;
+    if (!L || busy) return;
+    clearTimeout(L.timer);
+    const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, WORK_MAX / Math.max(vw, vh));
+    const work = canvasOf(Math.round(vw * k), Math.round(vh * k));
+    work.getContext('2d').drawImage(video, 0, 0, work.width, work.height);
+    const fl = doc.createElement('div'); fl.className = 'kscan-flash'; stage.append(fl); setTimeout(() => fl.remove(), 400);
+    const liveQuad = L.prev && !L.lost ? L.prev.map(p => [p[0] * k, p[1] * k]) : null;
+    L.armed = false; L.captured = L.prev; L.steady = 0;
+    await run('Straightening the page…', async () => {
+      const file = new File([await toBlob(work, 'image/jpeg', 0.92)], 'camera.jpg', { type: 'image/jpeg' });
+      if (!liveQuad) return beginAdjust(file); // no page seen: place the corners by hand
+      // Re-find the edges on the full-size frame; keep the live outline if they disagree.
+      const d = detectOn(work), quad = d.found && far(d.quad, liveQuad) < Math.hypot(work.width, work.height) * 0.04 ? d.quad : liveQuad;
+      await straighten({ work, file, replace: -1, quad });
+      status(`Page ${pages.length} saved. Show the next page, or tap Done.`);
+    });
+    if (live === L && mode === 'live') L.timer = setTimeout(tick, 600);
+  }
+
   async function beginAdjust(file, replace = -1, quad = null) {
     const work = await decodePhoto(file), d = quad ? { found: true, quad } : detectOn(work);
     edit = { work, file, replace, quad: d.quad.map(p => [...p]), found: d.found };
@@ -291,11 +423,18 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
     }
     const a = e.target.closest('[data-act]')?.dataset.act;
     if (!a || busy) return;
-    if (a === 'camera' || a === 'add') { replaceNext = -1; return pick(cameraInput); }
-    if (a === 'library') { replaceNext = -1; return pick(libraryInput); }
+    if (a === 'live') return openLive();
+    if (a === 'add' && !liveFailed && navigator.mediaDevices?.getUserMedia) return openLive();
+    if (a === 'shutter') return capture();
+    if (a === 'autotoggle') { autoCapture = !autoCapture; act('autotoggle').setAttribute('aria-pressed', String(autoCapture)); if (live) live.steady = 0; return status(autoCapture ? 'Automatic capture on.' : 'Automatic capture off. Tap the shutter.'); }
+    if (a === 'done') return setMode(pages.length ? 'review' : 'start');
+    if (a === 'camera' || a === 'add') { replaceNext = -1; if (mode === 'live') setMode(pages.length ? 'review' : 'start'); return pick(cameraInput); }
+    if (a === 'library') { replaceNext = -1; if (mode === 'live') setMode(pages.length ? 'review' : 'start'); return pick(libraryInput); }
     if (a === 'retake') {
       replaceNext = edit?.replace ?? -1;
-      edit = null; setMode(pages.length ? 'review' : 'start'); return pick(cameraInput);
+      edit = null; setMode(pages.length ? 'review' : 'start');
+      if (replaceNext < 0 && !liveFailed && navigator.mediaDevices?.getUserMedia) return openLive();
+      return pick(cameraInput);
     }
     if (a === 'whole') { const { width: W, height: H } = edit.work; edit.quad = [[0, 0], [W, 0], [W, H], [0, H]]; drawQuad(); return status('Using the whole photo.'); }
     if (a === 'auto') return run('Finding the page…', async () => { const d = detectOn(edit.work); edit.quad = d.quad; drawQuad(); status(d.found ? 'Edges found.' : 'Couldn’t find the page edges. Drag the corners.'); });
@@ -311,7 +450,7 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
       current = Math.min(current, pages.length - 1);
       setMode(pages.length ? 'review' : 'start'); status(pages.length ? 'Page deleted.' : ''); return;
     }
-    if (a === 'save') return run('Preparing your scan…', async () => {
+    if (a === 'save') return mode === 'live' ? (setMode('review'), act('save').click()) : run('Preparing your scan…', async () => {
       const when = new Date();
       let file;
       if (format.value === 'jpeg' && pages.length === 1) file = new File([pages[0].blob], scanFileName(when, 'jpg'), { type: 'image/jpeg', lastModified: when.getTime() });
@@ -330,11 +469,19 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
     if (pages.length && !confirm(`Discard ${pages.length === 1 ? 'this scanned page' : 'these ' + pages.length + ' scanned pages'}?`)) return;
     close(null);
   }
-  dlg.addEventListener('cancel', e => { e.preventDefault(); if (mode === 'adjust' && pages.length) { edit = null; setMode('review'); } else cancel(); });
-  const onResize = () => { if (mode === 'adjust') layout(); };
+  dlg.addEventListener('cancel', e => { e.preventDefault(); if ((mode === 'adjust' || mode === 'live') && pages.length) { edit = null; setMode('review'); status(''); } else cancel(); });
+  const onResize = () => { if (mode === 'adjust') layout(); if (mode === 'live') drawLive(live?.shown); };
   addEventListener('resize', onResize);
+  // The camera is released while KeepIt is in the background and restarted on return.
+  const onVisible = () => {
+    if (document.hidden && live) { resumeLive = true; clearTimeout(live.timer); live.stream.getTracks().forEach(t => t.stop()); video.srcObject = null; live = null; }
+    else if (!document.hidden && resumeLive && mode === 'live') { resumeLive = false; openLive(); }
+  };
+  document.addEventListener('visibilitychange', onVisible);
   function close(result) {
+    stopLive();
     removeEventListener('resize', onResize);
+    document.removeEventListener('visibilitychange', onVisible);
     for (const p of pages) if (p.url) URL.revokeObjectURL(p.url);
     cache = null; edit = null;
     dlg.close(); dlg.remove();
@@ -344,7 +491,8 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
   dlg.showModal();
   setMode('start');
   status('');
-  if (start === 'camera') pick(cameraInput); // inside the tap that opened the scanner
+  if (start === 'live') openLive();
+  else if (start === 'camera') pick(cameraInput); // inside the tap that opened the scanner
   else if (start === 'library') pick(libraryInput);
   done.dialog = dlg;
   return done;

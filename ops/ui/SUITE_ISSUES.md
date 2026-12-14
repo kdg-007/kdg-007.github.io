@@ -252,3 +252,10 @@ Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`,
 - Save makes one PDF (or a JPEG for a single page) named "Scan YYYY-MM-DD HH.MM" and hands it to the usual KeepIt save sheet (title, category, tags), then the upload queue. Processing is on the device; no photo leaves it except the saved file into KeepIt.
 - Files: `partners/connected/document-scan-engine.mjs` (detection, warp, clean-up, PDF), `document-scanner.mjs` (screen). Tests: `document-scan-engine.test.mjs` (synthetic photos), `document-scanner.browser.mjs`, and a scan-to-library step in `keepit-write-beside.browser.mjs`.
 - Not yet: live edge tracking in the camera view with automatic capture (uses the iPad camera app's photo), and searchable text (OCR) in the PDF.
+
+## 2026-12-14 · Scanner live camera with automatic capture (KI-066)
+- On iPad, Scan opens a live camera view inside the scanner. The page is outlined as you aim; the outline firms up as the page holds still, and after about a second it is taken automatically, straightened and added. Show the next page (or lift it out of view and put the next one down) to keep going; the same page is not taken twice. Done goes to the review screen.
+- Auto button turns automatic capture off; the round shutter takes the picture by hand. With no page in view, the shutter opens the corner editor.
+- Camera app and Photos remain for full-resolution photos. If camera access is refused or unavailable, the scanner says so and offers Use Camera app.
+- The camera is released while adjusting corners, on Done/Save/Cancel, and while KeepIt is in the background (restarted on return).
+- Test: `partners/connected/document-scanner-live.browser.mjs` (simulated camera stream; Chromium and WebKit).
