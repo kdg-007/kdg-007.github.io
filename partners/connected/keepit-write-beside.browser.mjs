@@ -103,6 +103,31 @@ try{
    await sketch.locator('.kd-status').filter({hasText:'Added to your library'}).waitFor({timeout:30000});
    assert.equal(await reader.getByRole('button',{name:'Add this PDF to your library'}).isVisible(),false);
    assert.ok((await page.evaluate(()=>globalThis.keepitPdfLibrary.list())).some(item=>item.name==='Handout'),'the device PDF is now in the library');
+   // Add > Scan document: a photo of a page becomes a PDF in the library.
+   page.on('dialog',d=>d.accept());
+   await sketch.getByRole('button',{name:'Cancel',exact:true}).click();await sketch.getByRole('button',{name:'Discard changes'}).click().catch(()=>{});await sketch.waitFor({state:'detached',timeout:10000}).catch(()=>{});
+   if(await page.locator('dialog.note-dialog[open]').count())await page.locator('dialog.note-dialog[open]').getByRole('button',{name:'Close',exact:true}).click().catch(()=>{});
+   await page.locator('#add-files').click();await page.locator('#scan-document').click();
+   const scan=page.getByRole('dialog',{name:'Scan document'});await scan.waitFor();
+   await page.evaluate(async()=>{
+    const c=document.createElement('canvas');c.width=1600;c.height=1200;const g=c.getContext('2d');
+    g.fillStyle='#4a3a2c';g.fillRect(0,0,1600,1200);g.fillStyle='#f1efe8';
+    g.beginPath();[[520,180],[1120,150],[1180,1020],[460,1050]].forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.fill();
+    g.fillStyle='#222';for(let k=0;k<12;k++)g.fillRect(600,260+k*55,420,12);
+    const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.9)),dt=new DataTransfer();
+    dt.items.add(new File([blob],'IMG_2001.jpg',{type:'image/jpeg'}));
+    const input=document.querySelector('dialog.kscan input[data-input="library"]');input.files=dt.files;input.dispatchEvent(new Event('change'));
+   });
+   await scan.getByRole('button',{name:'Keep scan'}).click();
+   await scan.getByText(/Saved page 1/).waitFor({timeout:20000});
+   await scan.getByRole('button',{name:'Save',exact:true}).click();
+   await page.locator('#capture-dialog[open]').waitFor();
+   assert.match(await page.locator('#capture-title').inputValue(),/^Scan \d{4}-\d\d-\d\d \d\d\.\d\d$/);
+   assert.match(await page.locator('#capture-file').textContent(),/\.pdf/);
+   await page.locator('#capture-title').fill('Scanned lease page');
+   await page.locator('#capture-form').getByRole('button',{name:'Save',exact:true}).click();
+   await page.locator('#upload-summary').filter({hasText:'Uploads complete'}).waitFor({state:'attached',timeout:30000});
+   await page.locator('main').getByText('Scanned lease page').filter({visible:true}).first().waitFor({timeout:20000});
    assert.deepEqual(errors,[]);
    console.log('KEEPIT_WRITE_BESIDE_'+engine.name().toUpperCase()+'_PASS');
   }finally{await browser.close();}
