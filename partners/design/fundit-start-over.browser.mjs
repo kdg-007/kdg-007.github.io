@@ -98,7 +98,7 @@ async function check(browser,name){
    const r=await importFile(extra);
    console.log('WORKBOOK preview:',r.table,'problems:',r.problems.join(' | ')||'none');
    console.log('WORKBOOK imported:',JSON.stringify(await ws()));
-   await nav('home');if(process.env.SHOTS){await page.setViewportSize({width:+(process.env.VW||1180),height:2400});await page.waitForTimeout(500);await page.screenshot({path:'/tmp/sk/startover-workbook-home.png'});await page.setViewportSize({width:1180,height:860});}
+   await nav('home');if(process.env.SHOTS){await page.setViewportSize({width:+(process.env.VW||1180),height:+(process.env.VH||2400)});await page.waitForTimeout(500);await page.screenshot({path:'/tmp/sk/startover-workbook-home.png'});await page.setViewportSize({width:1180,height:860});}
    await nav('bills');await shot('workbook-bills');
    await nav('budgets');await shot('workbook-reports');
    await nav('plan','Pay plans');await app.getByRole('button',{name:'New pay plan'}).click();
