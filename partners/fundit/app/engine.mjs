@@ -535,8 +535,9 @@ export function paydays(ws, until) {
 export function fundingSlots(ws, occ) {
   const ob = byId(ws.obligations, occ.obligationId), v = ob && (byId(ob.versions, occ.versionId) || currentVersion(ob)), f = v?.funding;
   if (occ.amountMinor == null) return [];
-  if (!f || f.mode !== 'split' || occ.periodStart) return [{date: null, amountMinor: occ.amountMinor}];
-  const days = paydays(ws, occ.dueDate).slice(-f.parts);
+  if (!f || f.mode !== 'split') return [{date: null, amountMinor: occ.amountMinor}];
+  // A monthly budget is spread over that month's paydays; a bill over the last paydays up to its due date.
+  const days = paydays(ws, occ.dueDate).filter(d => !occ.periodStart || d >= occ.periodStart).slice(-f.parts);
   if (!days.length) return [{date: null, amountMinor: occ.amountMinor}];
   const shares = f.shares?.length === days.length ? f.shares : days.map(() => Math.floor(10000 / days.length));
   const amounts = shares.map(bp => Math.floor(occ.amountMinor * bp / 10000));
@@ -545,7 +546,11 @@ export function fundingSlots(ws, occ) {
 }
 // What should be set aside for a bill by the end of this plan (cumulative, so a missed payday catches up).
 function targetBy(ws, occ, c) {
-  if (occ.periodStart) return occ.periodStart <= c.end && occ.dueDate >= c.start ? occ.amountMinor : 0;
+  if (occ.periodStart) {
+    if (!(occ.periodStart <= c.end && occ.dueDate >= c.start)) return 0;
+    const slots = fundingSlots(ws, occ);
+    return slots[0]?.date ? sum(slots.filter(x => x.date <= c.end).map(x => x.amountMinor)) : occ.amountMinor;
+  }
   if (occ.dueDate <= c.end) return occ.amountMinor;
   return sum(fundingSlots(ws, occ).filter(x => x.date && x.date <= c.end).map(x => x.amountMinor));
 }
@@ -848,7 +853,16 @@ export function fundBacking(ws, {eligibleMinor, reservedMinor, newTargetMinor}) 
 // ---------- budgets (monthly, one per spending category) ----------
 export function categoryBudget(ws, categoryId) { return ws.obligations.find(o => o.status === 'active' && o.categoryId === categoryId && currentVersion(o).schedule?.freq === 'budget') || null; }
 // Set or change a category's monthly budget from a month onward; earlier months keep their budget.
-export function setCategoryBudget(ws, {categoryId, amountMinor, month}) {
+export const MONTH_PAYDAYS = 26; // "every payday in the month" for a budget spread over the month
+export function addCategory(ws, {name, kind = 'expense'}) {
+  req(name?.trim(), 'Name the category.'); req(['expense', 'income'].includes(kind), 'Unknown kind of category.');
+  const found = ws.categories.find(c => c.kind === kind && c.name.toLowerCase() === name.trim().toLowerCase());
+  if (found) return found;
+  let id = 'cat-' + name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (byId(ws.categories, id)) id += '-' + uid().slice(0, 4);
+  const c = {id, name: name.trim(), kind}; ws.categories.push(c); audit(ws, 'category.create', id, c.name); return c;
+}
+export function setCategoryBudget(ws, {categoryId, amountMinor, month, funding}) {
   const cat = byId(ws.categories, categoryId); req(cat && cat.kind === 'expense', 'Choose a spending category.');
   const from = month + '-01', existing = categoryBudget(ws, categoryId);
   if (!amountMinor) {
@@ -858,8 +872,8 @@ export function setCategoryBudget(ws, {categoryId, amountMinor, month}) {
     return null;
   }
   req(isInt(amountMinor) && amountMinor > 0, 'Enter a budget above zero.');
-  if (!existing) return addObligation(ws, {name: cat.name + ' budget', categoryId, amountMinor, schedule: {freq: 'budget', anchor: from}, from, priority: 'normal', kind: 'bill'});
-  reviseObligation(ws, existing.id, {amountMinor, amountType: 'fixed', from, schedule: {...currentVersion(existing).schedule}});
+  if (!existing) return addObligation(ws, {name: cat.name + ' budget', categoryId, amountMinor, schedule: {freq: 'budget', anchor: from}, from, priority: 'normal', kind: 'bill', funding});
+  reviseObligation(ws, existing.id, {amountMinor, amountType: 'fixed', from, schedule: {...currentVersion(existing).schedule}, ...(funding ? {funding} : {})});
   // An unfunded occurrence for this month follows the new amount right away.
   for (const occ of ws.occurrences) if (occ.obligationId === existing.id && occ.periodStart >= from && occ.status !== 'cancelled') occ.amountMinor = amountMinor;
   return existing;

@@ -212,7 +212,7 @@ jobs:
       - name: Verify event save and reload across independent devices
         run: node partners/connected/liveit-calendar.browser.mjs
       - name: FundIt money engine passes the handover acceptance cases
-        run: node --test partners/fundit/tests/engine.test.mjs
+        run: node --test partners/fundit/tests/engine.test.mjs partners/fundit/tests/profile-import.test.mjs
       - name: FundIt first use, pay plan with shortfall, paying, statement check and reload
         run: node partners/design/fundit.browser.mjs
       - name: LiveIt calendar files (.ics) read and write

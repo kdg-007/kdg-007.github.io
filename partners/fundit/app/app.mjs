@@ -1,5 +1,7 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=6';
+import * as F from './engine.mjs?v=7';
+import {readXlsx, sheetObjects} from './xlsx-read.mjs?v=1';
+import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=1';
 import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
@@ -449,6 +451,38 @@ function entrySheet(kind = 'expense') {
   const sync = () => { const k = f.elements.kind.value; for (const el of f.querySelectorAll('[data-for]')) el.hidden = !el.dataset.for.split(' ').includes(k); };
   f.elements.kind.addEventListener('change', sync); sync();
 }
+// Import a FundIt workbook (.xlsx): read here, preview, then add.
+function profileImportSheet() {
+  let input = null, preview = null;
+  const f = sheet({title: 'Import a FundIt workbook', submit: 'Import', wide: true, body: `
+    <p class="muted">Choose an Excel workbook in the FundIt import format. Nothing is added until you press Import.</p>
+    <div class="row"><button class="btn" type="button" data-pick>Choose workbook…</button><a class="btn" href="./FundIt-import-template.xlsx" download>Blank template</a></div><div data-preview aria-live="polite"></div>`,
+    async onSubmit() {
+      if (!input) throw Error('Choose a workbook first.');
+      if (preview.errors.length) throw Error('This workbook can’t be imported: ' + preview.errors[0]);
+      if (!preview.rows.some(r => r.action === 'create')) throw Error('Nothing new to import.');
+      const r = await act(d => importProfile(d, input));
+      const n = r.rows.filter(x => x.action === 'create').length, bad = r.rows.filter(x => x.action === 'error').length;
+      toast(`Imported ${n} item${n === 1 ? '' : 's'}${bad ? `; ${bad} row${bad === 1 ? '' : 's'} with problems left out` : ''}.`);
+    }});
+  const show = html => { f.querySelector('[data-preview]').innerHTML = html; };
+  f.querySelector('[data-pick]').onclick = () => pickFile('.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', async file => {
+    show('<p class="muted">Reading…</p>');
+    try {
+      const book = await readXlsx(await file.arrayBuffer());
+      input = {sheets: Object.fromEntries(Object.entries(book).map(([k, rows]) => [k, sheetObjects(rows, normaliseHeader)]))};
+      preview = analyseProfile(structuredClone(W()), input);
+    } catch (e) { input = null; show(`<div class="notice bad">${esc(e.message || String(e))}</div>`); return; }
+    const label = {create: 'Add', existing: 'Already in FundIt', skip: 'Not imported', error: 'Problem'};
+    const order = ['Accounts', 'People', 'Income', 'Bills', 'Budgets'];
+    show(`<p class="small muted">${esc(file.name)}${preview.manifest.as_of ? ' · as of ' + esc(String(preview.manifest.as_of).slice(0, 10)) : ''}</p>
+      ${preview.errors.length ? `<div class="notice bad"><strong>Can’t import:</strong><ul style="margin:6px 0 0;padding-left:20px">${preview.errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>` : ''}
+      ${preview.warnings.map(w => `<div class="notice">${esc(w)}</div>`).join('')}
+      ${preview.errors.length ? '' : `<table><thead><tr><th>Sheet</th><th class="num">Add</th><th class="num">Already in FundIt</th><th class="num">Not imported</th><th class="num">Problems</th></tr></thead><tbody>
+        ${order.filter(sname => preview.counts[sname]).map(sname => { const c = preview.counts[sname]; return `<tr><td>${sname}</td><td class="num">${c.create}</td><td class="num">${c.existing}</td><td class="num">${c.skip}</td><td class="num">${c.error ? `<strong class="overtext">${c.error}</strong>` : 0}</td></tr>`; }).join('')}</tbody></table>
+      ${order.filter(sname => preview.rows.some(r => r.sheet === sname)).map(sname => `<details ${preview.rows.some(r => r.sheet === sname && (r.action === 'error')) ? 'open' : ''}><summary>${sname}</summary><div class="list">${preview.rows.filter(r => r.sheet === sname).map(r => `<div class="item"><div class="main"><div class="title">${esc(r.name || r.id)} <span class="small muted">${esc(r.id)}</span></div>${r.notes.length ? `<div class="sub">${r.notes.map(esc).join(' ')}</div>` : ''}</div>${chip(label[r.action], r.action === 'error' ? 'bad' : r.action === 'create' ? '' : 'quiet')}</div>`).join('')}</div></details>`).join('')}`}`);
+  });
+}
 function importSheet() {
   let preview = null, accountId = null, hash = '';
   const f = sheet({title: 'Import a CSV', submit: 'Import selected rows', wide: true, body: `
@@ -685,6 +719,10 @@ function settingsView() {
     <div class="row"><input id="cat-name" placeholder="New category" aria-label="New category name"><select id="cat-kind" aria-label="Category type">${opts([['expense', 'Spending'], ['income', 'Income']], 'expense')}</select><button class="btn sm" data-act="cat-add">Add</button></div>
     <label class="check"><input type="checkbox" id="calendar" ${s.calendar === false ? '' : 'checked'}> Show bill due dates on the LiveIt calendar (names and dates only, never amounts)</label>
     <div><button class="btn" data-act="save-settings">Save settings</button></div></section>
+  <section class="card stack" style="margin-top:14px"><h2>Import from a workbook</h2>
+    <p class="small muted">Set up accounts, people, income, bills and budgets from an Excel workbook in the FundIt import format. The file is read on this device; you see everything before anything is added, and importing it again adds nothing twice.</p>
+    <div class="row"><button class="btn" data-act="import-profile">Import a FundIt workbook…</button><a class="btn" href="./FundIt-import-template.xlsx" download>Download the blank template</a></div>
+  </section>
   <section class="card stack" style="margin-top:14px"><h2>Backup and recovery</h2>
     <p class="small muted">FundIt saves on this device and, when KeepIt is connected, in your KeepIt folder on OneDrive with earlier versions kept. A backup file is an extra copy you control, locked with a passphrase.</p>
     <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
@@ -733,6 +771,7 @@ document.addEventListener('click', async ev => {
       case 'add-person': sheet({title: 'Add a person', body: field('Name', '<input name="name" required>'), onSubmit: async f => { await act(d => F.addPerson(d, {name: val(f, 'name')}), 'Added.'); }}); break;
       case 'add-entry': entrySheet(b.dataset.kind); break;
       case 'import': importSheet(); break;
+      case 'import-profile': profileImportSheet(); break;
       case 'stop-income': if (confirm('Stop expecting this income? Pay already received stays in your records; future expected pay is removed.')) await act(d => F.stopIncomeSource(d, id), 'Income stopped.'); break;
       case 'add-income': {
         const into = ws.accounts.filter(x => !x.archived && F.isLiquid(x));

@@ -213,6 +213,22 @@ async function check(browser,name){
   await app.locator('#nav a[href="#settings"]').click();
   const [chooser]=await Promise.all([page.waitForEvent('filechooser',{timeout:5000}),app.getByRole('button',{name:'Restore a backup'}).click()]);
   assert.ok(chooser,'backup restore opens a file picker');
+  // Import a FundIt workbook: preview first, then add; nothing twice
+  await app.getByRole('button',{name:'Import a FundIt workbook…'}).click();
+  const [book]=await Promise.all([page.waitForEvent('filechooser'),sheet.getByRole('button',{name:'Choose workbook…'}).click()]);
+  await book.setFiles(new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname);
+  await sheet.locator('table',{hasText:'Already in FundIt'}).waitFor();
+  assert.match((await sheet.locator('table').textContent()).replace(/\s+/g,''),/Bills7010/,'7 bills to add, 0 already there, 1 not imported, no problems');
+  await sheet.locator('summary',{hasText:/^Bills$/}).click();assert.match(await sheet.textContent(),/No first_due_date: imported as “when due not known”/);
+  await shot('import-preview');
+  await sheet.locator('[data-submit]').click();await app.locator('#toast',{hasText:/Imported \d+ items/}).waitFor();
+  await app.locator('#nav a[href="#bills"]').click();await app.locator('a.item',{hasText:'Market money'}).waitFor();
+  await app.locator('#nav a[href="#settings"]').click();await app.getByRole('button',{name:'Import a FundIt workbook…'}).click();
+  const [book2]=await Promise.all([page.waitForEvent('filechooser'),sheet.getByRole('button',{name:'Choose workbook…'}).click()]);
+  await book2.setFiles(new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname);
+  await sheet.locator('table',{hasText:'Already in FundIt'}).waitFor();
+  await sheet.locator('[data-submit]').click();await sheet.locator('[data-error]',{hasText:'Nothing new to import'}).waitFor();
+  await app.locator('#sheet').getByRole('button',{name:'Close'}).click();
   // Hide amounts blurs figures
   await app.getByRole('button',{name:'Hide amounts'}).click();assert.equal(await app.locator('html').getAttribute('data-hide'),'true');
   // Everything survives a reload, and the KeepIt adapter captures one verifiable workspace
@@ -220,7 +236,7 @@ async function check(browser,name){
   const frame=()=>page.frames().find(f=>f.url().includes('/partners/fundit/app/'));
   await page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state);
   const cap=await frame().evaluate(()=>window.keepItAppFiles.capture());
-  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,6);assert.equal(ws.settings.autoRates.USD.rate,'58.251296');
+  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,7,'six made by hand plus Main bank from the workbook');assert.equal(ws.settings.autoRates.USD.rate,'58.251296');
   assert.ok(ws.journals.every(j=>j.postings.reduce((a,p)=>a+p.d-p.c,0)===0),'every journal balances');
   const feed=await frame().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')));
   assert.ok(feed.items.some(i=>i.title==='Rent'));assert.ok(feed.items.every(i=>!('amountMinor' in i)),'no amounts leave FundIt for the calendar');

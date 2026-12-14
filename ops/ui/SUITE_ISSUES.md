@@ -280,3 +280,12 @@ From the FundIt developer recommendations v1.1 (accepted items; acceptance tests
 - Fixed: New pay plan could miss your next payday (read paydays from the wrong copy) and default to 14 days.
 - Fixed (from KI-067, before publishing): account "Restore" clashed with "Restore a backup".
 - Not done yet: Excel import of the Bills workbook (needs the workbook), custody vs external support choice, gross pay/deductions, per-school-day amounts, sinking funds and scenarios (P1/P2).
+
+## 2026-12-14 · FundIt: import a financial profile from an Excel workbook (KI-069)
+- Settings → **Import a FundIt workbook…** reads an .xlsx on the device (nothing uploaded), shows what would be added per sheet with a note for every row, and adds nothing until **Import**. Importing the same workbook again adds nothing (each record keeps its workbook ID); differences are reported, not overwritten.
+- Format "fundit-import" v1 (blank template: Settings → Download the blank template; `partners/fundit/app/FundIt-import-template.xlsx`, with a "How to fill" sheet and drop-down lists). Sheets: Manifest (format, version, currency, as_of), Accounts, People, Income, Bills, Budgets; Review is for notes and ignored. Codes, not screen wording; IDs link rows; include = 0 keeps a row in the workbook without importing it.
+- Nothing is invented: a bill without a first due date imports as "when due not known"; unknown frequency stays unresolved; an account without a balance starts at zero with a reminder to set it; links to accounts or people that are not imported are dropped with a note. Invalid codes, amounts, dates, duplicate IDs and unknown references are rejected row by row; a wrong format, version or currency stops the import.
+- Reader (`xlsx-read.mjs`): values only (formulas never evaluated), size and expansion limits, only the needed workbook parts.
+- Also: budgets can be spread over the month's paydays (funding "split"); new categories are created on import.
+- Tests: `partners/fundit/tests/profile-import.test.mjs` with the synthetic `profile-sample.xlsx`; FundIt browser test imports it twice through the screen.
+- The owner's own workbook was reformatted into this format as private sample input and is not in the repository.
