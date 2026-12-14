@@ -1,5 +1,7 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=4';
+import * as F from './engine.mjs?v=7';
+import {readXlsx, sheetObjects} from './xlsx-read.mjs?v=1';
+import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=1';
 import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
@@ -35,7 +37,7 @@ const cur = () => W().settings.currency;
 const today = () => F.today(W()?.settings.timeZone || 'Asia/Manila');
 const money = (minor, o = {}) => `<span class="num amt">${esc(F.formatMoney(minor, o.currency || cur(), {sign: o.sign}))}</span>`;
 const nameOf = (list, id) => esc(F.byId(list, id)?.name || '—');
-const catName = id => nameOf(W().categories, id);
+const catName = id => esc(F.categoryLabel(W(), id));
 
 // ---------- helpers ----------
 function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
@@ -43,7 +45,8 @@ function parseRoute() { const [section = 'home', id = ''] = location.hash.slice(
 const go = hash => { location.hash = hash; };
 const opts = (list, selected, {blank} = {}) => (blank ? `<option value="">${esc(blank)}</option>` : '') + list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(selected ?? '') ? ' selected' : ''}>${esc(l)}</option>`).join('');
 const accountOpts = (filter = () => true, selected, blank) => opts(W().accounts.filter(a => !a.archived && filter(a)).map(a => [a.id, `${a.name} · ${typeLabel(a)}`]), selected, {blank});
-const catOpts = (kind, selected) => opts(W().categories.filter(c => c.kind === kind && !c.archived).map(c => [c.id, c.name]), selected);
+const catOpts = (kind, selected) => { const all = W().categories.filter(c => c.kind === kind && !c.archived);
+  return opts(all.filter(c => !c.parentId).flatMap(m => [[m.id, m.name], ...all.filter(c => c.parentId === m.id).map(c => [c.id, m.name + ' › ' + c.name])]), selected); };
 const field = (label, inner, cls = '') => `<label class="field ${cls}"><span>${esc(label)}</span>${inner}</label>`;
 const moneyInput = (name, value = '', extra = '') => `<input class="money" name="${name}" inputmode="decimal" autocomplete="off" value="${value === '' || value == null ? '' : esc((value / 10 ** F.minorDigits(cur())).toFixed(F.minorDigits(cur())))}" ${extra}>`;
 const dateInput = (name, value = today(), extra = '') => `<input type="date" name="${name}" value="${esc(value)}" ${extra}>`;
@@ -144,8 +147,10 @@ function homeView(ov) {
     </section>
     <section class="card stack"><h2>Next income</h2>
       ${next ? `<div class="item"><div class="main"><div class="title">${esc(next.name)}</div><div class="sub">${dateLabel(next.date)}</div></div><div class="num">${next.expectedMinor == null ? 'Amount varies' : money(next.expectedMinor)}</div><button class="btn sm" data-act="receive" data-id="${next.id}">Mark received</button></div>` : `<p class="muted">No income scheduled.</p><button class="btn sm" data-act="add-income">Set up income</button>`}
-      <button class="btn primary" data-act="new-plan">Make a pay plan</button>
+      ${ws.incomeSources.some(x => !x.archived) ? `<details><summary class="small">Your income (${ws.incomeSources.filter(x => !x.archived).length})</summary>${ws.incomeSources.filter(x => !x.archived).map(x => `<div class="item"><div class="main"><div class="title">${esc(x.name)}</div><div class="sub">${esc(F.FREQ_LABEL[x.versions.at(-1).schedule?.freq] || 'Irregular')}${x.versions.at(-1).expectedMinor != null ? ' · ' + money(x.versions.at(-1).expectedMinor) : ''}</div></div><button class="btn sm" data-act="stop-income" data-id="${x.id}">Stop</button></div>`).join('')}</details>` : ''}
+      <div class="row">${next ? '<button class="btn sm" data-act="add-income">Set up another income</button>' : ''}<button class="btn primary" data-act="new-plan">Make a pay plan</button></div>
       ${(() => { const k = F.keyDates(W(), {from: today(), to: F.addDays(today(), 60)}); return k.length ? `<div><h3>Key dates in the next 60 days</h3>${k.map(d => `<a class="item" href="#${d.entityType === 'account' ? 'accounts' : 'bills'}/${d.entityId}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(d.label)}</div><div class="sub">${esc(d.name)}</div></div>${esc(dateLabel(d.date))}</a>`).join('')}</div>` : ''; })()}
+      ${(ov.maturity || []).map(maturityNotice).join('')}
       ${ov.unresolved.length ? `<div class="notice"><strong>Needs your input:</strong><ul style="margin:6px 0 0;padding-left:20px">${ov.unresolved.map(u => `<li>${esc(u.name)} — ${esc(u.reason)}</li>`).join('')}</ul></div>` : ''}
       ${ov.stale.length ? `<p class="small muted">Not checked against a statement in the last month: ${ov.stale.map(a => esc(a.name)).join(', ')}. <a href="#accounts">Check balances</a></p>` : ''}
       ${F.owedToMe(ws) ? `<div class="item"><div class="main">Owed to you</div>${money(F.owedToMe(ws))}</div>` : ''}
@@ -263,10 +268,10 @@ function planDetail(c) {
   const draft = r.status === 'draft', closed = c.status === 'closed', paying = !draft && !closed;
   const groups = [['Overdue', a => a.overdue], ['Essential', a => !a.overdue && a.priority === 'essential' && a.kind === 'bill'], ['Regular', a => !a.overdue && a.priority === 'normal' && a.kind === 'bill'], ['Optional', a => !a.overdue && a.priority === 'optional' && a.kind === 'bill'], ['Extras', a => a.kind === 'extra'], ['Rounding', a => a.kind === 'rounding']];
   const row = a => { const left = a.amountMinor - (a.executedMinor || 0);
-    return `<tr><td><div class="title">${esc(a.name)}</div><div class="small muted">${a.dueDate ? 'Due ' + dateLabel(a.dueDate) : ''}${a.estimated ? ' · estimate' : ''}${a.recipientId ? ' · for ' + nameOf(ws.people, a.recipientId) : ''}</div></td>
+    return `<tr><td><div class="title">${esc(a.name)}</div><div class="small muted">${a.dueDate ? 'Due ' + dateLabel(a.dueDate) : ''}${a.estimated ? ' · estimate' : ''}${a.beneficiaryId ? ' · for ' + nameOf(ws.people, a.beneficiaryId) : ''}${a.recipientId ? ' · send to ' + nameOf(ws.people, a.recipientId) : ''}${a.indivisible ? ' · pay in full' : ''}${a.carried ? ' · kept set aside after closing' : ''}${a.releasedMinor ? ' · released ' + money(a.releasedMinor) : ''}</div>${a.note ? `<div class="small muted">${esc(a.note.replace(/due (\d{4}-\d\d-\d\d)/, (m, d) => 'due ' + dateLabel(d)))}</div>` : ''}${a.earlierMinor ? `<div class="small muted">Plus ${money(a.earlierMinor)} set aside in an earlier plan</div>` : ''}</td>
     <td class="num">${money(a.requiredMinor ?? a.amountMinor)}</td>
     <td class="num">${draft && !a.executedMinor && a.kind !== 'rounding' ? moneyInput('alloc-' + a.id, a.amountMinor, `data-alloc="${a.id}" aria-label="Planned for ${esc(a.name)}"`) : money(a.amountMinor)}</td>
-    ${draft ? '' : `<td class="num">${a.executedMinor ? money(a.executedMinor) : '—'}</td><td>${isBudgetLine(a) ? chip(left > 0 ? 'used as you spend' : 'used up', 'quiet') : paying && left > 0 ? `<button class="btn sm" data-act="exec" data-cycle="${c.id}" data-id="${a.id}">Mark paid</button>` : a.executedMinor ? chip('paid') : ''}</td>`}</tr>`; };
+    ${draft ? '' : `<td class="num">${a.executedMinor ? money(a.executedMinor) : '—'}</td><td>${isBudgetLine(a) ? chip(F.openReserved(ws, a) > 0 ? 'used as you spend' : 'used up', 'quiet') : paying && F.openReserved(ws, a) > 0 ? `<button class="btn sm" data-act="exec" data-cycle="${c.id}" data-id="${a.id}">Mark paid</button>` : closed && a.carried && F.openReserved(ws, a) > 0 ? `<button class="btn sm" data-act="release" data-cycle="${c.id}" data-id="${a.id}">Release</button>` : a.executedMinor ? chip('paid') : ''}</td>`}</tr>`; };
   const gaps = r.unfunded.length || r.unresolved.length || r.inputs.incompleteCurrencies.length;
   return `<a href="#plan">← Pay plans</a>
   <div class="row between" style="margin-top:8px"><h1>${esc(c.label || 'Pay plan')} · ${dateLabel(c.start)} – ${dateLabel(c.end)}</h1>${chip(closed ? 'closed' : r.status, draft ? 'warn' : '')}</div>
@@ -278,11 +283,13 @@ function planDetail(c) {
   </div>
   ${r.unfunded.length ? `<div class="notice bad" style="margin-top:14px"><strong>Not fully covered:</strong><ul style="margin:6px 0 0;padding-left:20px">${r.unfunded.map(u => `<li>${esc(u.name)}: ${money(u.missingMinor)} short — ${esc(u.reason)}</li>`).join('')}</ul></div>` : ''}
   ${r.unresolved.length ? `<div class="notice" style="margin-top:10px"><strong>Unresolved (not in the totals):</strong><ul style="margin:6px 0 0;padding-left:20px">${r.unresolved.map(u => `<li>${esc(u.name)} — ${esc(u.reason)}</li>`).join('')}</ul></div>` : ''}
+  ${r.carried?.length && !closed ? `<div class="notice" style="margin-top:10px"><strong>Already set aside in earlier plans</strong> (not counted again):<ul style="margin:6px 0 0;padding-left:20px">${r.carried.map(x => `<li>${esc(x.name)}, due ${dateLabel(x.dueDate)}: ${money(x.amountMinor)}</li>`).join('')}</ul></div>` : ''}
   ${r.inputs.incompleteCurrencies.length ? `<div class="notice" style="margin-top:10px">Accounts in ${esc(r.inputs.incompleteCurrencies.join(', '))} are not counted: add an exchange rate in Settings.</div>` : ''}
   <section class="card" style="margin-top:14px;overflow-x:auto"><table><thead><tr><th>Item</th><th class="num">Needed</th><th class="num">Planned</th>${draft ? '' : '<th class="num">Paid</th><th></th>'}</tr></thead><tbody>
   ${groups.map(([label, test]) => { const list = r.allocations.filter(test); return list.length ? `<tr class="plan-group"><td colspan="${draft ? 3 : 5}">${label}</td></tr>` + list.map(row).join('') : ''; }).join('')}
   ${r.allocations.length ? '' : `<tr><td colspan="5" class="muted">Nothing is due in this period.</td></tr>`}
   </tbody></table></section>
+  ${moveSection(c, r)}
   ${r.packages.length ? `<section class="card" style="margin-top:14px"><h2>Transfers to make</h2><p class="small muted">Lines going to the same person or account, sent as one transfer.</p>${r.packages.map(p => `<div class="item"><div class="main"><div class="title">${p.recipientId ? nameOf(ws.people, p.recipientId) : nameOf(ws.accounts, p.accountId)}</div><div class="sub">${p.lines.length} line${p.lines.length > 1 ? 's' : ''} ${money(p.linesMinor)}${p.roundingMinor ? ` + rounding ${money(p.roundingMinor)}` : ''}</div></div><div class="num"><strong>${money(p.totalMinor)}</strong></div>${draft ? `<button class="btn sm" data-act="round" data-cycle="${c.id}" data-key="${esc(p.key)}">Round up</button>` : ''}</div>`).join('')}</section>` : ''}
   <div class="row" style="margin-top:16px">
     ${draft ? `<button class="btn" data-act="extra" data-id="${c.id}">Add an extra item</button><button class="btn" data-act="regen" data-id="${c.id}">Recalculate</button>${gaps ? `<label class="check"><input type="checkbox" id="ack"> I have seen the gaps above</label>` : ''}<button class="btn primary" data-act="approve" data-id="${c.id}">Approve plan</button>` : ''}
@@ -291,9 +298,15 @@ function planDetail(c) {
   <p class="small muted">Approving a plan sets money aside; it never pays anything. Mark each line paid when you have actually paid it.</p>
   ${c.revisions.length > 1 ? `<details style="margin-top:10px"><summary>Earlier versions (${c.revisions.length - 1})</summary>${c.revisions.slice(0, -1).map(x => `<div class="item"><div class="main">Version ${x.no} · ${esc(x.status)}</div><div class="num">${money(x.allocatedMinor)}</div></div>`).join('')}</details>` : ''}`;
 }
+function moveSection(c, r) {
+  const ws = W(), moves = F.accountMoves(ws, c.id); if (!moves.length) return '';
+  const from = F.byId(ws.accounts, moves[0].fromAccountId), paying = r.status !== 'draft' && c.status !== 'closed';
+  return `<section class="card" style="margin-top:14px"><h2>Money to move into your accounts</h2><p class="small muted">From ${esc(from?.name || 'your pay account')}, where your pay lands, to the accounts these lines are paid from.</p>
+    ${moves.map(m => { const to = F.byId(ws.accounts, m.toAccountId); return `<div class="item"><div class="main"><div class="title">${esc(to.name)}${to.purpose ? ` <span class="small muted">· ${esc(to.purpose)}</span>` : ''}</div><div class="sub">${m.lines.map(l => esc(l.name)).join(', ')}${m.movedMinor ? ` · moved ${money(m.movedMinor)}` : ''}</div></div><div class="num"><strong>${money(m.leftMinor)}</strong></div>${paying && m.leftMinor ? `<button class="btn sm" data-act="move" data-cycle="${c.id}" data-id="${m.toAccountId}" data-amount="${m.leftMinor}">Record moved</button>` : m.leftMinor ? '' : chip('moved')}</div>`; }).join('')}</section>`;
+}
 function newPlanSheet() {
-  const ws = W(), start = today();
-  F.ensureIncome(structuredClone(ws), F.addDays(start, 60));
+  const ws = structuredClone(W()), start = today();
+  F.ensureIncome(ws, F.addDays(start, 60)); // on a copy, so opening the sheet changes nothing; read paydays from that copy
   const nextIncome = ws.incomeOccurrences.filter(o => o.date > start).sort((a, b) => a.date.localeCompare(b.date))[0];
   const end = nextIncome ? F.addDays(nextIncome.date, -1) : F.addDays(start, 14);
   const incomes = ws.incomeOccurrences.filter(o => !o.journalId && o.date <= end && o.date >= F.addDays(start, -10)).sort((a, b) => a.date.localeCompare(b.date));
@@ -304,9 +317,10 @@ function newPlanSheet() {
       <label class="check"><input type="checkbox" name="forecast"> Also count expected pay not received yet</label>` : '<p class="small muted">No income is scheduled in this period; the plan uses the cash you have now.</p>'}`,
     async onSubmit(f) {
       const s = val(f, 'start'), e = val(f, 'end');
-      const received = incomes.filter(o => f.elements['got-' + o.id].checked).map(o => ({id: o.id, amountMinor: readMoney(f, 'amt-' + o.id)}));
+      const received = incomes.filter(o => f.elements['got-' + o.id].checked).map(o => ({key: o.key, amountMinor: readMoney(f, 'amt-' + o.id)}));
       const id = await act(d => {
-        for (const x of received) F.receiveIncome(d, x.id, {amountMinor: x.amountMinor, date: F.byId(d.incomeOccurrences, x.id).date <= today() ? F.byId(d.incomeOccurrences, x.id).date : today()});
+        F.ensureIncome(d, e);
+        for (const x of received) { const io = d.incomeOccurrences.find(y => y.key === x.key); F.receiveIncome(d, io.id, {amountMinor: x.amountMinor, date: io.date <= today() ? io.date : today()}); }
         const c = F.createCycle(d, {start: s, end: e, label: val(f, 'label')});
         F.generatePlan(d, c.id, {mode: f.elements.forecast?.checked ? 'forecast' : 'actual', asOf: today()});
         return c.id;
@@ -339,8 +353,10 @@ function billDetail(o) {
     <div><div class="small muted">Amount</div><div>${v.amountMinor == null ? 'Not known yet' : money(v.amountMinor)} ${v.amountType !== 'fixed' ? chip(v.amountType, 'warn') : ''}</div></div>
     <div><div class="small muted">How often</div><div>${o.kind === 'card' ? 'From statements' : esc(F.FREQ_LABEL[v.schedule?.freq] || 'Not known yet')}${v.schedule?.anchor ? ' from ' + dateLabel(v.schedule.anchor) : ''}</div></div>
     <div><div class="small muted">Priority</div><div>${esc(v.priority)}${v.locked ? ' · pay in full' : ''}</div></div>
-    <div><div class="small muted">Paid from / to</div><div>${o.fundingAccountId ? nameOf(ws.accounts, o.fundingAccountId) : 'Any account'}${o.payToAccountId ? ' → ' + nameOf(ws.accounts, o.payToAccountId) : ''}${o.recipientId ? ' · for ' + nameOf(ws.people, o.recipientId) : ''}</div></div>
+    <div><div class="small muted">Paid from / to</div><div>${o.fundingAccountId ? nameOf(ws.accounts, o.fundingAccountId) : 'Any account'}${o.payToAccountId ? ' → ' + nameOf(ws.accounts, o.payToAccountId) : ''}${o.recipientId ? ' · send to ' + nameOf(ws.people, o.recipientId) : ''}${o.beneficiaryId ? ' · for ' + nameOf(ws.people, o.beneficiaryId) : ''}</div></div>
+    <div><div class="small muted">Money set aside</div><div>${v.funding?.mode === 'split' ? `Spread over ${v.funding.parts} paydays before it is due` : 'All from the pay that covers the due date'}</div></div>
   </div>${o.payee || o.notes ? `<p class="small muted">${esc([o.payee, o.notes].filter(Boolean).join(' · '))}</p>` : ''}</div>
+  ${maturityNotice(F.maturityReviews(ws, t).find(r => r.obligationId === o.id))}
   <div class="section-title"><h2>Due dates</h2></div>
   <div class="card list">${shown.length ? shown.map(x => { const st = F.occurrenceState(ws, x), left = x.amountMinor == null ? null : x.amountMinor - F.settledAmount(x);
     return `<div class="item"><div class="main"><div class="title">${dateLabel(x.dueDate)}${x.periodStart ? ' (month budget)' : ''}</div><div class="sub">${stateChip(st)}${F.settledAmount(x) ? ' paid ' + money(F.settledAmount(x)) : ''}</div></div><div class="num">${x.amountMinor == null ? chip('unknown', 'warn') : money(x.amountMinor)}</div>
@@ -348,6 +364,11 @@ function billDetail(o) {
   ${docsPanel('obligation', o)}
   <div class="row" style="margin-top:16px">${o.kind === 'card' ? '<a class="btn" href="#debt">Add a statement</a>' : `<button class="btn" data-act="edit-bill" data-id="${o.id}">Change from a date</button>`}
   ${o.status === 'active' ? `<button class="btn" data-act="bill-status" data-id="${o.id}" data-status="suspended">Pause</button><button class="btn danger" data-act="bill-status" data-id="${o.id}" data-status="retired">End this commitment</button>` : `<button class="btn" data-act="bill-status" data-id="${o.id}" data-status="active">Make active again</button>`}</div>`;
+}
+function maturityNotice(r) {
+  if (!r) return '';
+  return `<div class="notice" style="margin-top:12px"><strong>${esc(r.name)} ended on ${dateLabel(r.endDate)}.</strong> ${r.unpaidMinor ? `${money(r.unpaidMinor)} is still shown as unpaid (${r.unpaidCount} due date${r.unpaidCount > 1 ? 's' : ''}). Pay or skip it, or confirm it was settled another way.` : 'Check the final payment went through, then mark it finished.'}
+    <div class="row" style="margin-top:8px"><button class="btn sm primary" data-act="matured" data-id="${r.obligationId}" data-unpaid="${r.unpaidMinor}">${r.unpaidMinor ? 'It was settled — mark finished' : 'Mark finished'}</button><a class="btn sm" href="#bills/${r.obligationId}">Review</a></div></div>`;
 }
 function billForm(o) {
   const ws = W(), v = o ? F.currentVersion(o) : {amountType: 'fixed', priority: 'normal', schedule: {freq: 'monthly', anchor: today()}};
@@ -363,16 +384,25 @@ function billForm(o) {
     ${field('Monthly due day', `<select name="day">${opts([['', 'Same day as first due date'], ['last', 'Last day of the month']], v.schedule?.day || '')}</select>`)}
     ${field('If it falls on a weekend', `<select name="adjust">${opts([['none', 'Keep the date'], ['previous', 'Pay the working day before'], ['next', 'Pay the next working day']], v.schedule?.adjust || 'none')}</select>`)}
     ${field('Priority', `<select name="priority">${opts([['essential', 'Essential: fund first'], ['normal', 'Regular'], ['optional', 'Optional: can be reduced']], v.priority)}</select>`)}
-    ${o ? '' : field('Usually paid from', `<select name="fundingAccountId">${accountOpts(a => true, null, 'Any account')}</select>`)}
-    ${o ? '' : field('Paid into one of your accounts (optional)', `<select name="payToAccountId">${accountOpts(a => ['credit', 'loan', 'custody'].includes(a.type), null, 'No — it is spending')}</select>`)}
-    ${o ? '' : field('For a person (optional)', `<select name="recipientId">${opts(ws.people.map(p => [p.id, p.name]), null, {blank: 'Nobody in particular'})}</select>`)}
+    ${field('Set money aside', `<select name="fundMode">${opts([['due', 'All from the pay that covers the due date'], ['split', 'Spread over the paydays before it is due']], v.funding?.mode || 'due')}</select>`)}
+    ${field('Over how many paydays', `<input name="fundParts" type="number" min="2" max="26" value="${esc(v.funding?.parts || 2)}">`)}
+    ${field('Usually paid from', `<select name="fundingAccountId">${accountOpts(a => true, o?.fundingAccountId || null, 'Any account')}</select>`)}
+    ${field('Paid into one of your accounts (optional)', `<select name="payToAccountId">${accountOpts(a => ['credit', 'loan', 'custody'].includes(a.type), o?.payToAccountId || null, 'No — it is spending')}</select>`)}
+    ${field('Who it is for (optional)', `<select name="beneficiaryId">${opts(ws.people.map(p => [p.id, p.name]), o?.beneficiaryId || null, {blank: 'Me / the household'})}</select>`)}
+    ${field('Send the money to (optional)', `<select name="recipientId">${opts(ws.people.map(p => [p.id, p.name]), o?.recipientId || null, {blank: 'Pay it directly'})}</select>`)}
     ${field('Ends on (optional)', `<input type="date" name="endDate" value="${esc(v.endDate || '')}">`)}
     <label class="check wide"><input type="checkbox" name="locked" ${v.locked ? 'checked' : ''}> Must be paid in full (never reduced in a plan)</label>
   </div>`;
 }
+// Who and where for a bill; these apply at once (see updateObligationDetails).
+const readBillDetails = f => ({fundingAccountId: val(f, 'fundingAccountId') || null, payToAccountId: val(f, 'payToAccountId') || null, beneficiaryId: val(f, 'beneficiaryId') || null, recipientId: val(f, 'recipientId') || null});
+function wireBillForm(f) {
+  const sync = () => { f.elements.fundParts.closest('label, .field, div').hidden = f.elements.fundMode.value !== 'split'; };
+  f.elements.fundMode.addEventListener('change', sync); sync();
+}
 function readBill(f) {
   const amountType = val(f, 'amountType'), freq = val(f, 'freq');
-  return {amountType, amountMinor: amountType === 'unknown' ? null : readMoney(f, 'amount'), priority: val(f, 'priority'), locked: f.elements.locked.checked, endDate: val(f, 'endDate') || null,
+  return {funding: val(f, 'fundMode') === 'split' ? {mode: 'split', parts: Number(val(f, 'fundParts')) || 2} : {mode: 'due'}, amountType, amountMinor: amountType === 'unknown' ? null : readMoney(f, 'amount'), priority: val(f, 'priority'), locked: f.elements.locked.checked, endDate: val(f, 'endDate') || null,
     schedule: freq ? {freq, anchor: val(f, 'anchor'), interval: Number(val(f, 'interval')) || 1, day: val(f, 'day') || undefined, adjust: val(f, 'adjust')} : null};
 }
 
@@ -428,6 +458,43 @@ function entrySheet(kind = 'expense') {
     }});
   const sync = () => { const k = f.elements.kind.value; for (const el of f.querySelectorAll('[data-for]')) el.hidden = !el.dataset.for.split(' ').includes(k); };
   f.elements.kind.addEventListener('change', sync); sync();
+  // Paying a loan with a known rate: suggest this month's interest (you can change it to match the statement).
+  const suggest = () => { if (f.elements.kind.value !== 'payment' || f.elements.interest.dataset.touched) return; const to = F.byId(W().accounts, f.elements.toId.value), i = to && F.loanInterestFor(W(), to.id);
+    if (i != null) { const amt = F.parseMoney(val(f, 'amount') || '0', to.currency) || 0; f.elements.interest.value = ((amt ? Math.min(amt, i) : i) / 10 ** F.minorDigits(to.currency)).toFixed(F.minorDigits(to.currency)); } };
+  for (const n of ['toId', 'amount', 'kind']) f.elements[n].addEventListener('change', suggest);
+  f.elements.interest.addEventListener('input', () => { f.elements.interest.dataset.touched = '1'; });
+}
+// Import a FundIt workbook (.xlsx): read here, preview, then add.
+function profileImportSheet() {
+  let input = null, preview = null;
+  const f = sheet({title: 'Import a FundIt workbook', submit: 'Import', wide: true, body: `
+    <p class="muted">Choose an Excel workbook in the FundIt import format. Nothing is added until you press Import.</p>
+    <div class="row"><button class="btn" type="button" data-pick>Choose workbook…</button><a class="btn" href="./FundIt-import-template.xlsx" download>Blank template</a></div><div data-preview aria-live="polite"></div>`,
+    async onSubmit() {
+      if (!input) throw Error('Choose a workbook first.');
+      if (preview.errors.length) throw Error('This workbook can’t be imported: ' + preview.errors[0]);
+      if (!preview.rows.some(r => r.action === 'create')) throw Error('Nothing new to import.');
+      const r = await act(d => importProfile(d, input));
+      const n = r.rows.filter(x => x.action === 'create').length, bad = r.rows.filter(x => x.action === 'error').length;
+      toast(`Imported ${n} item${n === 1 ? '' : 's'}${bad ? `; ${bad} row${bad === 1 ? '' : 's'} with problems left out` : ''}.`);
+    }});
+  const show = html => { f.querySelector('[data-preview]').innerHTML = html; };
+  f.querySelector('[data-pick]').onclick = () => pickFile('.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', async file => {
+    show('<p class="muted">Reading…</p>');
+    try {
+      const book = await readXlsx(await file.arrayBuffer());
+      input = {sheets: Object.fromEntries(Object.entries(book).map(([k, rows]) => [k, sheetObjects(rows, normaliseHeader)]))};
+      preview = analyseProfile(structuredClone(W()), input);
+    } catch (e) { input = null; show(`<div class="notice bad">${esc(e.message || String(e))}</div>`); return; }
+    const label = {create: 'Add', existing: 'Already in FundIt', skip: 'Not imported', error: 'Problem'};
+    const order = ['Categories', 'Accounts', 'People', 'Income', 'Bills', 'Budgets'];
+    show(`<p class="small muted">${esc(file.name)}${preview.manifest.as_of ? ' · as of ' + esc(String(preview.manifest.as_of).slice(0, 10)) : ''}</p>
+      ${preview.errors.length ? `<div class="notice bad"><strong>Can’t import:</strong><ul style="margin:6px 0 0;padding-left:20px">${preview.errors.map(e => `<li>${esc(e)}</li>`).join('')}</ul></div>` : ''}
+      ${preview.warnings.map(w => `<div class="notice">${esc(w)}</div>`).join('')}
+      ${preview.errors.length ? '' : `<table><thead><tr><th>Sheet</th><th class="num">Add</th><th class="num">Already in FundIt</th><th class="num">Not imported</th><th class="num">Problems</th></tr></thead><tbody>
+        ${order.filter(sname => preview.counts[sname]).map(sname => { const c = preview.counts[sname]; return `<tr><td>${sname}</td><td class="num">${c.create}</td><td class="num">${c.existing}</td><td class="num">${c.skip}</td><td class="num">${c.error ? `<strong class="overtext">${c.error}</strong>` : 0}</td></tr>`; }).join('')}</tbody></table>
+      ${order.filter(sname => preview.rows.some(r => r.sheet === sname)).map(sname => `<details ${preview.rows.some(r => r.sheet === sname && (r.action === 'error')) ? 'open' : ''}><summary>${sname}</summary><div class="list">${preview.rows.filter(r => r.sheet === sname).map(r => `<div class="item"><div class="main"><div class="title">${esc(r.name || r.id)} <span class="small muted">${esc(r.id)}</span></div>${r.notes.length ? `<div class="sub">${r.notes.map(esc).join(' ')}</div>` : ''}</div>${chip(label[r.action], r.action === 'error' ? 'bad' : r.action === 'create' ? '' : 'quiet')}</div>`).join('')}</div></details>`).join('')}`}`);
+  });
 }
 function importSheet() {
   let preview = null, accountId = null, hash = '';
@@ -501,9 +568,25 @@ function accountsView() {
   if (route.id) { const a = F.byId(ws.accounts, route.id); if (a) return accountDetail(a); }
   const groups = [['Cash, bank and e-wallets', a => F.isLiquid(a)], ['Time deposits (not counted as spendable)', a => a.type === 'bank' && a.subtype === 'time-deposit' && !a.archived], ['Money owed to me', a => a.type === 'receivable' && !a.archived], ['Property, vehicles and other assets (estimated value)', a => a.type === 'asset' && !a.archived], ['Credit cards and loans (amount I owe)', a => F.isLiability(a) && !a.archived], ['Money I hold for someone', a => a.type === 'custody' && !a.archived], ['Archived', a => a.archived]];
   return `<div class="row between"><h1>Accounts</h1><button class="btn primary" data-act="add-account">Add an account</button></div>
-  ${groups.map(([label, test]) => { const list = ws.accounts.filter(test); return list.length ? `<div class="section-title"><h2>${label}</h2></div><div class="card list">${list.map(a => `<a class="item" href="#accounts/${a.id}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(a.name)}${a.masked ? ` ··${esc(a.masked)}` : ''}</div><div class="sub">${esc(typeLabel(a))}${a.currency !== cur() ? ' · ' + esc(a.currency) : ''} · ${a.type === 'asset' ? assetLine(a) : a.reconciledAt ? 'checked ' + dateLabel(a.reconciledAt) : 'not checked against a statement'}</div></div><div class="num">${money(F.balance(ws, a.id), {currency: a.currency})}</div></a>`).join('')}</div>` : ''; }).join('') || `<div class="card empty"><h2>No accounts yet</h2><p>Add each place you keep or owe money, with today’s balance.</p><button class="btn primary" data-act="add-account">Add an account</button></div>`}
+  ${groups.map(([label, test]) => { const list = ws.accounts.filter(test); return list.length ? `<div class="section-title"><h2>${label}</h2></div><div class="card list">${list.map(a => `<a class="item" href="#accounts/${a.id}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(a.name)}${a.masked ? ` ··${esc(a.masked)}` : ''}</div><div class="sub">${a.purpose ? esc(a.purpose) + ' · ' : ''}${esc(typeLabel(a))}${a.currency !== cur() ? ' · ' + esc(a.currency) : ''} · ${a.type === 'asset' ? assetLine(a) : a.reconciledAt ? 'checked ' + dateLabel(a.reconciledAt) : 'not checked against a statement'}</div></div><div class="num">${money(F.balance(ws, a.id), {currency: a.currency})}</div></a>`).join('')}</div>` : ''; }).join('') || `<div class="card empty"><h2>No accounts yet</h2><p>Add each place you keep or owe money, with today’s balance.</p><button class="btn primary" data-act="add-account">Add an account</button></div>`}
   <div class="section-title"><h2>People</h2><button class="btn sm" data-act="add-person">Add a person</button></div>
   <div class="card list">${ws.people.length ? ws.people.map(p => { const owe = F.owedTo(ws, p.id); return `<div class="item"><div class="main">${esc(p.name)}</div><div class="sub">${owe ? `You owe ${money(owe)}` : ''}</div></div>`; }).join('') : '<p class="muted">Add people you support, share costs with, or who pay for things for you.</p>'}</div>`;
+}
+function depreciationNotice(a) {
+  const s = F.depreciationSuggestion(W(), a.id); if (!s) return a.depreciation ? `<p class="small muted">Depreciates over ${esc(a.depreciation.lifeYears)} years to ${money(a.depreciation.residualMinor, {currency: a.currency})}; the value shown is up to date.</p>` : '';
+  return `<div class="notice" style="margin:8px 0">By its ${esc(a.depreciation.lifeYears)}-year depreciation, ${esc(a.name)} is worth about <strong>${money(s.suggestedMinor, {currency: a.currency})}</strong> now (shown: ${money(s.currentMinor, {currency: a.currency})}). <button class="btn sm" data-act="dep-accept" data-id="${a.id}">Use this value</button></div>`;
+}
+function loanPanel(a) {
+  const s = F.loanSchedule(W(), a.id), cur = {currency: a.currency};
+  if (!s.ready) return `<p class="small muted">${esc(s.message)}</p>`;
+  if (s.paidOff) return '<p class="small muted">Paid off.</p>';
+  if (s.never) return `<div class="notice bad" style="margin:8px 0">${esc(s.message)}</div>`;
+  return `<section class="card" style="margin:12px 0"><h2>Payoff estimate</h2>
+    <div class="grid"><div class="stat"><div class="label">Paid off by</div><div class="value">${dateLabel(s.payoffDate)}</div><div class="small muted">${s.months} more payment${s.months === 1 ? '' : 's'}</div></div>
+    <div class="stat"><div class="label">Interest still to pay</div><div class="value">${money(s.totalInterestMinor, cur)}</div></div>
+    <div class="stat"><div class="label">Next payment</div><div class="value">${money(s.rows[0].paymentMinor, cur)}</div><div class="small muted">${money(s.rows[0].interestMinor, cur)} interest · ${money(s.rows[0].principalMinor, cur)} off the balance</div></div></div>
+    <details><summary>Next 12 payments</summary><table><thead><tr><th>Date</th><th class="num">Interest</th><th class="num">Off the balance</th><th class="num">Left owing</th></tr></thead><tbody>${s.rows.slice(0, 12).map(r => `<tr><td>${dateLabel(r.date)}</td><td class="num">${money(r.interestMinor, cur)}</td><td class="num">${money(r.principalMinor, cur)}</td><td class="num">${money(r.balanceMinor, cur)}</td></tr>`).join('')}</tbody></table></details>
+    <p class="small muted">An estimate from ${esc(a.ratePct)}% a year and ${money(a.paymentMinor, cur)} a month on the reducing balance. Your lender’s statement is the final word; some loans charge add-on or flat interest.</p></section>`;
 }
 function assetLine(a) {
   const e = F.assetEquity(W(), a.id), loan = a.linkedLoanId && F.byId(W().accounts, a.linkedLoanId);
@@ -518,8 +601,11 @@ function accountDetail(a) {
   }).reverse().slice(0, 200);
   return `<a href="#accounts">← Accounts</a><div class="row between" style="margin-top:8px"><h1>${esc(a.name)}</h1><div class="num" style="font-size:24px;font-weight:700">${money(F.balance(ws, a.id), {currency: a.currency})}</div></div>
   <p class="muted">${esc(typeLabel(a))}${F.isLiability(a) ? ' · amount owed' : a.type === 'receivable' ? ' · owed to you' : ''} · as of today${a.creditLimitMinor ? ' · limit ' + money(a.creditLimitMinor, {currency: a.currency}) : ''}</p>
-  ${a.type === 'asset' ? `<p>${assetLine(a)}</p>` : ''}
-  <div class="row">${a.type === 'asset' ? `<button class="btn" data-act="revalue" data-id="${a.id}">Update value</button>` : `<button class="btn" data-act="reconcile" data-id="${a.id}">Check against a statement</button>`}${a.archived ? '' : `<button class="btn danger" data-act="archive" data-id="${a.id}">Archive</button>`}</div>
+  ${a.purpose ? `<p class="small"><strong>For:</strong> ${esc(a.purpose)}</p>` : ''}
+  ${a.type === 'asset' ? `<p>${assetLine(a)}</p>${depreciationNotice(a)}` : ''}
+  ${a.type === 'loan' ? loanPanel(a) : ''}
+  <div class="row">${a.type === 'asset' ? `<button class="btn" data-act="revalue" data-id="${a.id}">Update value</button>` : `<button class="btn" data-act="reconcile" data-id="${a.id}">Check against a statement</button>`}<button class="btn" data-act="edit-account" data-id="${a.id}">Edit</button>${a.archived ? `<button class="btn" data-act="restore-account" data-id="${a.id}">Restore</button>` : `<button class="btn danger" data-act="archive" data-id="${a.id}">Archive</button>`}</div>
+  ${a.archived ? '<div class="notice" style="margin-top:10px">Archived: hidden from totals, plans and pickers. Its history is kept. Restore it to use it again.</div>' : ''}
   ${docsPanel('account', a)}
   <div class="section-title"><h2>Entries</h2></div>
   <div class="card list">${rows.map(({j, v, run}) => `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${j.reversedBy ? ' · reversed' : ''}</div></div><div class="num">${money(v, {sign: true, currency: a.currency})}</div><div class="num muted small" style="width:9em;text-align:right">${money(run, {currency: a.currency})}</div></div>`).join('') || '<p class="muted">No entries yet.</p>'}</div>`;
@@ -535,15 +621,21 @@ const accountFields = (prefix = '', type = 'bank') => `<div class="form" data-ac
     ${field('Bank', `<input name="${prefix}institution">`, 'acct-provider')}
     ${field('Last 4 digits (optional)', `<input name="${prefix}masked" inputmode="numeric" maxlength="4">`, 'acct-digits')}
     ${field('Credit limit (optional)', moneyInput(prefix + 'limit'), 'acct-limit')}
+    ${field('What it is for (optional)', `<input name="${prefix}purpose" maxlength="60" placeholder="e.g. Bill payments, Daily expenses, Emergency fund">`, 'wide')}
+    ${field('Interest rate, % a year (optional)', `<input name="${prefix}rate" inputmode="decimal" placeholder="e.g. 12.5">`, 'acct-loanterms')}
+    ${field('Usual monthly payment (optional)', moneyInput(prefix + 'payment'), 'acct-loanpay')}
+    ${field('Lasts how many years (for depreciation, optional)', `<input name="${prefix}life" inputmode="decimal" placeholder="e.g. 8">`, 'acct-dep')}
+    ${field('Value at the end (optional)', moneyInput(prefix + 'endvalue'), 'acct-depend')}
     ${field('Currency', `<input name="${prefix}currency" value="${esc(cur())}" maxlength="3" style="text-transform:uppercase">`)}
   </div>`;
 // Show only the fields that make sense for the chosen account type, with the right wording.
-function wireAccountFields(f, prefix = '') {
+function wireAccountFields(f, prefix = '', {edit = false} = {}) {
   const sync = () => {
     const t = f.elements[prefix + 'type'].value, spec = ACCOUNT_FORM[t];
     const show = (cls, on) => { const el = f.querySelector('.' + cls); if (el) el.hidden = !on; };
-    show('acct-bank', t === 'bank'); show('acct-asset', t === 'asset'); show('acct-loanlink', t === 'asset'); show('acct-provider', !!spec.provider); show('acct-digits', spec.digits); show('acct-limit', !!spec.limit);
-    f.querySelector('.acct-balance > span').textContent = spec.balance;
+    show('acct-bank', t === 'bank'); show('acct-asset', t === 'asset'); show('acct-loanlink', t === 'asset');
+    show('acct-loanterms', t === 'loan'); show('acct-loanpay', t === 'loan'); show('acct-dep', t === 'asset'); show('acct-depend', t === 'asset'); show('acct-provider', !!spec.provider); show('acct-digits', spec.digits); show('acct-limit', !!spec.limit);
+    f.querySelector('.acct-balance > span').textContent = edit ? 'Starting balance' : spec.balance;
     if (spec.provider) f.querySelector('.acct-provider > span').textContent = spec.provider + ' (optional)';
     f.elements[prefix + 'name'].placeholder = spec.example;
   };
@@ -556,7 +648,30 @@ function readAccount(f, prefix = '') {
   const opening = F.parseMoney(val(f, prefix + 'opening') || '0', currency); if (opening == null || opening < 0) throw Error('Enter the amount as a positive number.');
   const spec = ACCOUNT_FORM[type];
   return {name: val(f, prefix + 'name'), type, subtype: type === 'bank' ? val(f, prefix + 'subtype') : type === 'asset' ? val(f, prefix + 'assetkind') : null, linkedLoanId: type === 'asset' ? val(f, prefix + 'linkedLoanId') || null : null, currency, openingMinor: opening, openingDate: val(f, prefix + 'openingDate'),
-    institution: spec.provider ? val(f, prefix + 'institution') : '', masked: spec.digits ? val(f, prefix + 'masked') : '', creditLimitMinor: spec.limit ? readMoney(f, prefix + 'limit', {required: false}) : null};
+    institution: spec.provider ? val(f, prefix + 'institution') : '', masked: spec.digits ? val(f, prefix + 'masked') : '', creditLimitMinor: spec.limit ? readMoney(f, prefix + 'limit', {required: false}) : null,
+    purpose: val(f, prefix + 'purpose'),
+    ratePct: type === 'loan' && val(f, prefix + 'rate') ? Number(val(f, prefix + 'rate').replace('%', '')) : null, paymentMinor: type === 'loan' ? readMoney(f, prefix + 'payment', {required: false}) : null,
+    depreciation: type === 'asset' && val(f, prefix + 'life') ? {lifeYears: Number(val(f, prefix + 'life')), residualMinor: readMoney(f, prefix + 'endvalue', {required: false}) || 0} : null};
+}
+// Edit an account. Fields that would change what its history means are locked once it has entries.
+function editAccountSheet(a) {
+  const ws = W(), lim = F.accountEditLimits(ws, a.id), open = F.openingOf(ws, a.id), dg = F.minorDigits(a.currency);
+  const amount = v => v == null ? '' : (v / 10 ** dg).toFixed(dg);
+  const f = sheet({title: 'Edit ' + a.name, submit: 'Save changes', body: `${accountFields('', a.type)}
+    <p class="small muted">Starting balance is what the account held on the “As of” date, before anything you recorded in FundIt. Correcting it keeps every later entry and is noted in the history.</p>
+    ${lim.busy ? `<p class="small muted">This account has entries, so ${lim.types.length > 1 ? 'it can change only between cash, bank and e-wallet' : 'its type stays the same'}, and its currency stays ${esc(a.currency)}. To change those, add a new account and archive this one.</p>` : ''}
+    <p class="small muted">Never enter full card numbers, CVVs or passwords.</p>`,
+    async onSubmit(f) { const input = readAccount(f); await act(d => F.updateAccount(d, a.id, input), 'Account updated.'); }});
+  const el = f.elements, set = (n, v) => { if (el[n] && v != null) el[n].value = v; };
+  set('name', a.name); set('subtype', a.type === 'bank' ? a.subtype : null); set('assetkind', a.type === 'asset' ? a.subtype : null);
+  set('linkedLoanId', a.linkedLoanId || ''); set('opening', amount(open.amountMinor)); set('openingDate', open.date); set('institution', a.institution); set('masked', a.masked);
+  set('limit', amount(a.creditLimitMinor)); set('currency', a.currency); set('purpose', a.purpose || '');
+  set('rate', a.ratePct ?? ''); set('payment', amount(a.paymentMinor)); set('life', a.depreciation?.lifeYears ?? ''); set('endvalue', amount(a.depreciation?.residualMinor));
+  for (const o of el.type.options) o.disabled = !lim.types.includes(o.value);
+  if (!lim.currency) { el.currency.readOnly = true; el.currency.setAttribute('aria-readonly', 'true'); }
+  // An asset can't be its own loan.
+  for (const o of el.linkedLoanId.options) if (o.value === a.id) o.remove();
+  wireAccountFields(f, '', {edit: true});
 }
 function accountSheet() {
   const f = sheet({title: 'Add an account', submit: 'Add account', body: `${accountFields()}<p class="small muted">Never enter full card numbers, CVVs or passwords. FundIt does not need them.</p>`,
@@ -619,32 +734,64 @@ function statementSheet(accountId) {
 }
 
 // ---------- reports ----------
+const GROUP_ORDER = [['need', 'Needs'], ['want', 'Wants'], ['save', 'Savings and debt'], ['none', 'Not grouped']];
+function groupSection(g, base, title, basis) {
+  const total = F.sum(Object.values(g)); if (!total) return '';
+  return `<section class="card" style="margin-top:14px"><h2>${title}</h2><table><tbody>${GROUP_ORDER.filter(([k]) => g[k]).map(([k, l]) => `<tr><td>${l}</td><td class="num">${money(g[k])}</td><td class="num muted">${base ? Math.round(g[k] / base * 100) + '% ' + basis : Math.round(g[k] / total * 100) + '%'}</td></tr>`).join('')}</tbody></table>
+    ${g.none ? '<p class="small muted">Set each category as a need, a want, or savings and debt in Settings → Categories.</p>' : ''}</section>`;
+}
+// What an average month commits you to, from your bills and budgets: by kind and by the account that pays.
+function monthSection() {
+  const ws = W(), m = F.monthlyOverview(ws); if (!m.totalMinor) return '';
+  const accts = Object.entries(m.accounts).sort((a, b) => b[1] - a[1]);
+  return `<section class="card" style="margin-top:14px"><h2>An average month</h2><p class="small muted">From your active bills and budgets${m.incomeMinor ? ` against expected pay of ${money(m.incomeMinor)} a month` : ''}. Bills with no schedule or amount are not counted${m.unknown.length ? ` (${m.unknown.map(esc).join(', ')})` : ''}.</p>
+    ${groupSection(m.groups, m.incomeMinor, 'Committed by kind', 'of expected pay').replace('<section class="card" style="margin-top:14px">', '<div>').replace(/<\/section>$/, '</div>')}
+    <h3>Paid from</h3><table><tbody>${accts.map(([id, v]) => { const a = id && F.byId(ws.accounts, id); return `<tr><td>${a ? esc(a.name) + (a.purpose ? ` <span class="small muted">· ${esc(a.purpose)}</span>` : '') : 'Any account'}</td><td class="num">${money(v)}</td><td class="num muted">${Math.round(v / m.totalMinor * 100)}%</td></tr>`; }).join('')}</tbody></table>
+    ${m.incomeMinor ? `<p class="small">${m.incomeMinor - m.totalMinor >= 0 ? `Left after commitments: <strong>${money(m.incomeMinor - m.totalMinor)}</strong> a month.` : `Commitments exceed expected pay by <strong>${money(m.totalMinor - m.incomeMinor)}</strong> a month.`}</p>` : ''}</section>`;
+}
 function reportsView() {
   const ws = W(), t = today(), period = sessionStorage.getItem('fundit.period') || 'month';
   const ranges = {month: [F.monthStart(t), F.monthEnd(t)], last: [F.monthStart(F.addDays(F.monthStart(t), -1)), F.addDays(F.monthStart(t), -1)], year: [t.slice(0, 4) + '-01-01', t.slice(0, 4) + '-12-31']};
   const [from, to] = ranges[period];
   const byCat = Object.entries(F.expensesByCategory(ws, {from, to})).filter(([, v]) => v).sort((a, b) => b[1] - a[1]);
-  const exp = F.sum(byCat.map(x => x[1])), inc = F.incomeTotal(ws, {from, to}), top = byCat[0]?.[1] || 1;
+  const exp = F.sum(byCat.map(x => x[1])), inc = F.incomeTotal(ws, {from, to});
+  const mains = Object.entries(F.spendingByMainCategory(ws, {from, to})).filter(([, x]) => x.totalMinor).sort((a, b) => b[1].totalMinor - a[1].totalMinor), topMain = mains[0]?.[1].totalMinor || 1;
   const cycles = ws.cycles.filter(c => c.start <= to && c.end >= from && F.latestRevision(c));
   return `<div class="row between"><h1>Reports</h1><div class="tabs-inline">${[['month', 'This month'], ['last', 'Last month'], ['year', 'This year']].map(([k, l]) => `<button data-act="period" data-id="${k}" aria-pressed="${k === period}">${l}</button>`).join('')}</div></div>
   <p class="muted">${dateLabel(from)} – ${dateLabel(to)}. Transfers between your accounts and card repayments are not counted as spending.</p>
   <div class="grid"><div class="card stat"><div class="label">Income</div><div class="value">${money(inc)}</div></div><div class="card stat"><div class="label">Spending</div><div class="value">${money(exp)}</div></div><div class="card stat ${inc - exp < 0 ? 'neg' : 'free'}"><div class="label">Difference</div><div class="value">${money(inc - exp, {sign: true})}</div></div></div>
-  <section class="card bars" style="margin-top:14px"><h2>Spending by category</h2>${byCat.length ? byCat.map(([id, v]) => `<div class="bar-row"><span>${catName(id)}</span><div class="track"><div class="fill" style="width:${Math.max(2, v / top * 100)}%"></div></div><span class="num" style="text-align:right">${money(v)}</span></div>`).join('') : '<p class="muted">No spending recorded in this period.</p>'}</section>
+  ${groupSection(F.spendingByGroup(ws, {from, to}), inc, 'Spending by kind', 'of income in this period')}
+  <section class="card bars" style="margin-top:14px"><h2>Spending by category</h2>${mains.length ? mains.map(([id, x]) => `<div class="bar-row"><span>${catName(id)}</span><div class="track"><div class="fill" style="width:${Math.max(2, x.totalMinor / topMain * 100)}%"></div></div><span class="num" style="text-align:right">${money(x.totalMinor)}</span></div>${Object.keys(x.parts).length ? `<div class="small muted" style="margin:-4px 0 8px 12px">${Object.entries(x.parts).sort((a, b) => b[1] - a[1]).map(([pid, v]) => `${esc(F.byId(ws.categories, pid)?.name)} ${money(v)}`).join(' · ')}${x.totalMinor - F.sum(Object.values(x.parts)) ? ` · not split ${money(x.totalMinor - F.sum(Object.values(x.parts)))}` : ''}</div>` : ''}`).join('') : '<p class="muted">No spending recorded in this period.</p>'}</section>
+  ${monthSection()}
   ${cycles.length ? `<section class="card" style="margin-top:14px"><h2>Plans against what was paid</h2><table><thead><tr><th>Plan</th><th class="num">Planned</th><th class="num">Paid</th><th class="num">Short</th></tr></thead><tbody>${cycles.map(c => { const r = F.latestRevision(c); return `<tr><td>${esc(c.label || 'Pay plan')} · ${dateLabel(c.start)}</td><td class="num">${money(r.allocatedMinor)}</td><td class="num">${money(F.sum(r.allocations.map(a => a.executedMinor || 0)))}</td><td class="num">${money(r.shortfallMinor)}</td></tr>`; }).join('')}</tbody></table></section>` : ''}
   <div class="row" style="margin-top:14px"><button class="btn" data-act="export-csv" data-from="${from}" data-to="${to}">Export entries as CSV</button></div>`;
 }
 
 // ---------- settings ----------
+function categoryTable() {
+  const ws = W(), mains = ws.categories.filter(c => c.kind === 'expense' && !c.parentId && !c.archived);
+  const groupOpts = (c, inherited) => opts([['', inherited ? `Same as main (${F.CATEGORY_GROUPS[inherited] || 'not set'})` : 'Not set'], ...Object.entries(F.CATEGORY_GROUPS)], c.group === undefined || c.group === null ? (c.parentId ? '' : F.categoryGroup(ws, c.id) || '') : c.group);
+  const rowFor = c => `<tr><td>${c.parentId ? '<span class="muted" aria-hidden="true">› </span>' : ''}${esc(c.name)}</td>
+    <td><select data-cat-group="${c.id}" aria-label="Kind of spending for ${esc(c.name)}">${groupOpts(c, c.parentId && F.categoryGroup(ws, c.parentId))}</select></td>
+    <td><select data-cat-parent="${c.id}" aria-label="Main category for ${esc(c.name)}" ${ws.categories.some(x => x.parentId === c.id) ? 'disabled' : ''}>${opts(mains.filter(m => m.id !== c.id).map(m => [m.id, 'Inside ' + m.name]), c.parentId || '', {blank: 'Main category'})}</select></td></tr>`;
+  return `<div style="overflow-x:auto"><table><thead><tr><th>Spending category</th><th>Kind</th><th>Where</th></tr></thead><tbody>${mains.map(m => rowFor(m) + ws.categories.filter(c => c.parentId === m.id && !c.archived).map(rowFor).join('')).join('')}</tbody></table></div>
+    <div class="row"><span class="small muted">Income:</span> ${ws.categories.filter(c => c.kind === 'income' && !c.archived).map(c => chip(c.name)).join(' ')}</div>`;
+}
 function settingsView() {
   const ws = W(), s = ws.settings;
   return `<h1>Settings</h1>
   <section class="card stack" style="margin-top:14px"><h2>Money</h2>
     <div class="form">${field('Main currency', `<input value="${esc(s.currency)}" disabled>`)}${field('Time zone', `<input id="tz" value="${esc(s.timeZone)}">`)}</div>
     <h3>Exchange rates</h3>${ratesPanel()}
-    <h3>Categories</h3><div class="row">${ws.categories.filter(c => !c.archived).map(c => chip(c.name, c.kind === 'income' ? '' : 'quiet')).join(' ')}</div>
-    <div class="row"><input id="cat-name" placeholder="New category" aria-label="New category name"><select id="cat-kind" aria-label="Category type">${opts([['expense', 'Spending'], ['income', 'Income']], 'expense')}</select><button class="btn sm" data-act="cat-add">Add</button></div>
+    <h3>Categories</h3><p class="small muted">A subcategory sits inside a main category and is added up into it in Reports. Each spending category is a need, a want, or savings and debt; a subcategory follows its main category unless you choose.</p>
+    ${categoryTable()}
+    <div class="row"><input id="cat-name" placeholder="New category" aria-label="New category name"><select id="cat-kind" aria-label="Category type">${opts([['expense', 'Spending'], ['income', 'Income']], 'expense')}</select><select id="cat-parent" aria-label="Inside">${opts(ws.categories.filter(c => c.kind === 'expense' && !c.parentId && !c.archived).map(c => [c.id, 'Inside ' + c.name]), '', {blank: 'Main category'})}</select><button class="btn sm" data-act="cat-add">Add</button></div>
     <label class="check"><input type="checkbox" id="calendar" ${s.calendar === false ? '' : 'checked'}> Show bill due dates on the LiveIt calendar (names and dates only, never amounts)</label>
     <div><button class="btn" data-act="save-settings">Save settings</button></div></section>
+  <section class="card stack" style="margin-top:14px"><h2>Import from a workbook</h2>
+    <p class="small muted">Set up accounts, people, income, bills and budgets from an Excel workbook in the FundIt import format. The file is read on this device; you see everything before anything is added, and importing it again adds nothing twice.</p>
+    <div class="row"><button class="btn" data-act="import-profile">Import a FundIt workbook…</button><a class="btn" href="./FundIt-import-template.xlsx" download>Download the blank template</a></div>
+  </section>
   <section class="card stack" style="margin-top:14px"><h2>Backup and recovery</h2>
     <p class="small muted">FundIt saves on this device and, when KeepIt is connected, in your KeepIt folder on OneDrive with earlier versions kept. A backup file is an extra copy you control, locked with a passphrase.</p>
     <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
@@ -693,32 +840,36 @@ document.addEventListener('click', async ev => {
       case 'add-person': sheet({title: 'Add a person', body: field('Name', '<input name="name" required>'), onSubmit: async f => { await act(d => F.addPerson(d, {name: val(f, 'name')}), 'Added.'); }}); break;
       case 'add-entry': entrySheet(b.dataset.kind); break;
       case 'import': importSheet(); break;
+      case 'import-profile': profileImportSheet(); break;
+      case 'stop-income': if (confirm('Stop expecting this income? Pay already received stays in your records; future expected pay is removed.')) await act(d => F.stopIncomeSource(d, id), 'Income stopped.'); break;
       case 'add-income': {
         const into = ws.accounts.filter(x => !x.archived && F.isLiquid(x));
         const f = sheet({title: 'Set up income', body: `<div class="form">${field('Name', '<input name="name" required placeholder="e.g. Salary">', 'wide')}
           ${field('Paid into', `<select name="accountId">${opts([...into.map(x => [x.id, `${x.name} · ${typeLabel(x)}`]), ['__new', '+ A new account']], into[0]?.id || '__new')}</select>`, 'wide')}</div>
           <fieldset data-new-account style="border:1px solid var(--line);border-radius:14px;padding:12px"><legend class="small muted">New account for this income</legend>${accountFields('n-', 'bank')}</fieldset>
-          <div class="form">${field('Usual amount (after deductions)', moneyInput('amount'))}${field('How often', `<select name="freq">${opts([['monthly', 'Monthly'], ['fortnightly', 'Every 2 weeks'], ['weekly', 'Weekly'], ['annual', 'Yearly'], ['once', 'Once only'], ['', 'Irregular']], 'monthly')}</select>`)}${field('Next pay date', dateInput('anchor'))}${field('If paid on a weekend', `<select name="adjust">${opts([['none', 'Keep the date'], ['previous', 'Paid the working day before'], ['next', 'Paid the next working day']], 'previous')}</select>`)}</div><p class="small muted">Paid twice a month (e.g. 15th and 30th)? Add two monthly incomes.</p>`,
+          <div class="form">${field('Usual amount (after deductions)', moneyInput('amount'))}${field('How often', `<select name="freq">${opts([['monthly', 'Monthly'], ['semimonthly', 'Twice a month'], ['fortnightly', 'Every 2 weeks'], ['weekly', 'Weekly'], ['annual', 'Yearly'], ['once', 'Once only'], ['', 'Irregular']], 'monthly')}</select>`)}${field('Next pay date', dateInput('anchor'))}
+          ${field('Paid on (twice a month)', `<span class="row"><select name="day1" aria-label="First payday">${opts(Array.from({length: 28}, (_, i) => [String(i + 1), String(i + 1)]), '15')}</select><span>and</span><select name="day2" aria-label="Second payday">${opts([...Array.from({length: 28}, (_, i) => [String(i + 1), String(i + 1)]), ['last', 'Last day']], 'last')}</select></span>`)}${field('If paid on a weekend', `<select name="adjust">${opts([['none', 'Keep the date'], ['previous', 'Paid the working day before'], ['next', 'Paid the next working day']], 'previous')}</select>`)}</div><p class="small muted">Paid twice a month? Choose “Twice a month” and the two days, e.g. the 15th and the last day.</p>`,
           onSubmit: async f => {
             const freq = val(f, 'freq'), isNew = val(f, 'accountId') === '__new', acct = isNew ? readAccount(f, 'n-') : null;
             if (acct && !F.isLiquid({...acct, archived: false})) throw Error('Income goes into cash, a savings or current account, or an e-wallet.');
-            await act(d => { const accountId = isNew ? F.addAccount(d, acct).id : val(f, 'accountId'); return F.addIncomeSource(d, {name: val(f, 'name'), accountId, expectedMinor: readMoney(f, 'amount', {required: false}), schedule: freq ? {freq, anchor: val(f, 'anchor'), adjust: val(f, 'adjust')} : null}); }, isNew ? 'Account and income added.' : 'Income added.');
+            await act(d => { const accountId = isNew ? F.addAccount(d, acct).id : val(f, 'accountId'); return F.addIncomeSource(d, {name: val(f, 'name'), accountId, expectedMinor: readMoney(f, 'amount', {required: false}), schedule: freq ? {freq, anchor: val(f, 'anchor'), adjust: val(f, 'adjust'), ...(freq === 'semimonthly' ? {days: [val(f, 'day1'), val(f, 'day2')].map(x => x === 'last' ? 'last' : Number(x))} : {})} : null}); }, isNew ? 'Account and income added.' : 'Income added.');
           }});
         wireAccountFields(f, 'n-');
         const t = f.elements['n-type']; t.innerHTML = opts([['bank', 'Bank account'], ['wallet', 'E-wallet'], ['cash', 'Cash']], 'bank'); t.dispatchEvent(new Event('change'));
         const toggle = () => { f.querySelector('[data-new-account]').hidden = f.elements.accountId.value !== '__new'; }; f.elements.accountId.addEventListener('change', toggle); toggle();
+        const twice = () => { f.elements.day1.closest('label, .field, div').hidden = f.elements.freq.value !== 'semimonthly'; }; f.elements.freq.addEventListener('change', twice); twice();
         break;
       }
       case 'add-bill': sheet({title: 'Add a bill or commitment', wide: true, body: billForm(null), onSubmit: async f => {
-        const b2 = readBill(f); await act(d => F.addObligation(d, {name: val(f, 'name'), payee: val(f, 'payee'), categoryId: val(f, 'categoryId'), fundingAccountId: val(f, 'fundingAccountId') || null, payToAccountId: val(f, 'payToAccountId') || null, recipientId: val(f, 'recipientId') || null, ...b2}), 'Bill added.'); }}); break;
-      case 'edit-bill': sheet({title: 'Change ' + F.byId(ws.obligations, id).name, wide: true, body: billForm(F.byId(ws.obligations, id)) + '<p class="small muted">Earlier due dates keep their old terms. Due dates already funded or paid are not changed.</p>', onSubmit: async f => { const b2 = readBill(f); await act(d => F.reviseObligation(d, id, {...b2, from: val(f, 'from')}), 'Saved.'); }}); break;
+        const b2 = readBill(f); await act(d => F.addObligation(d, {name: val(f, 'name'), payee: val(f, 'payee'), categoryId: val(f, 'categoryId'), ...readBillDetails(f), ...b2}), 'Bill added.'); }}); wireBillForm($('#sheet-form')); break;
+      case 'edit-bill': sheet({title: 'Change ' + F.byId(ws.obligations, id).name, wide: true, body: billForm(F.byId(ws.obligations, id)) + '<p class="small muted">Amount, schedule and funding apply from the date you choose; earlier due dates keep their old terms, and due dates already funded or paid are not changed. Accounts and people apply at once.</p>', onSubmit: async f => { const b2 = readBill(f); await act(d => { F.updateObligationDetails(d, id, readBillDetails(f)); return F.reviseObligation(d, id, {...b2, from: val(f, 'from')}); }, 'Saved.'); }}); wireBillForm($('#sheet-form')); break;
       case 'bill-status': if (b.dataset.status === 'retired' && !confirm('End this commitment? Its history stays; no new due dates are created.')) break; await act(d => F.setObligationStatus(d, id, b.dataset.status), 'Saved.'); break;
       case 'bill-filter': sessionStorage.setItem('fundit.bills', id); render(); break;
       case 'skip': if (confirm('Skip this due date? It will no longer be planned or shown as due.')) await act(d => F.cancelOccurrence(d, id), 'Skipped.'); break;
       case 'set-amount': { const o = F.byId(ws.occurrences, id); sheet({title: 'Amount for ' + F.byId(ws.obligations, o.obligationId).name, body: field('Amount for ' + dateLabel(o.dueDate), moneyInput('amount', o.amountMinor ?? '')), onSubmit: async f => { await act(d => F.setOccurrenceAmount(d, id, readMoney(f, 'amount')), 'Saved.'); }}); break; }
       case 'pay-bill': { const o = F.byId(ws.occurrences, id), ob = F.byId(ws.obligations, o.obligationId);
-        sheet({title: 'Pay ' + ob.name, body: `<div class="form">${field('Paid from', `<select name="accountId">${accountOpts(x => x.type !== 'loan' && x.id !== ob.payToAccountId, ob.fundingAccountId)}</select>`)}${field('Amount', moneyInput('amount', o.amountMinor - F.settledAmount(o)))}${field('Date paid', dateInput('date'))}</div><p class="small muted">Only record it once you have actually paid.</p>`,
-          onSubmit: async f => { await act(d => F.payOccurrence(d, id, {date: val(f, 'date'), accountId: val(f, 'accountId'), amountMinor: readMoney(f, 'amount')}), 'Payment recorded.'); }}); break; }
+        sheet({title: 'Pay ' + ob.name, body: `<div class="form">${field('Paid from', `<select name="accountId">${accountOpts(x => x.type !== 'loan' && x.id !== ob.payToAccountId, ob.fundingAccountId)}</select>`)}${field('Amount', moneyInput('amount', o.amountMinor - F.settledAmount(o)))}${field('Date paid', dateInput('date'))}</div><p class="small muted">Only record it once you have actually paid.${F.reservedFor(ws, o.id) ? ` ${money(F.reservedFor(ws, o.id))} set aside for it in a pay plan is used.` : ''}</p><label class="check"><input type="checkbox" name="extra"> Paying more than the bill (extra payment)</label>`,
+          onSubmit: async f => { await act(d => F.payOccurrence(d, id, {date: val(f, 'date'), accountId: val(f, 'accountId'), amountMinor: readMoney(f, 'amount'), allowExtra: f.elements.extra.checked}), 'Payment recorded.'); }}); break; }
       case 'receive': { const o = F.byId(ws.incomeOccurrences, id), s = F.byId(ws.incomeSources, o.sourceId);
         sheet({title: 'Received ' + s.name, body: `<div class="form">${field('Amount received', moneyInput('amount', o.expectedMinor ?? ''))}${field('Date', dateInput('date', o.date <= today() ? o.date : today()))}</div>`, onSubmit: async f => {
           const r = await act(d => F.receiveIncome(d, id, {amountMinor: readMoney(f, 'amount'), date: val(f, 'date')}));
@@ -733,11 +884,21 @@ document.addEventListener('click', async ev => {
         const step = 10 ** F.minorDigits(cur()) * 1000, suggest = Math.ceil(p.linesMinor / step) * step;
         sheet({title: 'Round up this transfer', body: `<p>Lines add up to ${money(p.linesMinor)}. The extra becomes its own line in the plan, so nothing is hidden.</p>${field('Send this amount', moneyInput('amount', suggest))}`, onSubmit: async f => { await act(d => F.roundPackage(d, c.id, p.key, readMoney(f, 'amount')), 'Rounded.'); }}); break; }
       case 'approve': await saveAllocInputs(id); await act(d => F.approvePlan(d, id, {acknowledge: !!$('#ack')?.checked}), 'Plan approved. Money is set aside; mark lines paid as you pay them.'); break;
-      case 'exec': { const c = F.byId(ws.cycles, b.dataset.cycle), al = F.latestRevision(c).allocations.find(x => x.id === id);
-        sheet({title: 'Mark paid: ' + al.name, body: `<div class="form">${field('Paid from', `<select name="accountId">${accountOpts(x => x.type !== 'loan' && x.id !== al.payToAccountId, al.sourceAccountId)}</select>`)}${field('Amount paid', moneyInput('amount', al.amountMinor - (al.executedMinor || 0)))}${field('Date', dateInput('date'))}</div>`,
-          onSubmit: async f => { await act(d => F.executeAllocation(d, c.id, id, {date: val(f, 'date'), accountId: val(f, 'accountId'), amountMinor: readMoney(f, 'amount')}), 'Recorded as paid.'); }}); break; }
-      case 'close-plan': { const r = F.latestRevision(F.byId(ws.cycles, id)), open = F.sum(r.allocations.map(x => Math.max(0, x.amountMinor - (x.executedMinor || 0))));
-        if (confirm(open ? `Close this plan? ${F.formatMoney(open, cur())} set aside but not paid will be released. Unpaid bills stay due.` : 'Close this plan?')) await act(d => F.closeCycle(d, id), 'Plan closed.'); break; }
+      case 'exec': { const c = F.byId(ws.cycles, b.dataset.cycle), al = F.latestRevision(c).allocations.find(x => x.id === id), occ = al.occurrenceId && F.byId(ws.occurrences, al.occurrenceId);
+        const setAside = occ ? Math.min(occ.amountMinor - F.settledAmount(occ), F.reservedFor(ws, occ.id)) : F.openReserved(ws, al);
+        sheet({title: 'Mark paid: ' + al.name, body: `<div class="form">${field('Paid from', `<select name="accountId">${accountOpts(x => x.type !== 'loan' && x.id !== al.payToAccountId, al.sourceAccountId)}</select>`)}${field('Amount paid', moneyInput('amount', setAside))}${field('Date', dateInput('date'))}</div>
+          <p class="small muted">${money(setAside)} is set aside for this${al.earlierMinor ? ', including money from an earlier plan' : ''}.</p><label class="check"><input type="checkbox" name="extra"> This is an extra payment above what was set aside</label>`,
+          onSubmit: async f => { await act(d => F.executeAllocation(d, c.id, id, {date: val(f, 'date'), accountId: val(f, 'accountId'), amountMinor: readMoney(f, 'amount'), allowExtra: f.elements.extra.checked}), 'Recorded as paid.'); }}); break; }
+      case 'release': if (confirm('Release this money? It becomes free to spend; the bill stays due.')) await act(d => F.releaseReservation(d, b.dataset.cycle, id), 'Released.'); break;
+      case 'matured': if (b.dataset.unpaid !== '0' && !confirm('Mark it finished even though FundIt shows money unpaid? Only do this if it was settled another way.')) break; await act(d => F.confirmMatured(d, id, {acceptUnpaid: b.dataset.unpaid !== '0'}), 'Marked finished.'); break;
+      case 'close-plan': { const r = F.latestRevision(F.byId(ws.cycles, id)), lines = r.allocations.filter(x => F.openReserved(ws, x) > 0);
+        if (!lines.length) { if (confirm('Close this plan?')) await act(d => F.closeCycle(d, id, {on: today()}), 'Plan closed.'); break; }
+        const keepable = x => { const o = x.occurrenceId && F.byId(ws.occurrences, x.occurrenceId); return o && !(o.periodStart && o.dueDate < today()); };
+        sheet({title: 'Close this plan', submit: 'Close plan', body: `<p class="muted">Money set aside but not yet paid. Keep it set aside for the bills that are still due, or release it to spend. Unpaid bills stay due either way.</p>
+          ${lines.map(x => `<div class="item"><label class="check main"><input type="checkbox" name="keep-${x.id}" ${keepable(x) ? 'checked' : 'disabled'}> ${esc(x.name)}${x.dueDate ? ' · due ' + dateLabel(x.dueDate) : ''}</label><div class="num">${money(F.openReserved(ws, x))}</div></div>`).join('')}
+          <p class="small muted">Ticked: kept set aside for later plans. Not ticked: released.</p>`,
+          onSubmit: async f => { const release = lines.filter(x => !f.elements['keep-' + x.id].checked).map(x => x.id); const out = await act(d => F.closeCycle(d, id, {release, on: today()}));
+            toast(`Plan closed. ${out.carriedMinor ? money(out.carriedMinor) + ' kept set aside' : ''}${out.carriedMinor && out.releasedMinor ? ', ' : ''}${out.releasedMinor ? money(out.releasedMinor) + ' released' : ''}.`); }}); break; }
       case 'reverse': if (confirm('Reverse this entry? A matching opposite entry is added; the original stays in the history.')) await act(d => F.reverseJournal(d, id, {date: today()}), 'Reversed.'); break;
       case 'reconcile': { const acc = F.account(ws, id); sheet({title: 'Check ' + acc.name, body: `<p class="muted">Enter the balance shown by your bank, card or e-wallet.</p><div class="form">${field('Balance on statement or app', moneyInput('amount', '', 'required'))}${field('As of', dateInput('date'))}</div>`,
         onSubmit: async f => { const r = await act(d => F.markReconciled(d, id, {statementMinor: F.parseMoney(val(f, 'amount'), acc.currency), date: val(f, 'date')})); if (!r.ok) throw Error(`FundIt shows ${F.formatMoney(F.balance(W(), id, {asOf: val(f, 'date')}), acc.currency)}, which differs by ${F.formatMoney(r.differenceMinor, acc.currency)}. Add the missing entries, then check again.`); toast('Balances match.'); }}); break; }
@@ -749,6 +910,8 @@ document.addEventListener('click', async ev => {
       case 'doc-unlink': if (confirm('Remove this link? The document stays in KeepIt.')) await act(d => F.unlinkDocument(d, {entityType: b.dataset.type, entityId: id, documentId: b.dataset.doc}), 'Link removed.'); break;
       case 'revalue': { const acc = F.account(ws, id); sheet({title: 'Update value: ' + acc.name, body: `<p class="muted">Your best estimate of what it would sell for now, e.g. from recent sales nearby or a dealer’s price guide. This changes your net worth only; it is never counted as income or spending.</p><div class="form">${field('Estimated value', moneyInput('amount', F.balance(ws, id)))}${field('As of', dateInput('date'))}${field('Note (optional)', '<input name="memo" placeholder="e.g. Appraisal">', 'wide')}</div>`,
         onSubmit: async f => { const v = F.parseMoney(val(f, 'amount'), acc.currency); if (v == null || v < 0) throw Error('Enter the estimated value.'); await act(d => F.revalueAsset(d, {accountId: id, valueMinor: v, date: val(f, 'date'), memo: val(f, 'memo')}), 'Value updated.'); }}); break; }
+      case 'edit-account': editAccountSheet(F.account(ws, id)); break;
+      case 'restore-account': await act(d => F.restoreAccount(d, id), 'Restored.'); break;
       case 'archive': if (confirm('Archive this account? Its history stays.')) { await act(d => F.archiveAccount(d, id), 'Archived.'); go('accounts'); } break;
       case 'statement': statementSheet(id); break;
       case 'repay-check': { const amt = F.parseMoney($('#repay-' + id).value, cur()); $('#repay-msg-' + id).textContent = amt == null ? 'Enter an amount.' : F.repaymentCheck(ws, id, amt).message; break; }
@@ -774,7 +937,11 @@ document.addEventListener('click', async ev => {
       case 'rate-own': { const c = id; sheet({title: 'Your own rate for ' + c, body: `<p class="muted">How many ${esc(cur())} one ${esc(c)} is worth. Your rate is used instead of the automatic one until you remove it.</p>${field('1 ' + c + ' =', `<input name="rate" inputmode="decimal" value="${esc(F.rateFor(ws, c)?.rate || '')}">`)}`, onSubmit: async f => { const r = val(f, 'rate'); if (!(Number(r) > 0)) throw Error('Enter a rate above zero.'); await act(d => { d.settings.rates[c] = r; }, 'Your rate is now used for ' + c + '.'); }}); break; }
       case 'rate-add': { const code = $('#rate-code').value.trim().toUpperCase(), rate = $('#rate-val').value.trim(); if (!/^[A-Z]{3}$/.test(code) || !(Number(rate) > 0)) { toast('Enter a currency code and a rate above zero.'); break; } await act(d => { d.settings.rates[code] = rate; }, 'Rate added.'); break; }
       case 'rate-del': await act(d => { delete d.settings.rates[id]; }, 'Back to the automatic rate.'); updateRates({}); break;
-      case 'cat-add': { const name = $('#cat-name').value.trim(); if (!name) break; await act(d => { d.categories.push({id: 'cat-' + crypto.randomUUID().slice(0, 8), name, kind: $('#cat-kind').value}); }, 'Category added.'); break; }
+      case 'cat-add': { const name = $('#cat-name').value.trim(); if (!name) break; const kind = $('#cat-kind').value; await act(d => F.addCategory(d, {name, kind, parentId: kind === 'expense' ? $('#cat-parent').value || null : null}), 'Category added.'); break; }
+      case 'dep-accept': { const acc = F.account(ws, id), sug = F.depreciationSuggestion(ws, id); if (!sug) break; if (confirm(`Change ${acc.name}'s value to ${F.formatMoney(sug.suggestedMinor, acc.currency)}? This lowers your net worth only; it is not spending.`)) await act(d => F.revalueAsset(d, {accountId: id, valueMinor: sug.suggestedMinor, date: today(), memo: 'Depreciation'}), 'Value updated.'); break; }
+      case 'move': { const c = F.byId(ws.cycles, b.dataset.cycle), to = F.account(ws, id), from = F.mainIncomeAccount(ws);
+        sheet({title: 'Move money to ' + to.name, body: `<div class="form">${field('From', `<select name="fromId">${accountOpts(x => F.isLiquid(x) && x.id !== id, from)}</select>`)}${field('Amount moved', moneyInput('amount', Number(b.dataset.amount)))}${field('Date', dateInput('date'))}</div><p class="small muted">Record it once you have actually moved the money. Moving money between your own accounts is not spending.</p>`,
+          onSubmit: async f => { await act(d => F.recordAccountMove(d, c.id, {toAccountId: id, fromAccountId: val(f, 'fromId'), amountMinor: readMoney(f, 'amount'), date: val(f, 'date')}), 'Recorded.'); }}); break; }
       case 'save-settings': { const tz = $('#tz').value.trim(); try { new Intl.DateTimeFormat('en', {timeZone: tz}); } catch { toast('Unknown time zone.'); break; } await act(d => { d.settings.timeZone = tz; d.settings.calendar = $('#calendar').checked; }, 'Settings saved.'); break; }
       case 'backup': sheet({title: 'Download a locked backup', submit: 'Download', body: `<p class="muted">Choose a passphrase. Without it the backup cannot be opened, by you or anyone else.</p><div class="form">${field('Passphrase', '<input type="password" name="p1" autocomplete="new-password" minlength="8">')}${field('Again', '<input type="password" name="p2" autocomplete="new-password">')}</div>`,
         onSubmit: async f => { if (val(f, 'p1') !== val(f, 'p2')) throw Error('The passphrases do not match.'); download(`FundIt_backup_${today()}.fundit`, await encryptBackup(JSON.stringify(W()), val(f, 'p1'))); toast('Backup downloaded.'); }}); break;
@@ -798,6 +965,11 @@ async function saveAllocInputs(cycleId) {
   if (diff.length) await store.change(d => { for (const c of diff) F.setAllocationAmount(d, cycleId, c.id, c.v); });
 }
 document.addEventListener('change', ev => { if (ev.target.matches('[data-alloc]')) saveAllocInputs(route.id).catch(e => toast(e.message)); });
+document.addEventListener('change', async ev => {
+  const g = ev.target.closest('[data-cat-group]'), p = ev.target.closest('[data-cat-parent]');
+  if (g) { const c = F.byId(W().categories, g.dataset.catGroup); await act(d => F.updateCategory(d, c.id, {group: g.value || (c.parentId ? null : '')}), 'Saved.').catch(e => toast(e.message)); }
+  if (p) await act(d => F.updateCategory(d, p.dataset.catParent, {parentId: p.value || null}), 'Saved.').catch(e => toast(e.message));
+});
 document.addEventListener('input', ev => {
   if (ev.target.id === 'act-search' || ev.target.id === 'bill-search') {
     sessionStorage.setItem(ev.target.id === 'act-search' ? 'fundit.q' : 'fundit.billq', ev.target.value);

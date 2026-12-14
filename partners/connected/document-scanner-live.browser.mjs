@@ -118,9 +118,11 @@ try {
       const look = await page.evaluate(async () => {
         const img = document.querySelector('.kscan-review');
           for (let i = 0; i < 100 && !(img.getAttribute('src') && img.complete && img.naturalWidth); i++) await new Promise(r => setTimeout(r, 50));
-          await img.decode();
-        const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
-        const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+        // Read the page from the file the scanner made (not the screen), and redraw until it is really drawn.
+        const bmp = await createImageBitmap(await (await fetch(img.getAttribute('src'))).blob());
+        const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+        const g = c.getContext('2d', {willReadFrequently: true});
+        for (let i = 0; i < 20; i++) { g.drawImage(bmp, 0, 0); if (g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3]) break; await new Promise(r => setTimeout(r, 100)); }
         const at = (x, y) => g.getImageData(x, y, 1, 1).data[1];
         let sum = 0; const d = g.getImageData(0, 0, c.width, c.height).data; for (let i = 1; i < d.length; i += 4 * 97) sum += d[i];
         return { corners: [at(6, 6), at(c.width - 7, 6), at(6, c.height - 7), at(c.width - 7, c.height - 7)], size: c.width + 'x' + c.height, mean: Math.round(sum / (d.length / (4 * 97))), open: document.querySelector('dialog.kscan').open, label: img.alt };

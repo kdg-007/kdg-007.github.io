@@ -259,3 +259,43 @@ Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`,
 - Camera app and Photos remain for full-resolution photos. If camera access is refused or unavailable, the scanner says so and offers Use Camera app.
 - The camera is released while adjusting corners, on Done/Save/Cancel, and while KeepIt is in the background (restarted on return).
 - Test: `partners/connected/document-scanner-live.browser.mjs` (simulated camera stream; Chromium and WebKit).
+
+## 2026-12-14 · FundIt: edit accounts after creating them (KI-067)
+- Each account has **Edit**: name, kind (savings/current/time deposit; property/vehicle/other), bank or provider, last four digits, credit limit, owner, and the loan linked to a property can change any time.
+- **Starting balance** and its date can be corrected. The old opening entry is reversed and the new one recorded; later entries are untouched, and the correction shows in the account's history.
+- Type changes are always allowed between cash, bank and e-wallet. Other type changes, and currency changes, are allowed only while the account has no entries besides its starting balance (otherwise its history would change meaning); the form explains this and offers "add a new account and archive this one".
+- Archived accounts (already listed under Archived) can now be **Restored**.
+- Engine: `updateAccount`, `restoreAccount`, `openingOf`, `accountHasActivity`, `accountEditLimits`. Tests: 5 engine tests; FundIt browser test edits Payroll, checks the card's locked type, archives and restores.
+
+## 2026-12-14 · FundIt: funding rules, kept set-aside money and payment safeguards (KI-068)
+From the FundIt developer recommendations v1.1 (accepted items; acceptance tests AT-01–05, 07, 11, 13–15, 19, 26 implemented with synthetic data).
+- **Funding rule per bill** (separate from its due date): all from the pay that covers the due date (default, existing behaviour), or spread over the last N paydays before it is due (equal shares, or set percentages; integer amounts, remainder on the last payday). A missed payday catches up in the next plan. Plan lines say "Part 1 of 2 toward ₱8,000 due …".
+- **Twice-a-month pay** schedule (e.g. 15th and last day), February and year-end safe. Home lists your incomes with **Stop**, and **Set up another income** is always available.
+- **Set-aside money survives closing a plan.** Closing asks, per unpaid line, keep set aside (default for bills still due) or release; extras, rounding and finished months' budgets are released. Carried lines show "kept set aside after closing" with **Release**. Later plans show "Already set aside in earlier plans" and don't fund it twice; monthly budgets are funded once.
+- **Payments use set-aside money wherever it is** (this plan, other open plans, carried lines), so one 8,000 payment settles a bill funded 4,000 + 4,000. Paying a bill from Bills (outside a plan) uses its set-aside money too, so nothing stays locked for a paid bill and the next plan counts it once. Set-aside money for a bill that is fully paid or skipped is no longer counted.
+- **Caps:** marking paid is limited to what was set aside (and what the bill still needs); more needs "This is an extra payment". A draft line can't be given more than it needs.
+- **Must be paid in full** bills are never part-funded: all of it or nothing, with the gap listed.
+- **Who it is for vs who receives the money** on each bill ("for" / "send to"); transfers group by who receives the money. Accounts and people on a bill can now be changed.
+- **End date review:** an instalment past its end date shows on Home and the bill until you confirm it is finished (unpaid amounts must be paid, skipped or confirmed settled elsewhere).
+- Fixed: New pay plan could miss your next payday (read paydays from the wrong copy) and default to 14 days.
+- Fixed (from KI-067, before publishing): account "Restore" clashed with "Restore a backup".
+- Not done yet: Excel import of the Bills workbook (needs the workbook), custody vs external support choice, gross pay/deductions, per-school-day amounts, sinking funds and scenarios (P1/P2).
+
+## 2026-12-14 · FundIt: import a financial profile from an Excel workbook (KI-069)
+- Settings → **Import a FundIt workbook…** reads an .xlsx on the device (nothing uploaded), shows what would be added per sheet with a note for every row, and adds nothing until **Import**. Importing the same workbook again adds nothing (each record keeps its workbook ID); differences are reported, not overwritten.
+- Format "fundit-import" v1 (blank template: Settings → Download the blank template; `partners/fundit/app/FundIt-import-template.xlsx`, with a "How to fill" sheet and drop-down lists). Sheets: Manifest (format, version, currency, as_of), Accounts, People, Income, Bills, Budgets; Review is for notes and ignored. Codes, not screen wording; IDs link rows; include = 0 keeps a row in the workbook without importing it.
+- Nothing is invented: a bill without a first due date imports as "when due not known"; unknown frequency stays unresolved; an account without a balance starts at zero with a reminder to set it; links to accounts or people that are not imported are dropped with a note. Invalid codes, amounts, dates, duplicate IDs and unknown references are rejected row by row; a wrong format, version or currency stops the import.
+- Reader (`xlsx-read.mjs`): values only (formulas never evaluated), size and expansion limits, only the needed workbook parts.
+- Also: budgets can be spread over the month's paydays (funding "split"); new categories are created on import.
+- Tests: `partners/fundit/tests/profile-import.test.mjs` with the synthetic `profile-sample.xlsx`; FundIt browser test imports it twice through the screen.
+- The owner's own workbook was reformatted into this format as private sample input and is not in the repository.
+
+## 2026-12-14 · FundIt: lessons from the earlier personal budget workbook (KI-070)
+- **Accounts with a job:** an account can say what it is for (e.g. Bill payments, Daily expenses, Emergency fund). Each pay plan lists **Money to move into your accounts**: lines paid from an account other than the one your pay lands in, grouped by that account, with **Record moved** (a transfer, never spending; counted once per plan). Budgets can name the account they are paid from (import column paid_from).
+- **Needs / wants / savings and debt:** each spending category has a kind (built-in categories start with sensible defaults; change in Settings → Categories). Reports show spending by kind with its share of income, and **An average month**: commitments by kind against expected pay, and by the account that pays them.
+- **Subcategories:** one level (e.g. Utilities › Electricity). Pickers show "Main › Sub"; Reports add subcategories into their main category with the breakdown underneath.
+- **Loan schedules:** a loan can carry its yearly rate and usual monthly payment. The loan page shows an estimated payoff date, interest still to pay and the next 12 payments (reducing balance; marked as an estimate). Paying a loan from a plan or from Bills splits interest (spending) from principal (off the balance) when the rate is known; Add payment suggests this month's interest.
+- **Depreciation:** an asset can carry years of life and an end value. FundIt suggests the straight-line value and changes it only when you tap **Use this value** (net worth only, never spending).
+- Import format v1 additions: Categories sheet (category, main_category, group), Accounts purpose / rate_pct / monthly_payment / life_years / end_value, Budgets paid_from, categories written "Main › Sub". A built-in category's group is filled in from the workbook only if you never chose one.
+- Budget lines in plans now carry their month, e.g. "Food budget (Jan)".
+- Tests: 5 engine tests; import tests extended; FundIt browser test covers the loan estimate, depreciation note, category kinds, Reports and money to move.

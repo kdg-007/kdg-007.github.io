@@ -356,3 +356,374 @@ test('documents are linked from KeepIt, and key terms and dates are kept with th
   assert.equal(mortgage.documents.length, 0);
   F.validateWorkspace(ws);
 });
+
+// ---------- editing accounts after they are created ----------
+test('account details can be edited at any time; the change is in the audit trail', () => {
+  const {ws, bank} = setup();
+  F.recordExpense(ws, {date: '2027-01-03', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-food'});
+  F.updateAccount(ws, bank.id, {name: 'Payroll savings', subtype: 'current', institution: 'Sample Bank', masked: '1234'});
+  const a = F.account(ws, bank.id);
+  assert.deepEqual([a.name, a.subtype, a.institution, a.masked], ['Payroll savings', 'current', 'Sample Bank', '1234']);
+  assert.equal(F.balance(ws, bank.id), P(39500), 'balance untouched');
+  assert.match(ws.audit.at(-1).detail, /name/);
+  assert.throws(() => F.updateAccount(ws, bank.id, {masked: '4000123412341234'}), /last four digits/);
+  assert.throws(() => F.updateAccount(ws, bank.id, {name: '  '}), /name/);
+});
+
+test('correcting the starting balance keeps later entries and records the correction', () => {
+  const {ws, bank} = setup(40000);
+  F.recordExpense(ws, {date: '2027-01-03', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-food'});
+  F.updateAccount(ws, bank.id, {openingMinor: P(42000)});
+  assert.equal(F.balance(ws, bank.id), P(41500));
+  assert.equal(F.openingOf(ws, bank.id).amountMinor, P(42000));
+  const openings = ws.journals.filter(j => j.source === 'opening:' + bank.id);
+  assert.equal(openings.length, 3, 'old opening, its reversal, new opening: nothing deleted');
+  assert.equal(openings.filter(j => j.type === 'opening' && !j.reversedBy).length, 1);
+  // Moving the start date changes balances only from the new date.
+  F.updateAccount(ws, bank.id, {openingDate: '2027-01-02'});
+  assert.equal(F.balance(ws, bank.id, {asOf: '2027-01-01'}), 0);
+  assert.equal(F.balance(ws, bank.id), P(41500));
+  // Starting from zero removes the opening entry's effect.
+  F.updateAccount(ws, bank.id, {openingMinor: 0});
+  assert.equal(F.balance(ws, bank.id), -P(500));
+});
+
+test('type and currency changes that would change what the history means are refused once there are entries', () => {
+  const {ws, bank} = setup();
+  F.recordExpense(ws, {date: '2027-01-03', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-food'});
+  F.updateAccount(ws, bank.id, {type: 'wallet'});
+  assert.equal(F.account(ws, bank.id).type, 'wallet', 'cash, bank and e-wallet are interchangeable');
+  assert.equal(F.account(ws, bank.id).subtype, null);
+  assert.throws(() => F.updateAccount(ws, bank.id, {type: 'loan'}), /already has entries/);
+  assert.throws(() => F.updateAccount(ws, bank.id, {currency: 'USD'}), /currency can’t change/);
+  assert.deepEqual(F.accountEditLimits(ws, bank.id).types, ['cash', 'bank', 'wallet']);
+});
+
+test('with only a starting balance, an account can become any type; a loan keeps the amount owed', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const a = F.addAccount(ws, {name: 'Car loan', type: 'bank', openingMinor: P(300000), openingDate: '2027-01-01'});
+  assert.equal(F.accountEditLimits(ws, a.id).busy, false);
+  F.updateAccount(ws, a.id, {type: 'loan'});
+  assert.equal(F.balance(ws, a.id), P(300000), 'owed amount shown positive');
+  assert.equal(F.netWorth(ws, {asOf: '2027-02-01'}).netMinor, -P(300000), 'now counted as owed, not owned');
+  F.updateAccount(ws, a.id, {type: 'credit', creditLimitMinor: P(50000)});
+  assert.equal(ws.obligations.filter(o => o.kind === 'card' && o.linkedAccountId === a.id && o.status === 'active').length, 1);
+  F.updateAccount(ws, a.id, {type: 'cash'});
+  assert.equal(ws.obligations.find(o => o.linkedAccountId === a.id).status, 'retired');
+  assert.equal(F.account(ws, a.id).creditLimitMinor, null);
+  F.updateAccount(ws, a.id, {currency: 'USD'});
+  assert.equal(ws.journals.find(j => j.type === 'opening' && !j.reversedBy && j.source === 'opening:' + a.id).currency, 'USD');
+});
+
+test('an asset can be linked to its loan later; archived accounts can be restored', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const loan = F.addAccount(ws, {name: 'Mortgage', type: 'loan', openingMinor: P(2000000), openingDate: '2027-01-01'});
+  const condo = F.addAccount(ws, {name: 'Condo', type: 'asset', subtype: 'property', openingMinor: P(3500000), openingDate: '2027-01-01'});
+  F.updateAccount(ws, condo.id, {linkedLoanId: loan.id});
+  assert.equal(F.assetEquity(ws, condo.id).equityMinor, P(1500000));
+  assert.throws(() => F.updateAccount(ws, condo.id, {linkedLoanId: condo.id}), /loan account/);
+  F.archiveAccount(ws, loan.id);
+  assert.equal(F.account(ws, loan.id).archived, true);
+  F.restoreAccount(ws, loan.id);
+  assert.equal(F.account(ws, loan.id).archived, false);
+});
+
+// ---------- Developer recommendations v1.1: funding rules, reservations, safeguards (synthetic) ----------
+// Paid twice a month: the 15th and the last day. Pay plans run payday to the day before the next payday.
+function payroll(cash = 0) {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const bank = F.addAccount(ws, {name: 'Bank', type: 'bank', openingMinor: P(cash), openingDate: '2026-12-01'});
+  const pay = F.addIncomeSource(ws, {name: 'Salary', accountId: bank.id, expectedMinor: P(20000), schedule: {freq: 'semimonthly', anchor: '2026-12-15', days: [15, 'last']}});
+  return {ws, bank, pay};
+}
+const plan = (ws, start, end, asOf = start) => { const c = F.createCycle(ws, {start, end}); const r = F.generatePlan(ws, c.id, {asOf}); return {c, r}; };
+const line = (r, name) => r.allocations.find(a => a.name === name);
+const getPaid = (ws, pay, date) => { F.ensureIncome(ws, date); const io = ws.incomeOccurrences.find(o => o.sourceId === pay.id && o.date === date); F.receiveIncome(ws, io.id, {amountMinor: io.expectedMinor}); };
+
+test('twice-a-month pay: 15th and last day, February and year end included', () => {
+  const dates = F.scheduleDates({freq: 'semimonthly', anchor: '2026-12-15', days: [15, 'last']}, '2026-12-01', '2027-03-31').map(x => x.nominal);
+  assert.deepEqual(dates, ['2026-12-15', '2026-12-31', '2027-01-15', '2027-01-31', '2027-02-15', '2027-02-28', '2027-03-15', '2027-03-31']);
+});
+
+test('AT-01 monthly groceries funded once on the first payday, even after that plan is closed', () => {
+  const {ws, bank, pay} = payroll(10000);
+  F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(3000), month: '2027-01'});
+  const {c: c1, r: r1} = plan(ws, '2027-01-01', '2027-01-14');
+  assert.equal(line(r1, 'Food budget (Jan)').amountMinor, P(3000));
+  F.approvePlan(ws, c1.id, {acknowledge: true});
+  F.recordExpense(ws, {date: '2027-01-10', accountId: bank.id, amountMinor: P(1000), categoryId: 'cat-food'});
+  const closed = F.closeCycle(ws, c1.id, {on: '2027-01-15'});
+  assert.equal(closed.carriedMinor, P(2000), 'the rest of the month\'s grocery money stays set aside');
+  getPaid(ws, pay, '2027-01-15');
+  const {r: r2} = plan(ws, '2027-01-15', '2027-01-30');
+  assert.equal(r2.allocations.filter(a => a.categoryId === 'cat-food').length, 0, 'second payday allocates nothing for groceries');
+  assert.equal(F.reservedTotal(ws), P(2000));
+  F.recordExpense(ws, {date: '2027-01-20', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-food'});
+  assert.equal(F.reservedTotal(ws), P(1500), 'spending uses the carried grocery money');
+});
+
+test('AT-02 monthly support split 50/50 across the two paydays', () => {
+  const {ws, pay} = payroll(10000);
+  F.addObligation(ws, {name: 'Family support', amountMinor: P(4000), schedule: monthly('2027-01-31', {day: 'last'}), funding: {mode: 'split', parts: 2}});
+  const {c: c1, r: r1} = plan(ws, '2027-01-15', '2027-01-30');
+  assert.equal(line(r1, 'Family support').amountMinor, P(2000));
+  assert.match(line(r1, 'Family support').note, /Part 1 of 2/);
+  F.approvePlan(ws, c1.id); F.closeCycle(ws, c1.id, {on: '2027-01-31'});
+  getPaid(ws, pay, '2027-01-31');
+  const {r: r2} = plan(ws, '2027-01-31', '2027-02-14');
+  assert.equal(line(r2, 'Family support').amountMinor, P(2000));
+  assert.equal(line(r2, 'Family support').earlierMinor, P(2000), 'the first half is shown as set aside earlier');
+});
+
+test('AT-03 loan due the 25th: half from the month-end pay, half from the 15th, one payment of 8,000', () => {
+  const {ws, bank, pay} = payroll(10000);
+  const loan = F.addObligation(ws, {name: 'Loan', amountMinor: P(8000), schedule: monthly('2027-01-25'), fundingAccountId: bank.id, funding: {mode: 'split', parts: 2}});
+  const {c: c1, r: r1} = plan(ws, '2026-12-31', '2027-01-14');
+  assert.equal(line(r1, 'Loan').amountMinor, P(4000), 'month-end pay sets aside the first half');
+  assert.equal(line(r1, 'Loan').dueDate, '2027-01-25');
+  F.approvePlan(ws, c1.id);
+  F.closeCycle(ws, c1.id, {on: '2027-01-15'});
+  assert.equal(F.reservedFor(ws, ws.occurrences.find(o => o.obligationId === loan.id).id), P(4000), 'first contribution survives closing the plan');
+  getPaid(ws, pay, '2027-01-15');
+  const {c: c2, r: r2} = plan(ws, '2027-01-15', '2027-01-30');
+  assert.equal(line(r2, 'Loan').amountMinor, P(4000), 'next contribution is the other 4,000');
+  F.approvePlan(ws, c2.id);
+  F.executeAllocation(ws, c2.id, line(r2, 'Loan').id, {date: '2027-01-25'});
+  const occ = ws.occurrences.find(o => o.obligationId === loan.id && o.dueDate === '2027-01-25');
+  assert.equal(F.settledAmount(occ), P(8000));
+  assert.equal(occ.settlements.length, 1, 'one payment');
+  assert.equal(F.reservedTotal(ws), 0, 'both halves used, nothing left locked');
+  assert.equal(F.balance(ws, bank.id), P(10000 + 20000 - 8000));
+});
+
+test('AT-04 rent due the 5th is funded from the month-end pay and linked to next month\'s bill', () => {
+  const {ws} = payroll(15000);
+  const rent = F.addObligation(ws, {name: 'Rent', amountMinor: P(12000), schedule: monthly('2027-01-05')});
+  const {c, r} = plan(ws, '2026-12-31', '2027-01-14');
+  assert.equal(line(r, 'Rent').amountMinor, P(12000));
+  assert.equal(line(r, 'Rent').dueDate, '2027-01-05');
+  F.approvePlan(ws, c.id);
+  const {r: again} = plan(ws, '2027-01-15', '2027-01-30');
+  assert.equal(line(again, 'Rent'), undefined, 'no duplicate monthly rent in the 15th plan');
+  assert.equal(ws.occurrences.filter(o => o.obligationId === rent.id && o.dueDate.startsWith('2027-01')).length, 1);
+});
+
+test('AT-05 day-31 and month-end schedules clamp in February and return to the 31st; a holiday shift keeps its key', () => {
+  const s = {freq: 'monthly', anchor: '2027-01-31'};
+  assert.deepEqual(F.scheduleDates(s, '2027-01-01', '2027-03-31').map(x => x.nominal), ['2027-01-31', '2027-02-28', '2027-03-31']);
+  assert.deepEqual(F.scheduleDates({...s, anchor: '2028-01-31'}, '2028-02-01', '2028-02-29').map(x => x.nominal), ['2028-02-29'], 'leap year');
+  const shifted = F.scheduleDates({freq: 'monthly', anchor: '2027-01-31', adjust: 'previous'}, '2027-01-01', '2027-01-31', ['2027-01-29']);
+  assert.equal(shifted[0].nominal, '2027-01-31'); assert.equal(shifted[0].due, '2027-01-28', 'Sunday and a holiday Friday: paid Thursday');
+});
+
+test('AT-07 a must-pay-in-full bill is never part-funded', () => {
+  const {ws} = payroll(10000);
+  F.addObligation(ws, {name: 'Tuition', amountMinor: P(12000), schedule: monthly('2027-01-10'), locked: true});
+  F.addObligation(ws, {name: 'Water', amountMinor: P(500), schedule: monthly('2027-01-12')});
+  const {c, r} = plan(ws, '2026-12-31', '2027-01-14');
+  assert.equal(line(r, 'Tuition').amountMinor, 0, 'nothing set aside rather than a misleading part');
+  assert.equal(r.unfunded.find(u => u.name === 'Tuition').missingMinor, P(12000));
+  assert.match(r.unfunded.find(u => u.name === 'Tuition').reason, /Must be paid in full/);
+  assert.equal(line(r, 'Water').amountMinor, P(500), 'the money goes to what can be paid');
+  assert.equal(r.shortfallMinor, P(2500));
+  assert.throws(() => F.approvePlan(ws, c.id), /Confirm/);
+});
+
+test('AT-11 two people supported through one recipient: one transfer, items kept', () => {
+  const {ws} = payroll(20000);
+  const spouse = F.addPerson(ws, {name: 'Partner'}), mum = F.addPerson(ws, {name: 'Parent'}), kid = F.addPerson(ws, {name: 'Child'});
+  F.addObligation(ws, {name: 'Parent support', amountMinor: P(3000), schedule: monthly('2027-01-10'), recipientId: spouse.id, beneficiaryId: mum.id});
+  F.addObligation(ws, {name: 'School allowance', amountMinor: P(2000), schedule: monthly('2027-01-10'), recipientId: spouse.id, beneficiaryId: kid.id});
+  const {r} = plan(ws, '2026-12-31', '2027-01-14');
+  assert.equal(r.packages.length, 1);
+  assert.equal(r.packages[0].recipientId, spouse.id);
+  assert.equal(r.packages[0].totalMinor, P(5000));
+  assert.deepEqual(r.allocations.map(a => a.beneficiaryId).sort(), [mum.id, kid.id].sort());
+  assert.equal(r.allocations.length, 2, 'no duplicate direct allocations');
+});
+
+test('AT-13 partial payment, then closing the plan keeps the rest set aside unless released', () => {
+  const {ws, bank} = payroll(20000);
+  const elec = F.addObligation(ws, {name: 'Electricity', amountMinor: P(3000), schedule: monthly('2027-01-12'), fundingAccountId: bank.id});
+  const gym = F.addObligation(ws, {name: 'Gym', amountMinor: P(1000), schedule: monthly('2027-01-12'), priority: 'optional'});
+  const {c, r} = plan(ws, '2026-12-31', '2027-01-14');
+  F.approvePlan(ws, c.id);
+  F.executeAllocation(ws, c.id, line(r, 'Electricity').id, {amountMinor: P(1000), date: '2027-01-10'});
+  const out = F.closeCycle(ws, c.id, {release: [line(r, 'Gym').id], on: '2027-01-15'});
+  assert.equal(out.carriedMinor, P(2000)); assert.equal(out.releasedMinor, P(1000));
+  assert.equal(F.reservedTotal(ws), P(2000));
+  F.releaseReservation(ws, c.id, line(r, 'Electricity').id);
+  assert.equal(F.reservedTotal(ws), 0, 'released only by an explicit choice');
+  assert.equal(F.occurrenceState(ws, ws.occurrences.find(o => o.obligationId === elec.id), '2027-01-11'), 'part paid', 'the bill stays due');
+  void gym;
+});
+
+test('AT-14 paying a bill outside the plan uses its set-aside money; regenerating counts it once', () => {
+  const {ws, bank} = payroll(20000);
+  const net = F.addObligation(ws, {name: 'Internet', amountMinor: P(1500), schedule: monthly('2027-01-08')});
+  const {c, r} = plan(ws, '2026-12-31', '2027-01-14');
+  F.approvePlan(ws, c.id);
+  assert.equal(F.reservedTotal(ws), P(1500));
+  const occ = ws.occurrences.find(o => o.obligationId === net.id);
+  F.payOccurrence(ws, occ.id, {date: '2027-01-05', accountId: bank.id, amountMinor: P(1500)});
+  assert.equal(F.reservedTotal(ws), 0, 'no money stays locked for a paid bill');
+  assert.equal(line(r, 'Internet').executedMinor, P(1500));
+  const again = F.generatePlan(ws, c.id, {asOf: '2027-01-06'});
+  assert.equal(again.allocations.filter(a => a.name === 'Internet' && a.amountMinor - (a.executedMinor || 0) > 0).length, 0, 'not planned again');
+  assert.equal(F.expenseTotal(ws), P(1500), 'payment counted once');
+  // Reversing the payment restores both the bill and the set-aside money.
+  F.reverseJournal(ws, occ.settlements[0].journalId);
+  assert.equal(F.settledAmount(occ), 0);
+  assert.equal(F.reservedFor(ws, occ.id), P(1500), 'the set-aside money is set aside again');
+});
+
+test('AT-15 paying more than was set aside needs an explicit extra payment', () => {
+  const {ws, bank} = payroll(20000);
+  const net = F.addObligation(ws, {name: 'Internet', amountMinor: P(1500), schedule: monthly('2027-01-08'), fundingAccountId: bank.id});
+  const {c, r} = plan(ws, '2026-12-31', '2027-01-14');
+  F.approvePlan(ws, c.id);
+  assert.throws(() => F.executeAllocation(ws, c.id, line(r, 'Internet').id, {amountMinor: P(1800)}), /Confirm it as an extra payment/);
+  F.executeAllocation(ws, c.id, line(r, 'Internet').id, {amountMinor: P(1800), allowExtra: true});
+  assert.equal(F.settledAmount(ws.occurrences.find(o => o.obligationId === net.id)), P(1800));
+  assert.equal(F.reservedTotal(ws), 0);
+  const occ2 = ws.occurrences.find(o => o.obligationId === net.id);
+  assert.throws(() => F.payOccurrence(ws, occ2.id, {date: '2027-01-09', accountId: bank.id, amountMinor: P(100)}), /extra payment/);
+});
+
+test('AT-19 an instalment past its end date waits for confirmation before it is ended', () => {
+  const {ws, bank} = payroll(20000);
+  const tv = F.addObligation(ws, {name: 'TV instalment', amountMinor: P(1000), schedule: monthly('2026-11-20'), endDate: '2027-01-20'});
+  F.ensureOccurrences(ws, '2027-03-31');
+  assert.equal(ws.occurrences.filter(o => o.obligationId === tv.id).length, 3, 'no payments after the end date');
+  assert.deepEqual(F.maturityReviews(ws, '2027-01-15'), []);
+  const [review] = F.maturityReviews(ws, '2027-01-21');
+  assert.equal(review.name, 'TV instalment'); assert.equal(review.unpaidMinor, P(3000));
+  assert.throws(() => F.confirmMatured(ws, tv.id), /still unpaid/);
+  for (const o of ws.occurrences.filter(o => o.obligationId === tv.id)) F.payOccurrence(ws, o.id, {date: o.dueDate, accountId: bank.id, amountMinor: P(1000)});
+  F.confirmMatured(ws, tv.id);
+  assert.equal(F.byId(ws.obligations, tv.id).status, 'retired');
+  assert.equal(F.overview(ws, {on: '2027-01-21'}).maturity.length, 0);
+});
+
+test('AT-26 a draft line cannot be given more than it needs; totals stay consistent', () => {
+  const {ws} = payroll(20000);
+  F.addObligation(ws, {name: 'Water', amountMinor: P(500), schedule: monthly('2027-01-12')});
+  const {c, r} = plan(ws, '2026-12-31', '2027-01-14');
+  assert.throws(() => F.setAllocationAmount(ws, c.id, line(r, 'Water').id, P(600)), /can't be given more/);
+  F.setAllocationAmount(ws, c.id, line(r, 'Water').id, P(300));
+  const rev = F.latestRevision(c);
+  assert.equal(rev.allocatedMinor, P(300)); assert.equal(rev.unfunded[0].missingMinor, P(200));
+});
+
+test('funding rules: shares must add to 100%, and a missed payday catches up in the next plan', () => {
+  assert.throws(() => F.checkFunding({mode: 'split', parts: 2, shares: [6000, 3000]}), /100%/);
+  const {ws, pay} = payroll(20000);
+  F.addObligation(ws, {name: 'Premium', amountMinor: P(9000), schedule: monthly('2027-02-25'), funding: {mode: 'split', parts: 3, shares: [3000, 3000, 4000]}});
+  const slots = F.fundingSlots(ws, (F.ensureOccurrences(ws, '2027-01-01'), ws.occurrences.find(o => o.dueDate === '2027-02-25')));
+  assert.deepEqual(slots.map(x => [x.date, x.amountMinor]), [['2027-01-15', P(2700)], ['2027-01-31', P(2700)], ['2027-02-15', P(3600)]], 'the last three paydays before it is due');
+  // No plan was made for the 15th; the plan from the 31st catches up parts 1 and 2.
+  getPaid(ws, pay, '2027-01-15');
+  const {r} = plan(ws, '2027-01-31', '2027-02-14');
+  assert.equal(line(r, 'Premium').amountMinor, P(5400));
+  assert.match(line(r, 'Premium').note, /Part 2 of 3/);
+});
+
+test('stopping an income keeps received pay and removes expected pay from that date', () => {
+  const {ws, pay} = payroll(0);
+  getPaid(ws, pay, '2027-01-15');
+  F.ensureIncome(ws, '2027-03-01');
+  F.stopIncomeSource(ws, pay.id, {from: '2027-01-20'});
+  assert.equal(ws.incomeOccurrences.filter(o => o.sourceId === pay.id && o.date >= '2027-01-20').length, 0);
+  assert.equal(ws.incomeOccurrences.filter(o => o.journalId).length, 1, 'received pay stays');
+  F.ensureIncome(ws, '2027-04-01');
+  assert.equal(ws.incomeOccurrences.filter(o => o.sourceId === pay.id && o.date >= '2027-01-20').length, 0, 'not regenerated');
+});
+
+// ---------- lessons from the earlier personal budget workbook (synthetic figures) ----------
+test('accounts with a job: a plan lists the money to move into them, and moving it is recorded once', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const payroll = F.addAccount(ws, {name: 'Payroll', type: 'bank', openingMinor: P(50000), openingDate: '2027-01-01'});
+  const bills = F.addAccount(ws, {name: 'Bills account', type: 'bank', purpose: 'Bill payments', openingDate: '2027-01-01'});
+  const daily = F.addAccount(ws, {name: 'Daily', type: 'wallet', purpose: 'Daily expenses', openingDate: '2027-01-01'});
+  assert.equal(F.account(ws, bills.id).purpose, 'Bill payments');
+  F.addIncomeSource(ws, {name: 'Pay', accountId: payroll.id, expectedMinor: P(40000), schedule: {freq: 'monthly', anchor: '2027-01-15'}});
+  F.addObligation(ws, {name: 'Mortgage', amountMinor: P(19000), schedule: monthly('2027-01-19'), fundingAccountId: bills.id});
+  F.addObligation(ws, {name: 'Car loan', amountMinor: P(15000), schedule: monthly('2027-01-20'), fundingAccountId: bills.id});
+  F.addObligation(ws, {name: 'Water', amountMinor: P(600), schedule: monthly('2027-01-20'), fundingAccountId: daily.id});
+  F.addObligation(ws, {name: 'Gym', amountMinor: P(1000), schedule: monthly('2027-01-20'), fundingAccountId: payroll.id});
+  const c = F.createCycle(ws, {start: '2027-01-15', end: '2027-01-29'}); F.generatePlan(ws, c.id, {asOf: '2027-01-15'}); F.approvePlan(ws, c.id);
+  const moves = F.accountMoves(ws, c.id);
+  assert.deepEqual(moves.map(m => [F.account(ws, m.toAccountId).name, m.leftMinor]).sort(), [['Bills account', P(34000)], ['Daily', P(600)]]);
+  F.recordAccountMove(ws, c.id, {toAccountId: bills.id, amountMinor: P(34000), date: '2027-01-15'});
+  assert.equal(F.accountMoves(ws, c.id).find(m => m.toAccountId === bills.id).leftMinor, 0);
+  assert.equal(F.balance(ws, bills.id), P(34000)); assert.equal(F.balance(ws, payroll.id), P(16000));
+  assert.equal(F.expenseTotal(ws), 0, 'moving money between your accounts is not spending');
+  const mo = F.monthlyOverview(ws);
+  assert.equal(mo.accounts[bills.id], P(34000)); assert.equal(mo.incomeMinor, P(40000));
+});
+
+test('category groups and subcategories: needs, wants, savings and debt; roll-up into main categories', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const bank = F.addAccount(ws, {name: 'Bank', type: 'bank', openingMinor: P(10000), openingDate: '2027-01-01'});
+  const elec = F.addCategory(ws, {name: 'Electricity', parentId: 'cat-utilities'});
+  const dining = F.addCategory(ws, {name: 'Dining out', group: 'want'});
+  assert.equal(F.categoryGroup(ws, elec.id), 'need', 'takes the group of its main category');
+  assert.equal(F.categoryLabel(ws, elec.id), 'Utilities › Electricity');
+  assert.throws(() => F.addCategory(ws, {name: 'Deeper', parentId: elec.id}), /main category/);
+  assert.throws(() => F.updateCategory(ws, 'cat-utilities', {parentId: 'cat-housing'}), /own subcategories/);
+  assert.throws(() => F.updateCategory(ws, dining.id, {group: 'luxury'}), /needs, wants/);
+  F.recordExpense(ws, {date: '2027-01-05', accountId: bank.id, amountMinor: P(3000), categoryId: elec.id});
+  F.recordExpense(ws, {date: '2027-01-06', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-utilities'});
+  F.recordExpense(ws, {date: '2027-01-07', accountId: bank.id, amountMinor: P(2000), categoryId: dining.id});
+  F.recordExpense(ws, {date: '2027-01-08', accountId: bank.id, amountMinor: P(700), categoryId: 'cat-other'});
+  assert.deepEqual(F.spendingByGroup(ws), {need: P(3500), want: P(2000), save: 0, none: P(700)});
+  const main = F.spendingByMainCategory(ws);
+  assert.equal(main['cat-utilities'].totalMinor, P(3500)); assert.equal(main['cat-utilities'].parts[elec.id], P(3000));
+  F.updateCategory(ws, 'cat-other', {group: 'save'});
+  assert.equal(F.spendingByGroup(ws).save, P(700));
+});
+
+test('loan schedule: projected payoff from the rate and payment; plan payments split interest from principal', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const bank = F.addAccount(ws, {name: 'Bank', type: 'bank', openingMinor: P(100000), openingDate: '2027-01-01'});
+  const loan = F.addAccount(ws, {name: 'Personal loan', type: 'loan', openingMinor: P(120000), openingDate: '2027-01-01', ratePct: 12, paymentMinor: P(10000)});
+  const s = F.loanSchedule(ws, loan.id, {from: '2027-01-01'});
+  assert.equal(s.rows[0].interestMinor, P(1200)); assert.equal(s.rows[0].principalMinor, P(8800));
+  assert.equal(s.months, 13); assert.equal(s.rows.at(-1).balanceMinor, 0);
+  assert.equal(s.rows[1].date, '2027-03-01');
+  assert.ok(s.totalInterestMinor > P(8000) && s.totalInterestMinor < P(9000));
+  const bill = F.addObligation(ws, {name: 'Loan payment', amountMinor: P(10000), schedule: monthly('2027-01-25'), payToAccountId: loan.id, fundingAccountId: bank.id});
+  F.payOccurrence(ws, (F.ensureOccurrences(ws, '2027-01-31'), ws.occurrences.find(o => o.obligationId === bill.id)).id, {date: '2027-01-25', accountId: bank.id, amountMinor: P(10000)});
+  assert.equal(F.balance(ws, loan.id), P(111200), 'principal 8,800 off the balance');
+  assert.equal(F.expenseTotal(ws), P(1200), 'interest 1,200 is spending');
+  F.updateAccount(ws, loan.id, {paymentMinor: P(1000)});
+  assert.equal(F.loanSchedule(ws, loan.id, {from: '2027-02-01'}).never, true, 'a payment below the interest never pays it off');
+  F.updateAccount(ws, loan.id, {ratePct: null});
+  assert.equal(F.loanSchedule(ws, loan.id, {from: '2027-02-01'}).ready, false, 'no rate: asks for it instead of guessing');
+});
+
+test('depreciation: straight-line suggestion, applied only when accepted, never below the end value', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const car = F.addAccount(ws, {name: 'Car', type: 'asset', subtype: 'vehicle', openingMinor: P(960000), openingDate: '2027-01-15', depreciation: {lifeYears: 8, residualMinor: P(0)}});
+  assert.equal(F.depreciatedValue(ws, car.id, '2027-02-14'), P(960000), 'a month is not up yet');
+  assert.equal(F.depreciatedValue(ws, car.id, '2027-02-15'), P(950000), '960,000 over 96 months: 10,000 a month');
+  const sug = F.depreciationSuggestion(ws, car.id, '2028-01-15');
+  assert.deepEqual(sug, {suggestedMinor: P(840000), currentMinor: P(960000)});
+  assert.equal(F.balance(ws, car.id), P(960000), 'nothing changes until accepted');
+  F.revalueAsset(ws, {accountId: car.id, valueMinor: sug.suggestedMinor, date: '2028-01-15', memo: 'Depreciation'});
+  assert.equal(F.depreciationSuggestion(ws, car.id, '2028-01-15'), null);
+  assert.equal(F.expenseTotal(ws), 0, 'depreciation changes net worth, not spending');
+  F.updateAccount(ws, car.id, {depreciation: {lifeYears: 8, residualMinor: P(200000)}});
+  assert.equal(F.depreciatedValue(ws, car.id, '2040-01-01'), P(200000));
+});
+
+test('a subcategory set back to "same as main" follows its main category again', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const sub = F.addCategory(ws, {name: 'Takeout', parentId: 'cat-food', group: 'want'});
+  assert.equal(F.categoryGroup(ws, sub.id), 'want');
+  F.updateCategory(ws, sub.id, {group: null});
+  assert.equal(F.categoryGroup(ws, sub.id), 'need');
+  F.updateCategory(ws, 'cat-food', {group: ''});
+  assert.equal(F.categoryGroup(ws, 'cat-food'), null, 'deliberately not grouped');
+  assert.equal(F.categoryGroup(ws, sub.id), null);
+});

@@ -29,7 +29,9 @@ const origin='https://127.0.0.1:'+server.address().port;
 
 // FundIt end to end in the real suite page: first use, accounts, income, bills, a pay plan with a shortfall,
 // approval, paying a line, a card statement check, reload persistence, KeepIt capture and the LiveIt calendar feed.
-const pad=n=>String(n).padStart(2,'0'),day=n=>{const t=new Date();t.setDate(t.getDate()+n);return `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`;};
+// Dates as FundIt sees them: the calendar day in Manila (the page runs in Asia/Manila), not the test machine's day.
+const manilaToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const day=n=>{const t=new Date(manilaToday()+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);};
 async function check(browser,name){
  const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
  try{
@@ -143,6 +145,110 @@ async function check(browser,name){
   await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
   assert.match(await main(),/property and vehicles ₱5,200,000\.00/);
   await shot('dashboard');
+  // Accounts stay editable: details any time, a corrected starting balance keeps later entries
+  await app.locator('#nav a[href="#accounts"]').click();
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Payroll$/})}).click();
+  const bal=async()=>Number((await app.locator('main h1 + div.num, main .row.between > .num').first().textContent()).replace(/[^\d.-]/g,''));
+  const before=await bal();
+  await app.getByRole('button',{name:'Edit',exact:true}).click();
+  assert.equal(await sheet.locator('[name="name"]').inputValue(),'Payroll');
+  assert.equal(await sheet.locator('[name="opening"]').inputValue(),'40000.00');
+  assert.equal(await sheet.locator('.acct-balance > span').textContent(),'Starting balance');
+  await fill('name','Payroll savings');await fill('institution','Sample Bank');await fill('masked','1234');await fill('opening','41000');await shot('edit-account');await save();
+  await app.getByRole('heading',{name:'Payroll savings'}).waitFor();
+  assert.equal(await bal(),before+1000,'starting balance corrected by 1,000; later entries kept');
+  assert.match(await main(),/Starting balance corrected/);
+  // A card with purchases can't turn into something else or change currency
+  await app.locator('#nav a[href="#accounts"]').click();
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Visa$/})}).click();
+  await app.getByRole('button',{name:'Edit',exact:true}).click();
+  const allowed=await sheet.locator('[name="type"]').evaluate(s=>[...s.options].filter(o=>!o.disabled).map(o=>o.value));
+  assert.deepEqual(allowed,['credit'],'a used card cannot become another kind of account');
+  assert.equal(await sheet.locator('[name="currency"]').getAttribute('readonly'),'');
+  assert.match(await sheet.textContent(),/its type stays the same/);
+  await fill('limit','60000');await save();
+  assert.match(await main(),/limit ₱60,000\.00/);
+  // Archive and restore
+  await app.locator('#nav a[href="#accounts"]').click();
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Lent to friend$/})}).click();
+  await app.getByRole('button',{name:'Archive'}).click();await app.getByRole('button',{name:'Restore'}).or(app.getByRole('heading',{name:'Accounts',exact:true})).first().waitFor();
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
+  assert.match(await main(),/Archived[\s\S]*Lent to friend/);assert.doesNotMatch(await main(),/Money owed to me[\s\S]*Lent to friend[\s\S]*Archived/);
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Lent to friend$/})}).click();
+  await app.getByText(/Archived: hidden from totals/).waitFor();
+  await app.getByRole('button',{name:'Restore'}).click();await app.getByRole('button',{name:'Archive'}).waitFor();
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
+  assert.match(await main(),/Money owed to me[\s\S]*Lent to friend/);assert.doesNotMatch(await main(),/Archived[\s\S]*Lent to friend/);
+  // Payments are capped at what was set aside unless marked as an extra payment
+  await app.locator('#nav a[href="#plan"]').click();await app.locator('a.item').first().click();
+  await app.locator('tr',{hasText:'Tuition'}).getByRole('button',{name:'Mark paid'}).click();
+  assert.match(await sheet.textContent(),/₱25,000\.00 is set aside for this/);
+  await fill('amount','26000');await sheet.locator('[data-submit]').click();
+  await app.locator('#toast',{hasText:/Confirm it as an extra payment/}).waitFor();
+  await app.locator('#sheet').getByRole('button',{name:'Close'}).click();
+  // Closing the plan keeps unpaid bills' money set aside, unless released
+  await app.getByRole('button',{name:'Close plan'}).click();
+  assert.equal(await sheet.locator('input[name^="keep-"]').first().isChecked(),true);
+  assert.match(await sheet.textContent(),/Tuition/);await shot('close-plan');
+  await save();await app.locator('#toast',{hasText:/kept set aside/}).waitFor();
+  await app.locator('tr',{hasText:'Tuition'}).getByText('kept set aside after closing').waitFor();
+  await app.locator('tr',{hasText:'Tuition'}).getByRole('button',{name:'Release'}).click();
+  await app.locator('#toast',{hasText:'Released'}).waitFor();
+  // A bill funded over several paydays; who it is for and who receives the money
+  await app.locator('#nav a[href="#bills"]').click();
+  await app.getByRole('button',{name:'Add a bill'}).first().click();
+  assert.equal(await sheet.locator('[name="fundParts"]').isVisible(),false);
+  await fill('name','Car loan');await fill('amount','8000');await fill('anchor',day(20));
+  await pick('fundMode','Spread over the paydays before it is due');assert.equal(await sheet.locator('[name="fundParts"]').isVisible(),true);await fill('fundParts','2');
+  assert.ok(await sheet.locator('[name="beneficiaryId"]').count());assert.ok(await sheet.locator('[name="recipientId"]').count());
+  await save();await app.locator('a.item',{hasText:'Car loan'}).click();await app.getByRole('heading',{name:'Car loan'}).waitFor();
+  assert.match(await main(),/Spread over 2 paydays before it is due/);
+  // Pay twice a month
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Today'}).waitFor();
+  await app.getByText(/Your income \(1\)/).click();assert.ok(await app.getByRole('button',{name:'Stop'}).isVisible());
+  await app.getByRole('button',{name:'Set up another income'}).click();
+  assert.equal(await sheet.locator('[name="day1"]').isVisible(),false);
+  await pick('freq','Twice a month');assert.equal(await sheet.locator('[name="day1"]').isVisible(),true);
+  assert.equal(await sheet.locator('[name="day2"]').inputValue(),'last');
+  await app.locator('#sheet').getByRole('button',{name:'Close'}).click();
+  // Restore a backup still opens a file picker
+  await app.locator('#nav a[href="#settings"]').click();
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser',{timeout:5000}),app.getByRole('button',{name:'Restore a backup'}).click()]);
+  assert.ok(chooser,'backup restore opens a file picker');
+  // Import a FundIt workbook: preview first, then add; nothing twice
+  await app.getByRole('button',{name:'Import a FundIt workbook…'}).click();
+  const [book]=await Promise.all([page.waitForEvent('filechooser'),sheet.getByRole('button',{name:'Choose workbook…'}).click()]);
+  await book.setFiles(new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname);
+  await sheet.locator('table',{hasText:'Already in FundIt'}).waitFor();
+  assert.match((await sheet.locator('table').textContent()).replace(/\s+/g,''),/Bills8010/,'8 bills to add, 0 already there, 1 not imported, no problems');
+  await sheet.locator('summary',{hasText:/^Bills$/}).click();assert.match(await sheet.textContent(),/No first_due_date: imported as “when due not known”/);
+  await shot('import-preview');
+  await sheet.locator('[data-submit]').click();await app.locator('#toast',{hasText:/Imported \d+ items/}).waitFor();
+  await app.locator('#nav a[href="#bills"]').click();await app.locator('a.item',{hasText:'Market money'}).waitFor();
+  await app.locator('#nav a[href="#settings"]').click();await app.getByRole('button',{name:'Import a FundIt workbook…'}).click();
+  const [book2]=await Promise.all([page.waitForEvent('filechooser'),sheet.getByRole('button',{name:'Choose workbook…'}).click()]);
+  await book2.setFiles(new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname);
+  await sheet.locator('table',{hasText:'Already in FundIt'}).waitFor();
+  await sheet.locator('[data-submit]').click();await sheet.locator('[data-error]',{hasText:'Nothing new to import'}).waitFor();
+  await app.locator('#sheet').getByRole('button',{name:'Close'}).click();
+  // Loan payoff estimate, depreciation, account jobs (from the imported sample)
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
+  assert.match(await main(),/Bill payments · Savings account/,'what the account is for shows in the list');
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Personal loan$/})}).click();
+  await app.getByRole('heading',{name:'Payoff estimate'}).waitFor();assert.match(await main(),/Paid off by[\s\S]*Interest still to pay/);await shot('loan');
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Family car$/})}).click();
+  await app.getByText(/Depreciates over 8 years/).waitFor();
+  // Categories: subcategories and kinds in Settings
+  await app.locator('#nav a[href="#settings"]').click();await app.getByRole('heading',{name:'Settings',exact:true}).waitFor();
+  assert.match(await main(),/Utilities[\s\S]*› Electricity/);
+  await app.locator('[data-cat-group="cat-other"]').selectOption('want');await app.locator('#toast',{hasText:'Saved'}).waitFor();
+  await page.waitForTimeout(300);await shot('categories');
+  await app.locator('#nav a[href="#reports"]').click();await app.getByRole('heading',{name:'Spending by kind'}).waitFor();
+  assert.match(await main(),/Wants/);assert.match(await main(),/An average month[\s\S]*Paid from[\s\S]*Bills account/);await shot('reports-kinds');
+  // A new plan lists the money to move into the Bills account
+  await app.locator('#nav a[href="#plan"]').click();await app.getByRole('button',{name:'New pay plan'}).click();await fill('end',day(30));await save();
+  await app.getByRole('heading',{name:'Money to move into your accounts'}).waitFor();
+  assert.match(await main(),/Money to move into your accounts[\s\S]*Bills account/);await shot('plan-moves');
   // Hide amounts blurs figures
   await app.getByRole('button',{name:'Hide amounts'}).click();assert.equal(await app.locator('html').getAttribute('data-hide'),'true');
   // Everything survives a reload, and the KeepIt adapter captures one verifiable workspace
@@ -150,7 +256,7 @@ async function check(browser,name){
   const frame=()=>page.frames().find(f=>f.url().includes('/partners/fundit/app/'));
   await page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state);
   const cap=await frame().evaluate(()=>window.keepItAppFiles.capture());
-  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,6);assert.equal(ws.settings.autoRates.USD.rate,'58.251296');
+  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,10,'six made by hand plus four from the workbook');assert.equal(ws.settings.autoRates.USD.rate,'58.251296');
   assert.ok(ws.journals.every(j=>j.postings.reduce((a,p)=>a+p.d-p.c,0)===0),'every journal balances');
   const feed=await frame().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')));
   assert.ok(feed.items.some(i=>i.title==='Rent'));assert.ok(feed.items.every(i=>!('amountMinor' in i)),'no amounts leave FundIt for the calendar');
