@@ -231,6 +231,8 @@ jobs:
         run: node --test partners/connected/document-scan-engine.test.mjs
       - name: Document scanner screen (Chromium and WebKit)
         run: node partners/connected/document-scanner.browser.mjs
+      - name: Document scanner live camera with automatic capture (Chromium and WebKit)
+        run: node partners/connected/document-scanner-live.browser.mjs
       - name: Verify full-screen sketchbook controls and editable drawing round trip
         run: node partners/connected/keepit-sketchbook.browser.mjs
       - name: Verify Apple Pencil capture, pressure and pastel palette

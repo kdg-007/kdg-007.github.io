@@ -2040,13 +2040,13 @@ a("note-drafts").onclick = () => {
 a("take-photo").onclick = () => a("camera-input").click();
 // Document scanner (Add > Scan document): loaded ahead so the camera opens on the same tap.
 let documentScanner = null;
-const loadDocumentScanner = () => import("/partners/connected/document-scanner.mjs?v=1").then((m) => documentScanner = m);
+const loadDocumentScanner = () => import("/partners/connected/document-scanner.mjs?v=2").then((m) => documentScanner = m);
 loadDocumentScanner().catch(() => {});
 a("scan-document").onclick = a("scan-toolbar").onclick = () => {
   a("add-menu").hidden = true;
   if (!u) return E("Choose a library folder first.");
   const open = (m, start) => m.scanDocument({ start }).then((file) => file && pi([file])).catch((e) => E(j(e), true));
-  documentScanner ? open(documentScanner, nn ? "camera" : null) : loadDocumentScanner().then((m) => open(m, null)).catch((e) => E("The scanner could not open. Check your connection and try again. " + j(e), true));
+  documentScanner ? open(documentScanner, nn ? "live" : null) : loadDocumentScanner().then((m) => open(m, null)).catch((e) => E("The scanner could not open. Check your connection and try again. " + j(e), true));
 };
 function pi(e) {
   if (!u) return E("Choose a library folder first.");
