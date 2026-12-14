@@ -29,7 +29,9 @@ const origin='https://127.0.0.1:'+server.address().port;
 
 // FundIt end to end in the real suite page: first use, accounts, income, bills, a pay plan with a shortfall,
 // approval, paying a line, a card statement check, reload persistence, KeepIt capture and the LiveIt calendar feed.
-const pad=n=>String(n).padStart(2,'0'),day=n=>{const t=new Date();t.setDate(t.getDate()+n);return `${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}`;};
+// Dates as FundIt sees them: the calendar day in Manila (the page runs in Asia/Manila), not the test machine's day.
+const manilaToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const day=n=>{const t=new Date(manilaToday()+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);};
 async function check(browser,name){
  const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
  try{
