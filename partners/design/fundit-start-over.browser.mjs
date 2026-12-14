@@ -85,6 +85,7 @@ async function check(browser,name){
   await nav('bills');await app.locator('a.item',{hasText:'Market money'}).waitFor();await shot('reimported');
   // 4. The data from before starting over can be brought back
   await nav('settings','Settings');await app.getByRole('button',{name:'Earlier versions'}).click();
+  await sheet.getByRole('heading',{name:'Earlier versions on this device'}).waitFor();await sheet.locator('.item',{hasText:'start over'}).first().waitFor();
   const items=sheet.locator('.item'),n=await items.count();let at=-1;
   for(let i=0;i<n;i++)if((await items.nth(i).textContent()).includes('start over')){at=i;break;}
   assert.ok(at>=0&&at+1<n,'the start-over save and the one before it are listed');
