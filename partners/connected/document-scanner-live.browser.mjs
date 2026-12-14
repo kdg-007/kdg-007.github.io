@@ -70,7 +70,7 @@ try {
       }, start);
       await open('live');
       const dialog = page.getByRole('dialog', { name: 'Scan document' }), tag = engine.name();
-      await dialog.locator('video').waitFor();
+      await dialog.locator('video').waitFor({ timeout: 10000 }).catch(async e => { throw Error('Live camera did not open; scanner said: ' + await dialog.locator('.kscan-status').textContent(), { cause: e }); });
       for (const name of ['Take picture', 'Automatic capture', 'Done', 'Camera app', 'Photos']) assert.equal(await dialog.getByRole('button', { name, exact: true }).isVisible(), true, name + ' button shown');
       assert.equal(await dialog.getByRole('button', { name: 'Automatic capture' }).getAttribute('aria-pressed'), 'true');
 
@@ -124,7 +124,7 @@ try {
 
       // Add page goes back to the live camera.
       await dialog.getByRole('button', { name: 'Add page' }).click();
-      await dialog.locator('video').waitFor();
+      await dialog.locator('video').waitFor({ timeout: 10000 }).catch(async e => { throw Error('Live camera did not reopen; scanner said: ' + await dialog.locator('.kscan-status').textContent(), { cause: e }); });
       await dialog.getByRole('button', { name: 'Done (3)' }).click();
       await dialog.getByRole('button', { name: 'Save 3 pages' }).click();
       const pdf = await page.evaluate(() => window.result);

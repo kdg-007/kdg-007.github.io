@@ -119,7 +119,7 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
 <input type="file" accept="image/*" multiple hidden data-input="library">`;
   doc.body.append(dlg);
   const $ = s => dlg.querySelector(s), act = n => $(`[data-act="${n}"]`);
-  const video = $('.kscan-video'), det = canvasOf(1, 1);
+  let video = $('.kscan-video'); const det = canvasOf(1, 1);
   const stage = $('.kscan-stage'), view = $('.kscan-view'), svg = $('.kscan-quad'), loupe = $('.kscan-loupe'), review = $('.kscan-review');
   const handles = [...dlg.querySelectorAll('.kscan-handle')], statusEl = $('.kscan-status'), format = $('select'), strip = $('.kscan-pages');
   const cameraInput = $('[data-input="camera"]'), libraryInput = $('[data-input="library"]');
@@ -262,6 +262,10 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } }); }
     catch (e) { throw Error(e?.name === 'NotAllowedError' ? 'Camera access is off for KeepIt. Allow it in Settings, or use Camera app.' : 'The camera couldn’t start. Use Camera app instead.'); }
     if (!dlg.isConnected) { stream.getTracks().forEach(t => t.stop()); return; }
+    // A fresh video element each time: Safari can refuse to play a new stream in
+    // an element whose previous camera stream was stopped.
+    const fresh = video.cloneNode(false); video.replaceWith(fresh); video = fresh;
+    video.muted = true; video.playsInline = true; video.toggleAttribute('hidden', false);
     video.srcObject = stream;
     live = { stream, prev: null, shown: null, steady: 0, lost: 0, armed: true, captured: null, timer: 0 };
     await video.play().catch(() => {});
