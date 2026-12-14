@@ -266,3 +266,17 @@ Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`,
 - Type changes are always allowed between cash, bank and e-wallet. Other type changes, and currency changes, are allowed only while the account has no entries besides its starting balance (otherwise its history would change meaning); the form explains this and offers "add a new account and archive this one".
 - Archived accounts (already listed under Archived) can now be **Restored**.
 - Engine: `updateAccount`, `restoreAccount`, `openingOf`, `accountHasActivity`, `accountEditLimits`. Tests: 5 engine tests; FundIt browser test edits Payroll, checks the card's locked type, archives and restores.
+
+## 2026-12-14 · FundIt: funding rules, kept set-aside money and payment safeguards (KI-068)
+From the FundIt developer recommendations v1.1 (accepted items; acceptance tests AT-01–05, 07, 11, 13–15, 19, 26 implemented with synthetic data).
+- **Funding rule per bill** (separate from its due date): all from the pay that covers the due date (default, existing behaviour), or spread over the last N paydays before it is due (equal shares, or set percentages; integer amounts, remainder on the last payday). A missed payday catches up in the next plan. Plan lines say "Part 1 of 2 toward ₱8,000 due …".
+- **Twice-a-month pay** schedule (e.g. 15th and last day), February and year-end safe. Home lists your incomes with **Stop**, and **Set up another income** is always available.
+- **Set-aside money survives closing a plan.** Closing asks, per unpaid line, keep set aside (default for bills still due) or release; extras, rounding and finished months' budgets are released. Carried lines show "kept set aside after closing" with **Release**. Later plans show "Already set aside in earlier plans" and don't fund it twice; monthly budgets are funded once.
+- **Payments use set-aside money wherever it is** (this plan, other open plans, carried lines), so one 8,000 payment settles a bill funded 4,000 + 4,000. Paying a bill from Bills (outside a plan) uses its set-aside money too, so nothing stays locked for a paid bill and the next plan counts it once. Set-aside money for a bill that is fully paid or skipped is no longer counted.
+- **Caps:** marking paid is limited to what was set aside (and what the bill still needs); more needs "This is an extra payment". A draft line can't be given more than it needs.
+- **Must be paid in full** bills are never part-funded: all of it or nothing, with the gap listed.
+- **Who it is for vs who receives the money** on each bill ("for" / "send to"); transfers group by who receives the money. Accounts and people on a bill can now be changed.
+- **End date review:** an instalment past its end date shows on Home and the bill until you confirm it is finished (unpaid amounts must be paid, skipped or confirmed settled elsewhere).
+- Fixed: New pay plan could miss your next payday (read paydays from the wrong copy) and default to 14 days.
+- Fixed (from KI-067, before publishing): account "Restore" clashed with "Restore a backup".
+- Not done yet: Excel import of the Bills workbook (needs the workbook), custody vs external support choice, gross pay/deductions, per-school-day amounts, sinking funds and scenarios (P1/P2).

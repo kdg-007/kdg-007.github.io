@@ -173,10 +173,46 @@ async function check(browser,name){
   await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
   assert.match(await main(),/Archived[\s\S]*Lent to friend/);assert.doesNotMatch(await main(),/Money owed to me[\s\S]*Lent to friend[\s\S]*Archived/);
   await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Lent to friend$/})}).click();
-  assert.match(await main(),/Archived: hidden from totals/);
+  await app.getByText(/Archived: hidden from totals/).waitFor();
   await app.getByRole('button',{name:'Restore'}).click();await app.getByRole('button',{name:'Archive'}).waitFor();
   await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
   assert.match(await main(),/Money owed to me[\s\S]*Lent to friend/);assert.doesNotMatch(await main(),/Archived[\s\S]*Lent to friend/);
+  // Payments are capped at what was set aside unless marked as an extra payment
+  await app.locator('#nav a[href="#plan"]').click();await app.locator('a.item').first().click();
+  await app.locator('tr',{hasText:'Tuition'}).getByRole('button',{name:'Mark paid'}).click();
+  assert.match(await sheet.textContent(),/₱25,000\.00 is set aside for this/);
+  await fill('amount','26000');await sheet.locator('[data-submit]').click();
+  await app.locator('#toast',{hasText:/Confirm it as an extra payment/}).waitFor();
+  await app.locator('#sheet').getByRole('button',{name:'Close'}).click();
+  // Closing the plan keeps unpaid bills' money set aside, unless released
+  await app.getByRole('button',{name:'Close plan'}).click();
+  assert.equal(await sheet.locator('input[name^="keep-"]').first().isChecked(),true);
+  assert.match(await sheet.textContent(),/Tuition/);await shot('close-plan');
+  await save();await app.locator('#toast',{hasText:/kept set aside/}).waitFor();
+  await app.locator('tr',{hasText:'Tuition'}).getByText('kept set aside after closing').waitFor();
+  await app.locator('tr',{hasText:'Tuition'}).getByRole('button',{name:'Release'}).click();
+  await app.locator('#toast',{hasText:'Released'}).waitFor();
+  // A bill funded over several paydays; who it is for and who receives the money
+  await app.locator('#nav a[href="#bills"]').click();
+  await app.getByRole('button',{name:'Add a bill'}).first().click();
+  assert.equal(await sheet.locator('[name="fundParts"]').isVisible(),false);
+  await fill('name','Car loan');await fill('amount','8000');await fill('anchor',day(20));
+  await pick('fundMode','Spread over the paydays before it is due');assert.equal(await sheet.locator('[name="fundParts"]').isVisible(),true);await fill('fundParts','2');
+  assert.ok(await sheet.locator('[name="beneficiaryId"]').count());assert.ok(await sheet.locator('[name="recipientId"]').count());
+  await save();await app.locator('a.item',{hasText:'Car loan'}).click();await app.getByRole('heading',{name:'Car loan'}).waitFor();
+  assert.match(await main(),/Spread over 2 paydays before it is due/);
+  // Pay twice a month
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Today'}).waitFor();
+  await app.getByText(/Your income \(1\)/).click();assert.ok(await app.getByRole('button',{name:'Stop'}).isVisible());
+  await app.getByRole('button',{name:'Set up another income'}).click();
+  assert.equal(await sheet.locator('[name="day1"]').isVisible(),false);
+  await pick('freq','Twice a month');assert.equal(await sheet.locator('[name="day1"]').isVisible(),true);
+  assert.equal(await sheet.locator('[name="day2"]').inputValue(),'last');
+  await app.locator('#sheet').getByRole('button',{name:'Close'}).click();
+  // Restore a backup still opens a file picker
+  await app.locator('#nav a[href="#settings"]').click();
+  const [chooser]=await Promise.all([page.waitForEvent('filechooser',{timeout:5000}),app.getByRole('button',{name:'Restore a backup'}).click()]);
+  assert.ok(chooser,'backup restore opens a file picker');
   // Hide amounts blurs figures
   await app.getByRole('button',{name:'Hide amounts'}).click();assert.equal(await app.locator('html').getAttribute('data-hide'),'true');
   // Everything survives a reload, and the KeepIt adapter captures one verifiable workspace

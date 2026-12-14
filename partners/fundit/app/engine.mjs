@@ -59,12 +59,20 @@ function adjust(date, rule, holidays = []) {
 // ---------- recurrence ----------
 // schedule: {freq:'once'|'weekly'|'fortnightly'|'monthly'|'quarterly'|'annual'|'days'|'months', interval, anchor, day, adjust}
 // freq null/undefined = unknown: never invented, always shown as unresolved.
-export const FREQ_LABEL = {once: 'Once', weekly: 'Weekly', fortnightly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Yearly', days: 'Every few days', months: 'Every few months', budget: 'Monthly budget'};
+export const FREQ_LABEL = {semimonthly: 'Twice a month', once: 'Once', weekly: 'Weekly', fortnightly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Yearly', days: 'Every few days', months: 'Every few months', budget: 'Monthly budget'};
 export function scheduleDates(schedule, from, to, holidays = []) {
   if (!schedule?.freq || !schedule.anchor) return [];
   const out = [], {freq, anchor} = schedule, n = Math.max(1, schedule.interval || 1);
   const push = nominal => { if (nominal >= from && nominal <= to) out.push({nominal, due: adjust(nominal, schedule.adjust, holidays)}); };
   if (freq === 'once') { push(anchor); return out; }
+  if (freq === 'semimonthly') { // twice a month on two fixed days, e.g. the 15th and the last day
+    const days = (schedule.days?.length === 2 ? schedule.days : [15, 'last']);
+    const all = days.flatMap(day => {
+      let first = addMonthsClamped(monthStart(anchor), 0, day); if (first < anchor) first = addMonthsClamped(monthStart(anchor), 1, day);
+      return scheduleDates({...schedule, freq: 'monthly', day, anchor: first}, from, to, holidays);
+    });
+    return all.sort((a, b) => a.nominal.localeCompare(b.nominal)).filter((x, i, l) => !i || x.nominal !== l[i - 1].nominal);
+  }
   const stepDays = {weekly: 7, fortnightly: 14, days: n}[freq];
   if (stepDays) {
     const start = anchor >= from ? 0 : Math.ceil(daysBetween(anchor, from) / stepDays);
@@ -279,9 +287,9 @@ function applyToBudget(ws, j, categoryId, amountMinor) {
   if (amountMinor > 0) {
     // Draw down set-aside money first in the plan that covers the spending date, then any other open plan.
     let left = amountMinor;
-    const plans = ws.cycles.filter(c => c.status !== 'closed').sort((a, b) => Number(!(a.start <= j.date && a.end >= j.date)) - Number(!(b.start <= j.date && b.end >= j.date)) || a.start.localeCompare(b.start));
+    const plans = ws.cycles.filter(c => c.status !== 'closed' || activeRevision(c)?.allocations.some(a => a.carried)).sort((a, b) => Number(!(a.start <= j.date && a.end >= j.date)) - Number(!(b.start <= j.date && b.end >= j.date)) || a.start.localeCompare(b.start));
     for (const c of plans) { const r = activeRevision(c); if (!r) continue;
-      for (const al of r.allocations) if (left > 0 && al.occurrenceId === occ.id) { const take = Math.min(left, al.amountMinor - (al.executedMinor || 0)); if (take > 0) { al.executedMinor = (al.executedMinor || 0) + take; left -= take; allocs.push({cycleId: c.id, allocationId: al.id, amountMinor: take}); } } }
+      for (const al of r.allocations) if (left > 0 && al.occurrenceId === occ.id && (c.status !== 'closed' || al.carried)) { const take = Math.min(left, al.amountMinor - (al.executedMinor || 0) - (al.releasedMinor || 0)); if (take > 0) { al.executedMinor = (al.executedMinor || 0) + take; left -= take; allocs.push({cycleId: c.id, allocationId: al.id, amountMinor: take}); } } }
   }
   occ.settlements.push({journalId: j.id, amountMinor, auto: true, allocations: allocs});
 }
@@ -341,6 +349,13 @@ export function addIncomeSource(ws, {name, payer = '', accountId, expectedMinor,
   const s = {id: uid(), name: name.trim(), payer, accountId, categoryId, versions: [{from: schedule?.anchor || today(ws.settings.timeZone), expectedMinor: expectedMinor ?? null, schedule: schedule || null}], archived: false};
   ws.incomeSources.push(s); audit(ws, 'income.create', s.id, s.name); return s;
 }
+// Stop expecting an income (e.g. replaced by a new schedule). Received pay stays; future expected pay is removed.
+export function stopIncomeSource(ws, id, {from = today(ws.settings.timeZone)} = {}) {
+  const src = byId(ws.incomeSources, id); req(src, 'Income not found.');
+  src.archived = true; src.stoppedFrom = from;
+  ws.incomeOccurrences = ws.incomeOccurrences.filter(o => o.sourceId !== id || o.journalId || o.date < from);
+  audit(ws, 'income.stop', id, src.name);
+}
 export function ensureIncome(ws, until) {
   for (const src of ws.incomeSources) if (!src.archived) src.versions.forEach((v, i) => {
     const end = src.versions[i + 1] ? addDays(src.versions[i + 1].from, -1) : until;
@@ -360,12 +375,23 @@ export function receiveIncome(ws, occurrenceId, {amountMinor, date}) {
 
 // ---------- obligations ----------
 export const PRIORITY = {essential: 0, normal: 1, optional: 2};
-export function addObligation(ws, {name, payee = '', categoryId = 'cat-other', recipientId = null, fundingAccountId = null, payToAccountId = null, amountType = 'fixed', amountMinor = null, confidence = 'confirmed', schedule = null, priority = 'normal', locked = false, endDate = null, from, kind = 'bill', linkedAccountId = null, notes = ''}) {
+// How a bill is funded, separate from when it is due:
+//   {mode: 'due'}   all of it from the pay plan that covers the due date (default);
+//   {mode: 'split', parts: n, shares?: [basis points]}   spread over the last n paydays up to the due date.
+export function checkFunding(f) {
+  if (!f || f.mode === 'due') return {mode: 'due'};
+  req(f.mode === 'split', 'Unknown way of setting money aside.');
+  const parts = Number(f.parts); req(Number.isInteger(parts) && parts >= 1 && parts <= 26, 'Split over 1 to 26 paydays.');
+  if (f.shares) { req(f.shares.length === parts && f.shares.every(x => Number.isInteger(x) && x >= 0) && sum(f.shares) === 10000, 'Shares must add up to 100%.'); }
+  return {mode: 'split', parts, ...(f.shares ? {shares: [...f.shares]} : {})};
+}
+// recipientId: who receives the money (the transfer goes to them). beneficiaryId: who it is for.
+export function addObligation(ws, {name, payee = '', categoryId = 'cat-other', recipientId = null, beneficiaryId = null, fundingAccountId = null, payToAccountId = null, amountType = 'fixed', amountMinor = null, confidence = 'confirmed', schedule = null, priority = 'normal', locked = false, endDate = null, from, kind = 'bill', linkedAccountId = null, notes = '', funding = null}) {
   req(name?.trim(), 'Name this commitment.');
   req(['fixed', 'estimated', 'variable', 'unknown'].includes(amountType), 'Choose how the amount is known.');
   req(amountType === 'unknown' ? amountMinor == null : isInt(amountMinor) && amountMinor > 0, amountType === 'unknown' ? 'Leave the amount empty when it is unknown.' : 'Enter an amount above zero.');
-  const o = {id: uid(), name: name.trim(), payee, categoryId, recipientId, fundingAccountId, payToAccountId, kind, linkedAccountId, notes, status: 'active', createdAt: new Date().toISOString(),
-    versions: [{id: uid(), from: from || schedule?.anchor || today(ws.settings.timeZone), amountType, amountMinor: amountType === 'unknown' ? null : amountMinor, confidence, schedule, priority, locked, endDate}]};
+  const o = {id: uid(), name: name.trim(), payee, categoryId, recipientId, beneficiaryId, fundingAccountId, payToAccountId, kind, linkedAccountId, notes, status: 'active', createdAt: new Date().toISOString(),
+    versions: [{id: uid(), from: from || schedule?.anchor || today(ws.settings.timeZone), amountType, amountMinor: amountType === 'unknown' ? null : amountMinor, confidence, schedule, priority, locked, endDate, funding: checkFunding(funding)}]};
   ws.obligations.push(o); audit(ws, 'obligation.create', o.id, o.name); return o;
 }
 // Effective-dated change: applies from `from` onward; earlier occurrences keep their terms.
@@ -373,12 +399,36 @@ export function reviseObligation(ws, id, changes) {
   const o = byId(ws.obligations, id); req(o, 'Commitment not found.');
   const last = o.versions.at(-1), from = changes.from || today(ws.settings.timeZone);
   const v = {...last, ...changes, id: uid(), from};
+  v.funding = checkFunding(v.funding);
   if (v.amountType === 'unknown') v.amountMinor = null; else req(isInt(v.amountMinor) && v.amountMinor > 0, 'Enter an amount above zero.');
   if (from <= last.from) o.versions[o.versions.length - 1] = {...v, from: last.from}; else o.versions.push(v);
   // Future occurrences not yet funded or paid follow the new terms.
   for (const occ of ws.occurrences) if (occ.obligationId === id && occ.nominal >= from && !settled(occ) && !occ.settlements?.length && !reservedFor(ws, occ.id)) { ws.occurrences.splice(ws.occurrences.indexOf(occ), 1); }
   audit(ws, 'obligation.revise', id);
   return v;
+}
+// Who and where: these describe the commitment itself, so they change at once (past payments keep their own records).
+export function updateObligationDetails(ws, id, changes) {
+  const o = byId(ws.obligations, id); req(o, 'Commitment not found.');
+  const allowed = ['name', 'payee', 'categoryId', 'recipientId', 'beneficiaryId', 'fundingAccountId', 'payToAccountId', 'notes'];
+  for (const k of allowed) if (changes[k] !== undefined) o[k] = changes[k] === '' ? null : changes[k];
+  req(o.name?.trim(), 'Name this commitment.'); o.name = o.name.trim();
+  for (const k of ['recipientId', 'beneficiaryId']) if (o[k]) req(byId(ws.people, o[k]), 'Choose someone from People.');
+  for (const k of ['fundingAccountId', 'payToAccountId']) if (o[k]) account(ws, o[k]);
+  audit(ws, 'obligation.details', id, Object.keys(changes).filter(k => allowed.includes(k)).join(', '));
+  return o;
+}
+// Instalments and contracts with an end date: once it has passed, ask before treating the commitment as finished.
+export function maturityReviews(ws, onDate = today(ws.settings.timeZone)) {
+  return ws.obligations.filter(o => o.status === 'active' && o.kind !== 'card' && currentVersion(o).endDate && currentVersion(o).endDate < onDate).map(o => {
+    const open = ws.occurrences.filter(x => x.obligationId === o.id && x.status !== 'cancelled' && x.amountMinor != null && settledAmount(x) < x.amountMinor);
+    return {obligationId: o.id, name: o.name, endDate: currentVersion(o).endDate, unpaidMinor: sum(open.map(x => x.amountMinor - settledAmount(x))), unpaidCount: open.length};
+  });
+}
+export function confirmMatured(ws, id, {acceptUnpaid = false} = {}) {
+  const r = maturityReviews(ws, '9999-12-31').find(x => x.obligationId === id); req(r, 'This commitment has no end date to confirm.');
+  req(!r.unpaidMinor || acceptUnpaid, `${formatMoney(r.unpaidMinor, ws.settings.currency)} is still unpaid on ${r.name}. Pay it, skip it, or confirm it was settled another way.`);
+  setObligationStatus(ws, id, 'retired'); audit(ws, 'obligation.matured', id, r.unpaidMinor ? 'unpaid confirmed settled elsewhere' : '');
 }
 export function setObligationStatus(ws, id, status) { const o = byId(ws.obligations, id); req(['active', 'suspended', 'retired'].includes(status), 'Unknown status.'); o.status = status; audit(ws, 'obligation.' + status, id); }
 export const currentVersion = o => o.versions.at(-1);
@@ -393,7 +443,9 @@ export function ensureOccurrences(ws, until) {
   for (const o of ws.obligations) {
     if (o.status !== 'active' || o.kind === 'card') continue;
     o.versions.forEach((v, i) => {
-      const next = o.versions[i + 1], end = [until, next ? addDays(next.from, -1) : null, v.endDate].filter(Boolean).sort()[0];
+      // A bill funded over several paydays must exist before its first payday arrives.
+      const lead = v.funding?.mode === 'split' ? 31 * (v.funding.parts + 1) : 0;
+      const next = o.versions[i + 1], end = [lead ? addDays(until, lead) : until, next ? addDays(next.from, -1) : null, v.endDate].filter(Boolean).sort()[0];
       for (const {nominal, due} of scheduleDates(v.schedule, v.from, end, ws.settings.holidays)) {
         const key = o.id + ':' + (v.schedule.freq === 'budget' ? monthKey(nominal) : nominal);
         if (ws.occurrences.some(x => x.key === key)) continue;
@@ -433,19 +485,69 @@ export function unresolvedObligations(ws, until) {
 // ---------- plans (pay cycles) ----------
 const activeRevision = cycle => cycle.revisions.filter(r => r.status !== 'superseded' && r.status !== 'draft').at(-1) || null;
 export const latestRevision = cycle => cycle.revisions.at(-1);
-// Money set aside for this bill by approved plans and not yet paid out.
-export function reservedFor(ws, occurrenceId, {exceptCycle = null} = {}) {
-  let v = 0;
-  for (const c of ws.cycles) if (c.id !== exceptCycle && c.status !== 'closed') {
-    const r = activeRevision(c); if (!r) continue;
-    for (const a of r.allocations) if (a.occurrenceId === occurrenceId) v += a.amountMinor - (a.executedMinor || 0);
-  }
-  return v;
+// ---------- money set aside (reservations) ----------
+// A reservation is the unpaid part of an approved plan line. It lasts until it is paid, released,
+// or its bill no longer needs money; closing a plan carries unpaid bill lines forward by default.
+export function openReserved(ws, a) {
+  const left = a.amountMinor - (a.executedMinor || 0) - (a.releasedMinor || 0);
+  if (left <= 0) return 0;
+  if (a.occurrenceId) { const occ = byId(ws.occurrences, a.occurrenceId); if (!occ || settled(occ)) return 0; }
+  return left;
 }
-export function reservedTotal(ws, {exceptCycle = null} = {}) {
-  let v = 0;
-  for (const c of ws.cycles) if (c.id !== exceptCycle && c.status !== 'closed') { const r = activeRevision(c); if (r) for (const a of r.allocations) v += Math.max(0, a.amountMinor - (a.executedMinor || 0)); }
-  return v;
+// Every plan line that can still hold money: lines of open plans, and carried lines of closed plans.
+export function reservations(ws, {exceptCycle = null} = {}) {
+  const out = [];
+  for (const c of ws.cycles) if (c.id !== exceptCycle) {
+    const r = activeRevision(c); if (!r) continue;
+    for (const a of r.allocations) if ((c.status !== 'closed' || a.carried) && openReserved(ws, a) > 0) out.push({cycle: c, allocation: a, amountMinor: openReserved(ws, a)});
+  }
+  return out;
+}
+export function reservedFor(ws, occurrenceId, opts = {}) { return sum(reservations(ws, opts).filter(x => x.allocation.occurrenceId === occurrenceId).map(x => x.amountMinor)); }
+export function reservedTotal(ws, opts = {}) { return sum(reservations(ws, opts).map(x => x.amountMinor)); }
+export function releaseReservation(ws, cycleId, allocationId) {
+  const c = byId(ws.cycles, cycleId), a = c && activeRevision(c)?.allocations.find(x => x.id === allocationId); req(a, 'Set-aside line not found.');
+  const left = openReserved(ws, a); req(left > 0, 'Nothing is set aside on this line.');
+  a.releasedMinor = (a.releasedMinor || 0) + left; a.carried = false;
+  audit(ws, 'plan.release', c.id, a.name + ' ' + left); return left;
+}
+// Paying a bill uses the money set aside for it, wherever it was set aside: the given line first,
+// then open plans, then lines carried from closed plans. Returns the links so a reversal can undo them.
+function drawReservations(ws, occurrenceId, amountMinor, first = null) {
+  let left = amountMinor; const links = [];
+  const list = reservations(ws).filter(x => x.allocation.occurrenceId === occurrenceId)
+    .sort((x, y) => Number(y.allocation === first) - Number(x.allocation === first) || Number(x.cycle.status === 'closed') - Number(y.cycle.status === 'closed') || x.cycle.start.localeCompare(y.cycle.start));
+  for (const {cycle, allocation} of list) {
+    const take = Math.min(left, openReserved(ws, allocation)); if (take <= 0) continue;
+    allocation.executedMinor = (allocation.executedMinor || 0) + take; allocation.locked = true; left -= take;
+    links.push({cycleId: cycle.id, allocationId: allocation.id, amountMinor: take});
+    const rev = activeRevision(cycle); rev.status = rev.allocations.every(x => (x.executedMinor || 0) + (x.releasedMinor || 0) >= x.amountMinor) ? 'paid' : 'partly paid';
+  }
+  return links;
+}
+
+// Paydays known from your income schedules, used to spread a bill over several paydays.
+export function paydays(ws, until) {
+  ensureIncome(ws, until);
+  return [...new Set(ws.incomeOccurrences.map(o => o.date))].filter(d => d <= until).sort();
+}
+// How much of a bill should be set aside on each payday. Integer amounts; any remainder goes to the last payday.
+export function fundingSlots(ws, occ) {
+  const ob = byId(ws.obligations, occ.obligationId), v = ob && (byId(ob.versions, occ.versionId) || currentVersion(ob)), f = v?.funding;
+  if (occ.amountMinor == null) return [];
+  if (!f || f.mode !== 'split' || occ.periodStart) return [{date: null, amountMinor: occ.amountMinor}];
+  const days = paydays(ws, occ.dueDate).slice(-f.parts);
+  if (!days.length) return [{date: null, amountMinor: occ.amountMinor}];
+  const shares = f.shares?.length === days.length ? f.shares : days.map(() => Math.floor(10000 / days.length));
+  const amounts = shares.map(bp => Math.floor(occ.amountMinor * bp / 10000));
+  amounts[amounts.length - 1] += occ.amountMinor - sum(amounts);
+  return days.map((date, i) => ({date, amountMinor: amounts[i], part: i + 1, of: days.length}));
+}
+// What should be set aside for a bill by the end of this plan (cumulative, so a missed payday catches up).
+function targetBy(ws, occ, c) {
+  if (occ.periodStart) return occ.periodStart <= c.end && occ.dueDate >= c.start ? occ.amountMinor : 0;
+  if (occ.dueDate <= c.end) return occ.amountMinor;
+  return sum(fundingSlots(ws, occ).filter(x => x.date && x.date <= c.end).map(x => x.amountMinor));
 }
 export function liquidCash(ws, {asOf, currency = ws.settings.currency} = {}) {
   let v = 0, incomplete = [];
@@ -475,18 +577,22 @@ export function generatePlan(ws, cycleId, {mode = 'actual', extras = [], asOf} =
   const otherReserved = reservedTotal(ws, {exceptCycle: c.id});
   const lockedOpen = sum(locked.map(a => a.amountMinor - (a.executedMinor || 0)));
   const resources = cash.amountMinor + sum(expected.map(o => o.expectedMinor)) - otherReserved;
-  // Step 3–4: what is due (including overdue) and what still needs money.
-  const lines = [];
+  // Step 3–4: what is due (including overdue) or due to be funded from this pay, and what still needs money.
+  const lines = [], carried = [];
   for (const occ of ws.occurrences) {
     if (occ.status === 'cancelled' || occ.amountMinor == null) continue;
     const ob = byId(ws.obligations, occ.obligationId); if (!ob || ob.status === 'retired') continue;
-    const inCycle = occ.periodStart ? occ.periodStart <= c.end && occ.dueDate >= c.start : occ.dueDate <= c.end;
-    if (!inCycle) continue;
+    const target = targetBy(ws, occ, c);
+    if (!target) continue;
+    const earlier = reservedFor(ws, occ.id, {exceptCycle: c.id});
     const already = sum(locked.filter(a => a.occurrenceId === occ.id).map(a => a.amountMinor));
-    const remaining = Math.max(0, occ.amountMinor - settledAmount(occ) - reservedFor(ws, occ.id, {exceptCycle: c.id}) - already + sum(locked.filter(a => a.occurrenceId === occ.id).map(a => a.executedMinor || 0)));
+    const remaining = Math.max(0, target - settledAmount(occ) - earlier - already + sum(locked.filter(a => a.occurrenceId === occ.id).map(a => a.executedMinor || 0)));
+    if (earlier) carried.push({occurrenceId: occ.id, name: ob.name, dueDate: occ.dueDate, amountMinor: earlier});
     if (!remaining) continue;
     const v = byId(ob.versions, occ.versionId) || currentVersion(ob);
-    lines.push({occ, ob, remaining, priority: PRIORITY[v.priority] ?? 1, locked: !!v.locked, overdue: !occ.periodStart && occ.dueDate < c.start});
+    const slot = occ.dueDate > c.end ? fundingSlots(ws, occ).filter(x => x.date && x.date <= c.end).at(-1) : null;
+    lines.push({occ, ob, remaining, priority: PRIORITY[v.priority] ?? 1, locked: !!v.locked, overdue: !occ.periodStart && occ.dueDate < c.start, earlier,
+      note: slot ? `Part ${slot.part} of ${slot.of} toward ${formatMoney(occ.amountMinor, occ.currency)} due ${occ.dueDate}` : ''});
   }
   for (const x of extras) { req(x.name && isInt(x.amountMinor) && x.amountMinor > 0, 'Each extra needs a name and an amount.'); lines.push({extra: x, remaining: x.amountMinor, priority: PRIORITY[x.priority || 'normal'], locked: false, overdue: false}); }
   // Step 5: overdue first, then essentials and locked items, then by due date; stable tie-break by id.
@@ -495,19 +601,21 @@ export function generatePlan(ws, cycleId, {mode = 'actual', extras = [], asOf} =
   const allocations = locked.map(a => ({...a}));
   const unfunded = [];
   for (const line of lines) {
-    const give = Math.max(0, Math.min(line.remaining, free));
+    // Must-pay-in-full items are never part-funded: all of it, or none of it and a visible gap.
+    const give = line.locked && free < line.remaining ? 0 : Math.max(0, Math.min(line.remaining, free));
     const ob = line.ob, occ = line.occ;
     allocations.push({id: uid(), occurrenceId: occ?.id || null, obligationId: ob?.id || null, name: ob?.name || line.extra.name, categoryId: ob?.categoryId || line.extra.categoryId || 'cat-other',
-      dueDate: occ?.dueDate || null, requiredMinor: line.remaining, amountMinor: give, sourceAccountId: ob?.fundingAccountId || null, recipientId: ob?.recipientId || null, payToAccountId: ob?.payToAccountId || null,
-      priority: Object.keys(PRIORITY)[line.priority], estimated: !!occ?.estimated, overdue: line.overdue, executedMinor: 0, locked: false, kind: occ ? 'bill' : 'extra'});
+      dueDate: occ?.dueDate || null, requiredMinor: line.remaining, amountMinor: give, sourceAccountId: ob?.fundingAccountId || null, recipientId: ob?.recipientId || null, beneficiaryId: ob?.beneficiaryId || null, payToAccountId: ob?.payToAccountId || null,
+      priority: Object.keys(PRIORITY)[line.priority], estimated: !!occ?.estimated, overdue: line.overdue, executedMinor: 0, locked: false, indivisible: !!line.locked, kind: occ ? 'bill' : 'extra', note: line.note || '', earlierMinor: line.earlier || 0});
     free -= give;
-    if (give < line.remaining) unfunded.push({name: ob?.name || line.extra.name, occurrenceId: occ?.id || null, missingMinor: line.remaining - give, reason: line.priority === 2 ? 'Optional item reduced' : 'Not enough money in this cycle'});
+    if (give < line.remaining) unfunded.push({name: ob?.name || line.extra.name, occurrenceId: occ?.id || null, missingMinor: line.remaining - give,
+      reason: line.locked ? 'Must be paid in full; not enough money, so nothing was set aside for it' : line.priority === 2 ? 'Optional item reduced' : 'Not enough money in this cycle'});
   }
   const required = sum(lines.map(l => l.remaining)) + lockedOpen;
   const rev = {no: (prev?.no || 0) + 1, status: 'draft', createdAt: new Date().toISOString(), engineVersion: ENGINE_VERSION, mode, asOf: day,
     inputs: {cashMinor: cash.amountMinor, incompleteCurrencies: cash.incomplete, expectedIncomeMinor: sum(expected.map(o => o.expectedMinor)), reservedElsewhereMinor: otherReserved},
     allocations, resourcesMinor: resources, requiredMinor: required, allocatedMinor: sum(allocations.map(a => a.amountMinor)), shortfallMinor: Math.max(0, required - Math.max(resources, 0)),
-    leftoverMinor: Math.max(0, free), unfunded, unresolved: unresolvedObligations(ws, c.end), packages: [], acknowledged: false};
+    leftoverMinor: Math.max(0, free), unfunded, unresolved: unresolvedObligations(ws, c.end), carried, packages: [], acknowledged: false};
   rev.packages = buildPackages(ws, rev);
   if (prev && prev.status === 'draft') c.revisions[c.revisions.length - 1] = rev; else c.revisions.push(rev);
   audit(ws, 'plan.generate', c.id, 'revision ' + rev.no);
@@ -537,9 +645,11 @@ export function roundPackage(ws, cycleId, key, transferMinor) {
 export function setAllocationAmount(ws, cycleId, allocationId, amountMinor) {
   const rev = latestRevision(byId(ws.cycles, cycleId)); req(rev.status === 'draft', 'Revise the plan to change it.');
   const a = byId(rev.allocations, allocationId); req(a && !a.executedMinor, 'Paid lines cannot change.'); req(isInt(amountMinor) && amountMinor >= 0, 'Enter an amount.');
+  req(a.kind !== 'bill' || amountMinor <= a.requiredMinor, `${a.name} needs ${formatMoney(a.requiredMinor, ws.settings.currency)} in this plan; it can't be given more. Add an extra item for anything beyond that.`);
   a.amountMinor = amountMinor;
   rev.allocatedMinor = sum(rev.allocations.map(x => x.amountMinor)); rev.leftoverMinor = Math.max(0, rev.resourcesMinor - rev.allocatedMinor);
-  rev.unfunded = rev.allocations.filter(x => x.amountMinor < (x.requiredMinor || 0)).map(x => ({name: x.name, occurrenceId: x.occurrenceId, missingMinor: x.requiredMinor - x.amountMinor, reason: 'Reduced in this plan'}));
+  rev.unfunded = rev.allocations.filter(x => x.amountMinor < (x.requiredMinor || 0)).map(x => ({name: x.name, occurrenceId: x.occurrenceId, missingMinor: x.requiredMinor - x.amountMinor, reason: x.indivisible && x.amountMinor ? 'Must be paid in full: part set aside as savings toward it, not enough to pay' : 'Reduced in this plan'}));
+  rev.shortfallMinor = Math.max(0, rev.requiredMinor - Math.max(rev.resourcesMinor, 0));
   rev.packages = buildPackages(ws, rev);
 }
 export function approvePlan(ws, cycleId, {acknowledge = false} = {}) {
@@ -553,37 +663,62 @@ export function approvePlan(ws, cycleId, {acknowledge = false} = {}) {
   return rev;
 }
 // Step 8: record what was actually paid. Executed amounts are locked in every later revision.
-export function executeAllocation(ws, cycleId, allocationId, {date, accountId, amountMinor} = {}) {
+// The amount is capped at what was set aside for the bill (this line plus earlier plans) and what the bill still needs;
+// paying more needs allowExtra.
+export function executeAllocation(ws, cycleId, allocationId, {date, accountId, amountMinor, allowExtra = false} = {}) {
   const c = byId(ws.cycles, cycleId), rev = activeRevision(c); req(rev, 'Approve the plan first.');
   const a = byId(rev.allocations, allocationId); req(a, 'Line not found.');
-  req(!(a.occurrenceId && byId(ws.occurrences, a.occurrenceId)?.periodStart), 'Budgets are used up by your spending in that category; record the purchases as expenses.');
-  const pay = amountMinor ?? (a.amountMinor - (a.executedMinor || 0)); req(isInt(pay) && pay > 0, 'Enter the amount paid.');
+  const occ = a.occurrenceId && byId(ws.occurrences, a.occurrenceId);
+  req(!occ?.periodStart, 'Budgets are used up by your spending in that category; record the purchases as expenses.');
+  const lineLeft = Math.max(0, a.amountMinor - (a.executedMinor || 0) - (a.releasedMinor || 0));
+  const setAside = occ ? Math.min(occ.amountMinor - settledAmount(occ), reservedFor(ws, occ.id)) : lineLeft;
+  const pay = amountMinor ?? setAside; req(isInt(pay) && pay > 0, 'Enter the amount paid.');
+  req(pay <= setAside || allowExtra, `Only ${formatMoney(setAside, ws.settings.currency)} is set aside for ${a.name}${occ && pay > occ.amountMinor - settledAmount(occ) ? ', and the bill needs ' + formatMoney(occ.amountMinor - settledAmount(occ), ws.settings.currency) : ''}. Confirm it as an extra payment to pay more.`);
   const from = accountId || a.sourceAccountId; req(from, 'Choose the account it was paid from.');
   const src = account(ws, from);
   req(isLiability(src) || balance(ws, from, {}) >= pay, 'Not enough money in ' + src.name + '. Choose another account or pay less.');
   const when = date || today(ws.settings.timeZone);
-  let j;
-  if (a.payToAccountId) j = recordTransfer(ws, {date: when, fromId: from, toId: a.payToAccountId, amountMinor: pay, memo: a.name});
-  else j = recordExpense(ws, {date: when, accountId: from, amountMinor: pay, categoryId: a.categoryId, memo: a.name, budget: !a.occurrenceId});
+  const j = a.payToAccountId ? recordTransfer(ws, {date: when, fromId: from, toId: a.payToAccountId, amountMinor: pay, memo: a.name})
+    : recordExpense(ws, {date: when, accountId: from, amountMinor: pay, categoryId: a.categoryId, memo: a.name, budget: !a.occurrenceId});
   j.settles = {cycleId, allocationId};
-  if (a.occurrenceId) byId(ws.occurrences, a.occurrenceId).settlements.push({journalId: j.id, amountMinor: pay, allocationId});
-  a.executedMinor = (a.executedMinor || 0) + pay; a.locked = true;
-  rev.status = rev.allocations.every(x => (x.executedMinor || 0) >= x.amountMinor) ? 'paid' : 'partly paid';
-  audit(ws, 'plan.execute', c.id, a.name);
+  if (occ) {
+    const links = drawReservations(ws, occ.id, pay, a);
+    occ.settlements.push({journalId: j.id, amountMinor: pay, allocationId, allocations: links});
+  } else {
+    a.executedMinor = (a.executedMinor || 0) + pay; a.locked = true;
+    rev.status = rev.allocations.every(x => (x.executedMinor || 0) + (x.releasedMinor || 0) >= x.amountMinor) ? 'paid' : 'partly paid';
+  }
+  audit(ws, 'plan.execute', c.id, a.name + (pay > setAside ? ' (extra payment)' : ''));
   return j;
 }
-// Pay a bill outside any plan (it still settles the bill once).
-export function payOccurrence(ws, occurrenceId, {date, accountId, amountMinor}) {
+// Pay a bill outside any plan. It settles the bill once and uses up any money set aside for it,
+// so the next plan neither counts it twice nor keeps money locked for a paid bill.
+export function payOccurrence(ws, occurrenceId, {date, accountId, amountMinor, allowExtra = false}) {
   const occ = byId(ws.occurrences, occurrenceId), ob = byId(ws.obligations, occ.obligationId);
+  req(isInt(amountMinor) && amountMinor > 0, 'Enter the amount paid.');
+  if (occ.amountMinor != null) req(amountMinor <= occ.amountMinor - settledAmount(occ) || allowExtra, `This bill needs ${formatMoney(occ.amountMinor - settledAmount(occ), ws.settings.currency)}. Confirm it as an extra payment to pay more.`);
   const src = account(ws, accountId); req(isLiability(src) || balance(ws, accountId) >= amountMinor, 'Not enough money in ' + src.name + '.');
   const j = ob.payToAccountId ? recordTransfer(ws, {date, fromId: accountId, toId: ob.payToAccountId, amountMinor, memo: ob.name}) : recordExpense(ws, {date, accountId, amountMinor, categoryId: ob.categoryId, memo: ob.name, budget: false});
-  occ.settlements.push({journalId: j.id, amountMinor});
+  const links = drawReservations(ws, occ.id, amountMinor);
+  occ.settlements.push({journalId: j.id, amountMinor, allocations: links});
+  audit(ws, 'occurrence.pay', occ.id, ob.name);
   return j;
 }
-export function closeCycle(ws, cycleId) {
-  const c = byId(ws.cycles, cycleId); c.status = 'closed'; c.closedAt = new Date().toISOString();
-  const rev = activeRevision(c), released = rev ? sum(rev.allocations.map(a => Math.max(0, a.amountMinor - (a.executedMinor || 0)))) : 0;
-  audit(ws, 'plan.close', c.id); return {releasedMinor: released};
+// Closing a plan keeps money set aside for bills that are still unpaid (carried to later plans),
+// unless you choose to release it. Extras, rounding and budgets for months that have ended are released.
+export function closeCycle(ws, cycleId, {release = [], on = today(ws.settings.timeZone)} = {}) {
+  const c = byId(ws.cycles, cycleId); req(c, 'Plan not found.'); req(c.status !== 'closed', 'This plan is already closed.');
+  const rev = activeRevision(c); let carriedMinor = 0, releasedMinor = 0; const carriedLines = [];
+  for (const a of rev?.allocations || []) {
+    const left = openReserved(ws, a); if (!left) continue;
+    const occ = a.occurrenceId && byId(ws.occurrences, a.occurrenceId);
+    const keep = occ && !release.includes(a.id) && !(occ.periodStart && occ.dueDate < on);
+    if (keep) { a.carried = true; carriedMinor += left; carriedLines.push({allocationId: a.id, name: a.name, amountMinor: left}); }
+    else { a.releasedMinor = (a.releasedMinor || 0) + left; releasedMinor += left; }
+  }
+  c.status = 'closed'; c.closedAt = new Date().toISOString();
+  audit(ws, 'plan.close', c.id, `carried ${carriedMinor}, released ${releasedMinor}`);
+  return {carriedMinor, releasedMinor, carried: carriedLines};
 }
 
 // ---------- statements and debt ----------
@@ -834,7 +969,7 @@ export function overview(ws, {on = today(ws.settings.timeZone), horizon = 30} = 
   const stale = ws.accounts.filter(a => !a.archived && (!a.reconciledAt || daysBetween(a.reconciledAt, on) > 31));
   const owed = ws.accounts.filter(a => isLiability(a) && !a.archived).map(a => ({account: a, owedMinor: balance(ws, a.id)}));
   return {on, cashMinor: cash.amountMinor, incomplete: cash.incomplete, reservedMinor: reserved, freeMinor: cash.amountMinor - reserved, upcoming, overdue: upcoming.filter(o => o.state.startsWith('overdue')),
-    nextIncome: nextIncome && {...nextIncome, name: byId(ws.incomeSources, nextIncome.sourceId)?.name}, stale, owed, hasAccounts: ws.accounts.some(a => !a.archived), unresolved: unresolvedObligations(ws, until)};
+    nextIncome: nextIncome && {...nextIncome, name: byId(ws.incomeSources, nextIncome.sourceId)?.name}, stale, owed, hasAccounts: ws.accounts.some(a => !a.archived), unresolved: unresolvedObligations(ws, until), maturity: maturityReviews(ws, on)};
 }
 export function markReconciled(ws, accountId, {statementMinor, date}) {
   const a = account(ws, accountId), b = balance(ws, accountId, {asOf: date});
