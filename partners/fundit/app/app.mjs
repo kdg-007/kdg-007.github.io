@@ -115,11 +115,17 @@ async function refreshSchedule() {
 // ---------- render ----------
 function render() {
   document.documentElement.dataset.hide = String(localStorage.getItem('fundit.hide') === 'true');
-  $('#hide').setAttribute('aria-pressed', document.documentElement.dataset.hide); $('#hide').textContent = document.documentElement.dataset.hide === 'true' ? 'Show amounts' : 'Hide amounts';
+  const hidden = document.documentElement.dataset.hide === 'true'; $('#hide').setAttribute('aria-pressed', String(hidden)); $('#hide').setAttribute('aria-label', hidden ? 'Show amounts' : 'Hide amounts');
+  $('#hide').innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>${hidden ? '<path d="M4 4l16 16"/>' : ''}</svg><span class="lbl">${hidden ? 'Show amounts' : 'Hide amounts'}</span>`;
   paintSync();
   const ws = W(), view = $('#view');
-  if (!ws) { $('#nav').innerHTML = ''; view.innerHTML = setupView(); return; }
+  if (!ws) { $('#nav').innerHTML = ''; $('#tabbar').innerHTML = ''; view.innerHTML = setupView(); return; }
   const ov = F.overview(structuredClone(ws), {on: today()});
+  const tab = (id, label, icon) => `<a href="#${id}" ${route.section === id ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></a>`;
+  $('#tabbar').innerHTML = tab('home', 'Home', '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>') + tab('plan', 'Pay plans', '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>')
+    + `<button type="button" class="tab-add" data-act="quick-add" aria-label="Quick add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>`
+    + tab('bills', `Bills${ov.overdue.length ? ` <b class="dot">${ov.overdue.length}</b>` : ''}`, '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>')
+    + `<button type="button" data-act="more-sections" ${['home', 'plan', 'bills'].includes(route.section) ? '' : 'aria-current="page"'}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>More</span></button>`;
   $('#nav').innerHTML = SECTIONS.map(([id, label]) => `<a href="#${id}" ${route.section === id ? 'aria-current="page"' : ''}>${esc(label)}${id === 'bills' && ov.overdue.length ? `<span class="count">${ov.overdue.length}</span>` : ''}</a>`).join('');
   try { view.innerHTML = ({home: homeView, plan: planView, budgets: budgetsView, bills: billsView, activity: activityView, accounts: accountsView, forecast: forecastView, debt: debtView, reports: reportsView, settings: settingsView})[route.section](ov); }
   catch (e) { console.error(e); view.innerHTML = `<div class="notice bad">This screen could not be shown: ${esc(e.message)}. Your data is unchanged.</div>`; }
@@ -138,7 +144,7 @@ function homeView(ov) {
   const guide = firstOpen < 0 ? '' : `<section class="card stack" aria-label="Getting started"><h2>Getting started</h2>${steps.map(([t, s, a, label, done], i) => `<div class="item"><span class="chip ${done ? '' : 'quiet'}">${done ? 'Done' : i + 1}</span><div class="main"><div class="title">${t}</div><div class="sub">${s}</div></div>${done ? '' : `<button class="btn sm${i === firstOpen ? ' primary' : ''}" data-act="${a}">${label}</button>`}</div>`).join('')}</section>`;
   if (!ov.hasAccounts) return `<h1>Welcome to FundIt</h1><p class="muted">Four steps get you to your first pay plan. Balances appear once you add an account.</p>${guide}`;
   const next = ov.nextIncome;
-  return `<div class="row between"><h1>Today</h1><div class="row"><button class="btn primary" data-act="add-entry" data-kind="expense">Add expense</button><button class="btn" data-act="add-entry" data-kind="income">Add income</button><button class="btn" data-act="add-entry" data-kind="transfer">Transfer</button></div></div>
+  return `<div class="row between"><h1>Today</h1><div class="row home-actions"><button class="btn primary" data-act="add-entry" data-kind="expense">Add expense</button><button class="btn" data-act="add-entry" data-kind="income">Add income</button><button class="btn" data-act="add-entry" data-kind="transfer">Transfer</button></div></div>
   ${dashboard(ov)}
   ${guide ? '<div style="height:14px"></div>' + guide : ''}
   ${ov.overdue.length ? `<div class="notice bad" style="margin-top:14px"><strong>${ov.overdue.length} overdue:</strong> ${ov.overdue.map(o => esc(o.name)).join(', ')}.</div>` : ''}
@@ -472,6 +478,57 @@ function activityView() {
   ${list.length ? `<div class="card list">${list.map(j => { const amt = amountOf(j), neutral = ['transfer', 'card-payment', 'loan-payment', 'loan-draw', 'reimburse'].includes(j.type);
     return `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${acctName(j) ? ' · ' + esc(acctName(j)) : ''}${j.categoryId && !neutral ? ' · ' + catName(j.categoryId) : ''}</div></div>${j.reversedBy ? chip('reversed', 'quiet') : ''}<div class="num">${neutral ? money(amt) : money(amt, {sign: true})}</div>${j.reversedBy || j.reversalOf ? '' : `<button class="btn sm" data-act="reverse" data-id="${j.id}" aria-label="Reverse ${esc(j.memo)}">Reverse</button>`}</div>`; }).join('')}</div>`
     : `<div class="card empty"><h2>No entries ${q ? 'match' : 'yet'}</h2><p>Add expenses as they happen, or import a CSV from your bank.</p></div>`}`;
+}
+// Quick add: the phone-first way to record spending. Amount first (number pad), then one tap each for category and account.
+// Categories and accounts you use most come first; the last account used is preselected. Other entry types use the full form.
+function usage(ws, days = 120) {
+  const since = F.addDays(today(), -days), cats = {}, accts = {}, used = {};
+  for (const j of ws.journals) if (j.date >= since && !j.reversedBy && !j.reversalOf && j.type !== "opening") {
+    if (j.categoryId) { cats[j.categoryId] = (cats[j.categoryId] || 0) + 1; used[j.categoryId] = true; }
+    if (j.accountId) accts[j.accountId] = (accts[j.accountId] || 0) + 1;
+  }
+  for (const o of ws.obligations) if (o.status === 'active' && o.categoryId) cats[o.categoryId] = (cats[o.categoryId] || 0) + .5;
+  return {cats, accts, used};
+}
+function quickAddSheet(kind = 'expense') {
+  const ws = W();
+  if (!ws.accounts.some(a => !a.archived)) { toast('Add an account first.'); return accountSheet(); }
+  const u = usage(ws), byUse = (list, counts) => [...list].sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0));
+  const remembered = (() => { try { return localStorage.getItem('fundit.lastAccount'); } catch { return null; } })();
+  const accts = k => byUse(ws.accounts.filter(a => !a.archived && (k === 'expense' ? a.type !== 'loan' && a.type !== 'asset' : k === 'income' ? !F.isLiability(a) && a.type !== 'asset' : a.type !== 'asset')), u.accts);
+  const pickAcct = list => (list.find(a => a.id === remembered) || list[0])?.id;
+  const cats = k => byUse(ws.categories.filter(c => c.kind === k && !c.archived), u.cats);
+  const chips = (name, items, selected, more = 0) => `<div class="qa-chips" role="radiogroup">${items.map((x, i) => `<label class="qa-chip${more && i >= more ? ' extra' : ''}"><input type="radio" name="${name}" value="${x.id}" ${x.id === selected ? 'checked' : ''}><span>${esc(x.name)}</span></label>`).join('')}${more && items.length > more ? `<button type="button" class="qa-chip more" data-more>More…</button>` : ''}</div>`;
+  const yesterday = F.addDays(today(), -1);
+  const f = sheet({title: 'Quick add', submit: 'Add', body: `
+    <div class="qa-kinds" role="radiogroup" aria-label="Kind of entry">${[['expense', 'Spent'], ['income', 'Received'], ['transfer', 'Moved']].map(([k, l]) => `<label><input type="radio" name="kind" value="${k}" ${k === kind ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+    <label class="qa-amount"><span class="cur" aria-hidden="true">${esc(F.formatMoney(0, cur()).replace(/[\d.,\s]/g, ''))}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" required></label>
+    <div data-for="expense"><div class="qa-label">Category</div>${chips('categoryId', cats('expense'), cats('expense').find(c => u.used[c.id])?.id, 8)}</div>
+    <div data-for="income"><div class="qa-label">Category</div>${chips('incomeCategoryId', cats('income'), cats('income').find(c => u.used[c.id])?.id || cats('income')[0]?.id)}</div>
+    <div data-for="expense"><div class="qa-label">Paid from</div>${chips('accountId', accts('expense'), pickAcct(accts('expense')))}</div>
+    <div data-for="income"><div class="qa-label">Into</div>${chips('incomeAccountId', accts('income'), pickAcct(accts('income')))}</div>
+    <div data-for="transfer"><div class="qa-label">From</div>${chips('fromId', accts('transfer'), pickAcct(accts('transfer')))}<div class="qa-label">To</div>${chips('toId', accts('transfer'), accts('transfer').find(a => a.id !== pickAcct(accts('transfer')))?.id)}</div>
+    <input name="memo" class="qa-memo" placeholder="Note (optional)" autocomplete="off">
+    <div class="qa-dates" role="radiogroup" aria-label="Date"><label><input type="radio" name="when" value="${today()}" checked><span>Today</span></label><label><input type="radio" name="when" value="${yesterday}"><span>Yesterday</span></label><label class="qa-other"><input type="radio" name="when" value="other"><span>Other day</span></label>${dateInput('date', today(), 'hidden aria-label="Date"')}</div>
+    <button type="button" class="linklike small" data-full>Card payment, loan, refund, someone paid for me…</button>`,
+    async onSubmit(f) {
+      const k = f.elements.kind.value, date = f.elements.when.value === 'other' ? val(f, 'date') : f.elements.when.value, amountMinor = readMoney(f, 'amount'), memo = val(f, 'memo');
+      const pick = n => f.querySelector(`input[name="${n}"]:checked`)?.value;
+      let label = '';
+      await act(d => {
+        if (k === 'expense') { const c = pick('categoryId'), a = pick('accountId'); if (!c) throw Error('Tap a category.'); if (!a) throw Error('Choose the account you paid from.'); F.recordExpense(d, {date, accountId: a, amountMinor, categoryId: c, memo: memo || F.byId(d.categories, c)?.name || 'Expense'}); label = F.byId(d.categories, c)?.name; try { localStorage.setItem('fundit.lastAccount', a); } catch {} }
+        else if (k === 'income') { const a = pick('incomeAccountId'); F.recordIncome(d, {date, accountId: a, amountMinor, categoryId: pick('incomeCategoryId'), memo: memo || 'Income'}); label = 'income'; }
+        else { const from = pick('fromId'), to = pick('toId'); if (!from || !to || from === to) throw Error('Choose two different accounts.'); F.recordTransfer(d, {date, fromId: from, toId: to, amountMinor, memo: memo || 'Transfer'}); label = 'moved'; }
+      });
+      toast(`Added ${plain(amountMinor)}${label ? ' · ' + label : ''}`);
+    }});
+  const sync = () => { const k = f.elements.kind.value; for (const el of f.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== k; f.querySelector('[data-submit]').textContent = {expense: 'Add expense', income: 'Add income', transfer: 'Move money'}[k]; };
+  for (const r of f.querySelectorAll('input[name="kind"]')) r.addEventListener('change', sync); sync();
+  for (const r of f.querySelectorAll('input[name="when"]')) r.addEventListener('change', () => { f.elements.date.hidden = f.elements.when.value !== 'other'; if (!f.elements.date.hidden) f.elements.date.focus(); });
+  f.addEventListener('change', () => { f.querySelector('[data-error]').hidden = true; });
+  for (const m of f.querySelectorAll('[data-more]')) m.onclick = () => { m.closest('.qa-chips').classList.add('open'); m.remove(); };
+  f.querySelector('[data-full]').onclick = () => { $('#sheet').close(); entrySheet(f.elements.kind.value === 'transfer' ? 'transfer' : f.elements.kind.value); };
+  setTimeout(() => f.elements.amount.focus(), 50);
 }
 function entrySheet(kind = 'expense') {
   const ws = W();
@@ -904,7 +961,9 @@ document.addEventListener('click', async ev => {
       case 'start': await store.start({currency: $('#setup-currency').value}); break;
       case 'add-account': accountSheet(); break;
       case 'add-person': sheet({title: 'Add a person', body: field('Name', '<input name="name" required>'), onSubmit: async f => { await act(d => F.addPerson(d, {name: val(f, 'name')}), 'Added.'); }}); break;
-      case 'add-entry': entrySheet(b.dataset.kind); break;
+      case 'add-entry': quickAddSheet(b.dataset.kind === 'transfer' ? 'transfer' : b.dataset.kind); break;
+      case 'quick-add': quickAddSheet(); break;
+      case 'more-sections': sheet({title: 'FundIt', submit: '', body: `<nav class="more-list">${SECTIONS.map(([id, label]) => `<a href="#${id}" onclick="this.closest('dialog').close()">${esc(label)}</a>`).join('')}</nav>`}); break;
       case 'import': importSheet(); break;
       case 'import-profile': profileImportSheet(); break;
       case 'stop-income': if (confirm('Stop expecting this income? Pay already received stays in your records; future expected pay is removed.')) await act(d => F.stopIncomeSource(d, id), 'Income stopped.'); break;
@@ -1053,7 +1112,11 @@ document.addEventListener('input', ev => {
   }
 });
 $('#hide').addEventListener('click', () => { localStorage.setItem('fundit.hide', String(localStorage.getItem('fundit.hide') !== 'true')); render(); });
-window.addEventListener('hashchange', () => { route = parseRoute(); render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#add') { history.replaceState(null, '', '#home'); route = parseRoute(); render(); quickAddSheet(); return; }
+  if ($('#sheet').open && $('#sheet-form .more-list')) $('#sheet').close();
+  route = parseRoute(); render(); window.scrollTo(0, 0);
+});
 window.addEventListener('online', () => { syncText = 'Saved on this device'; paintSync(); });
 
 window.addEventListener('online', () => updateRates());

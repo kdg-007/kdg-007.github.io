@@ -217,6 +217,8 @@ jobs:
         run: node partners/design/fundit.browser.mjs
       - name: FundIt start over, then import a workbook again
         run: node partners/design/fundit-start-over.browser.mjs
+      - name: FundIt on an iPhone-sized screen (tab bar, quick add)
+        run: node partners/design/fundit-phone.browser.mjs
       - name: LiveIt calendar files (.ics) read and write
         run: TZ=Asia/Manila node --test partners/liveit/tests/calendar-ics.test.mjs
       - name: LiveIt shows and edits connected Outlook and Google calendars, imports and exports calendar files

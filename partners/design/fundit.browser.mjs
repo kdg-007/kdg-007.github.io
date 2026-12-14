@@ -92,7 +92,8 @@ async function check(browser,name){
   assert.match(await main(),/Free to spend\s*₱0\s*Cash ₱25,000 · set aside ₱25,000/);
   await shot('home');
   // A card purchase and its repayment count once in reports
-  await app.getByRole('button',{name:'Add expense'}).click();await fill('amount','1000');await fill('memo','Shoes');await pick('accountId','Visa · Credit card');await save();
+  const quick=async(amount,memo,acct,cat)=>{await app.getByRole('button',{name:'Add expense'}).click();await sheet.getByRole('heading',{name:'Quick add'}).waitFor();await fill('amount',amount);await fill('memo',memo);await sheet.locator('input[name="accountId"]+span',{hasText:new RegExp('^'+acct+'$')}).click();await sheet.locator('input[name="categoryId"]+span',{hasText:new RegExp('^'+cat+'$')}).click();await save();};
+  await quick('1000','Shoes','Visa','Food');
   await app.locator('#nav a[href="#reports"]').click();await app.getByRole('heading',{name:'Spending by category'}).waitFor();await app.getByText('₱16,000.00').first().waitFor();assert.match(await main(),/Spending\s*₱16,000\.00/);assert.match(await main(),/Food\s*₱1,000\.00/);
   // Statement arithmetic is checked before saving
   await app.locator('#nav a[href="#debt"]').click();await app.getByRole('button',{name:'Add a statement'}).click();
@@ -107,8 +108,7 @@ async function check(browser,name){
   await app.locator('[data-budget="cat-food"]').fill('6000');await app.getByRole('button',{name:'Save budgets'}).click();
   const foodRow=app.locator('tbody tr',{hasText:'Food'}).first();
   await foodRow.getByText('₱5,000.00').waitFor();assert.match(await foodRow.textContent(),/₱1,000\.00/);
-  await app.locator('#nav a[href="#home"]').click();await app.getByRole('button',{name:'Add expense'}).click();
-  await fill('amount','5500');await fill('memo','Groceries');await pick('accountId','Payroll · Savings account');await pick('categoryId','Food');await save();
+  await app.locator('#nav a[href="#home"]').click();await quick('5500','Groceries','Payroll','Food');
   await app.locator('#nav a[href="#budgets"]').click();await app.locator('tbody tr',{hasText:'Food'}).first().getByText('▲ over').waitFor();
   assert.match(await main(),/Over budget\s*₱500\.00/);
   // Bills list leaves budgets to the Budgets screen

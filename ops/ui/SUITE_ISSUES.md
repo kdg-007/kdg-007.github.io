@@ -314,3 +314,10 @@ From the FundIt developer recommendations v1.1 (accepted items; acceptance tests
 - Getting started moves below the dashboard once accounts exist.
 - Engine: paydayLoads, monthlyOverview().mains. Forecast fix: today's expected pay counts before today's bills (it warned "cash runs out" on payday).
 - Revised the same day (owner feedback): one-screen Home on iPad landscape. Four tiles at the top (free to spend, next payday and what is left after its bills, left each month, net worth). Below them: **Where your pay goes** (donut of the six largest categories plus "everything else" and "left over", with what is left in the middle), **Paydays** (green is covered, gold is left, red is short), **Cash, next 60 days**, **Due soon** (14 days), **Budgets** rings (or what is owed on cards and loans). Colours come from FundIt's own green-and-gold family: forest, slate, terracotta, teal, gold, plum. They pass the colour-blind check in light and dark when slices have gaps and labels. Net worth and income-and-spending history moved to Reports. Portrait and phone sizes stack the same cards.
+
+## 2026-12-15 · FundIt on iPhone: tab bar and quick add (KI-073)
+
+- Phone layout (up to 700 px wide): the sidebar becomes a bottom tab bar: Home, Pay plans, a large **+** in thumb reach, Bills, More (all other sections). The header keeps the name, a sync dot and an eye icon for Hide amounts. Forms rise from the bottom with a full-width button.
+- **Quick add** replaces the long entry form behind Add expense / Add income / Transfer and the + button. The amount comes first, on the number pad. Then one tap each for category and account (most used first; the last account is preselected; a category is preselected only once you have used one), an optional note, and Today / Yesterday / Other day. Spent, Received and Moved are tabs at the top. The full form (card or loan payment, refund, someone paid for me) is one tap away.
+- `#add` opens quick add directly, for a Home Screen shortcut.
+- Tests: new partners/design/fundit-phone.browser.mjs (iPhone-sized; Chromium locally, WebKit in CI); the FundIt test now adds its expenses through quick add.

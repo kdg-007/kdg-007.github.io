@@ -35,14 +35,15 @@ const day=n=>{const t=new Date(manilaToday()+'T00:00:00Z');t.setUTCDate(t.getUTC
 // IMPORT_WORKBOOK=<path> also imports that workbook and prints what it produced (nothing asserted about its contents).
 const sample=new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname, extra=process.env.IMPORT_WORKBOOK;
 async function check(browser,name){
- const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true,colorScheme:process.env.DARK?'dark':'light'});
+ const phone=!!process.env.PHONE;
+ const context=await browser.newContext({viewport:phone?{width:393,height:852}:{width:1180,height:860},...(phone?{isMobile:true,hasTouch:true,deviceScaleFactor:2}:{}),ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true,colorScheme:process.env.DARK?'dark':'light'});
  try{
   await context.route('https://api.frankfurter.dev/**',route=>route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:'[]'}));
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.goto(origin+'/partners/connected/?connected-app=fundit',{waitUntil:'domcontentloaded'});
   const app=page.frameLocator('iframe[title="FundIt money workspace"]'),frame=page.frame({url:/\/partners\/fundit\/app\//});
   const sheet=app.locator('#sheet-form'),shot=async n=>{if(process.env.SHOTS)await page.screenshot({path:`/tmp/sk/startover-${n}.png`});};
-  const nav=async(h,heading)=>{await app.locator(`#nav a[href="#${h}"]`).click();if(heading)await app.getByRole('heading',{name:heading,exact:true}).waitFor();else await page.waitForTimeout(400);};
+  const nav=async(h,heading)=>{const link=app.locator(`#nav a[href="#${h}"]`);if(await link.isVisible())await link.click();else await page.frames().find(f=>/\/partners\/fundit\/app\//.test(f.url())).evaluate(x=>{location.hash=x;},'#'+h);if(heading)await app.getByRole('heading',{name:heading,exact:true}).waitFor();else await page.waitForTimeout(400);};
   const ws=()=>page.frames().find(f=>/\/partners\/fundit\/app\//.test(f.url())).evaluate(()=>{const w=window.FundItTest.store.state;return w&&{id:w.id,revision:w.revision,accounts:w.accounts.length,people:w.people.length,obligations:w.obligations.length,incomes:w.incomeSources.length,journals:w.journals.length,cycles:w.cycles.length,currency:w.settings.currency};});
   const importFile=async path=>{
    await nav('settings','Settings');await app.getByRole('button',{name:'Import a FundIt workbook…'}).click();
@@ -98,7 +99,12 @@ async function check(browser,name){
    const r=await importFile(extra);
    console.log('WORKBOOK preview:',r.table,'problems:',r.problems.join(' | ')||'none');
    console.log('WORKBOOK imported:',JSON.stringify(await ws()));
-   await nav('home');if(process.env.SHOTS){await page.setViewportSize({width:+(process.env.VW||1180),height:+(process.env.VH||2400)});await page.waitForTimeout(500);await page.screenshot({path:'/tmp/sk/startover-workbook-home.png'});await page.setViewportSize({width:1180,height:860});}
+   await nav('home');if(process.env.SHOTS){await page.setViewportSize({width:+(process.env.VW||1180),height:+(process.env.VH||2400)});await page.waitForTimeout(500);await page.screenshot({path:'/tmp/sk/startover-workbook-home.png'});await page.setViewportSize(phone?{width:393,height:852}:{width:1180,height:860});}
+   if(phone){await page.screenshot({path:'/tmp/sk/phone-home.png'});await app.locator('main, #view').first().evaluate(()=>0);
+    await app.getByRole('button',{name:'Quick add'}).click();await sheet.waitFor();await page.waitForTimeout(400);await page.screenshot({path:'/tmp/sk/phone-expense.png'});
+    await sheet.locator('[name="amount"]').fill('250');await sheet.locator('.qa-chip',{hasText:'Food'}).first().click();await page.screenshot({path:'/tmp/sk/phone-expense2.png'});
+    await sheet.locator('[data-submit]').click();await app.locator('#toast',{hasText:'Added ₱250.00 · Food'}).waitFor();await page.screenshot({path:'/tmp/sk/phone-after.png'});
+    await app.getByRole('button',{name:'More'}).click();await page.waitForTimeout(300);await page.screenshot({path:'/tmp/sk/phone-more.png'});await sheet.getByRole('link',{name:'Settings'}).click();await page.waitForTimeout(300);}
    await nav('bills');await shot('workbook-bills');
    await nav('budgets');await shot('workbook-reports');
    await nav('plan','Pay plans');await app.getByRole('button',{name:'New pay plan'}).click();
