@@ -2,8 +2,9 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#f4f2ec,#0c1714);--paper:light-dark(#fffefb,#13221d);--ink:light-dark(#17201c,#e8f0ec);--muted:light-dark(#5b6963,#9fb3aa);
 --line:light-dark(#e1ddd2,#25392f);--green:light-dark(#1d4e3c,#1b5a44);--green-ink:#eaf5ef;--green-soft:light-dark(#dcece3,#173a2d);
---gold:light-dark(#a8691e,#e3a95a);--gold-soft:light-dark(#f8ead6,#3a2b17);--ok:light-dark(#2f7a55,#5cc58f);--warn:light-dark(#a86a00,#f0b445);--bad:light-dark(#b23a2c,#ff7b6b);--bad-soft:light-dark(#fbe3df,#3a1d19)}
+--gold:light-dark(#a8691e,#e3a95a);--s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--gold-soft:light-dark(#f8ead6,#3a2b17);--ok:light-dark(#2f7a55,#5cc58f);--warn:light-dark(#a86a00,#f0b445);--bad:light-dark(#b23a2c,#ff7b6b);--bad-soft:light-dark(#fbe3df,#3a1d19)}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif}
 h1,h2,h3{margin:0;letter-spacing:-.015em}h1{font-size:clamp(26px,3.6vw,36px);line-height:1.1}h2{font-size:20px}h3{font-size:16px}
@@ -13,7 +14,9 @@ button,input,select,textarea{font:inherit;font-size:16px;color:inherit}button{cu
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}.stack{display:grid;gap:12px}
 .top{background:var(--green);color:var(--green-ink);position:sticky;top:0;z-index:20}
 .top .bar{display:flex;align-items:center;gap:12px;min-height:56px;padding:env(safe-area-inset-top) max(16px,var(--connected-controls-width,0px)) 0 16px}
-.brand{font-weight:700;font-size:20px}.sync{border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;background:#ffffff22;max-width:44ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand{font-weight:700;font-size:20px}
+/* iPad windows draw their close/resize dots over the top-left corner; keep the name clear of them. */
+@media (pointer:coarse) and (min-width:700px){.brand{margin-left:64px}}.sync{border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;background:#ffffff22;max-width:44ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sync[data-state=ok]{background:#2f7a55}.sync[data-state=warn]{background:#a8691e}
 .eye{background:#ffffff22;border:0;color:inherit;border-radius:10px;min-height:36px;padding:0 12px;font-weight:600}
 .layout{display:grid;grid-template-columns:210px 1fr;min-height:calc(100dvh - 56px)}
@@ -52,3 +55,20 @@ dialog.sheet::backdrop{background:#0006}dialog.sheet form{padding:20px;display:g
 .empty{text-align:center;padding:30px 16px}.empty p{max-width:52ch;margin:8px auto 16px}
 .tabs-inline{display:flex;gap:6px;flex-wrap:wrap}.tabs-inline button{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:6px 14px;font-weight:600}.tabs-inline button[aria-pressed=true]{background:var(--green);border-color:var(--green);color:var(--green-ink)}
 [data-hide=true] .num.amt{filter:blur(7px)}
+
+/* Dashboard */
+.kpis{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.dash{display:grid;gap:14px;margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.dash h2{margin-bottom:8px}
+.bbars{display:grid;gap:12px}.bbar{display:grid;gap:4px}
+.btrack{height:10px;border-radius:5px;background:color-mix(in srgb,var(--line) 70%,transparent);overflow:hidden}
+.bfill{height:100%;border-radius:5px;background:var(--s1)}.bfill.near{background:var(--gold)}.bfill.over{background:var(--bad)}
+.overtext{color:var(--bad);font-weight:700}
+.legend{display:flex;gap:14px;margin:0 0 4px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.tip{position:fixed;left:0;top:0;z-index:60;pointer-events:none;background:var(--ink);color:var(--paper);font-size:13px;font-weight:600;padding:6px 10px;border-radius:8px;max-width:280px;box-shadow:0 6px 20px #0003}
+.tableview summary{cursor:pointer;color:var(--muted);margin-top:6px}.tableview table{margin-top:6px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.chart .hit{cursor:crosshair}
+[data-hide=true] .chart.amt,[data-hide=true] .bbar .amt,[data-hide=true] .tableview .amt{filter:blur(7px)}
+
+.kpis .stat .value{font-size:clamp(20px,2.3vw,26px);overflow-wrap:anywhere}

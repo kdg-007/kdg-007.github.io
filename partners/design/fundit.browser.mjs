@@ -33,6 +33,7 @@ const pad=n=>String(n).padStart(2,'0'),day=n=>{const t=new Date();t.setDate(t.ge
 async function check(browser,name){
  const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
  try{
+  await context.route('https://api.frankfurter.dev/**',route=>route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify([{date:'2026-12-11',base:'PHP',quote:'USD',rate:0.017167}])}));
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.goto(origin+'/partners/connected/?connected-app=fundit',{waitUntil:'domcontentloaded'});
   const app=page.frameLocator('iframe[title="FundIt money workspace"]');
@@ -42,14 +43,28 @@ async function check(browser,name){
   const sheet=app.locator('#sheet-form'),fill=async(n,v)=>sheet.locator(`[name="${n}"]`).fill(v),pick=async(n,label)=>sheet.locator(`[name="${n}"]`).selectOption({label});
   const shot=async n=>{if(process.env.SHOTS)await page.screenshot({path:`/tmp/sk/fundit-${n}.png`});};
   const save=async()=>{await sheet.locator('[data-submit]').click();await app.locator('#sheet[open]').waitFor({state:'detached'}).catch(()=>{});await page.waitForTimeout(150);};
-  // Accounts
-  await app.getByRole('button',{name:'Add account'}).click();await fill('name','Payroll');await fill('opening','40,000');await save();
-  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('button',{name:'Add an account'}).click();
-  await fill('name','Visa');await pick('type','Credit card');await fill('opening','0');await fill('limit','50000');await save();
-  assert.match(await app.locator('main').textContent(),/Payroll[\s\S]*40,000\.00/);
-  // Income and bills
-  await app.locator('#nav a[href="#home"]').click();await app.getByRole('button',{name:'Set up income'}).first().click();
-  await fill('name','Salary');await fill('amount','45000');await fill('anchor',day(10));await save();
+  // Income first, creating its account in the same form
+  await app.getByRole('button',{name:'Set up income'}).first().click();
+  assert.equal(await sheet.locator('[name="accountId"]').inputValue(),'__new');
+  await fill('name','Salary');await fill('n-name','Payroll');await fill('n-opening','40,000');await fill('amount','45000');await fill('anchor',day(10));await shot('income');await save();
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
+  assert.match(await app.locator('main').textContent(),/Payroll[\s\S]*Savings account[\s\S]*40,000\.00/);
+  // The account form asks the right question for each type
+  await app.getByRole('button',{name:'Add an account'}).click();
+  const label=cls=>sheet.locator('.'+cls+' > span').textContent();
+  assert.equal(await label('acct-balance'),'Balance today');assert.equal(await sheet.locator('.acct-limit').isVisible(),false);
+  await pick('type','Credit card');
+  await shot('credit');assert.equal(await label('acct-balance'),'Amount you owe on the card today');assert.equal(await sheet.locator('.acct-bank').isVisible(),false);assert.equal(await sheet.locator('.acct-limit').isVisible(),true);
+  await fill('name','Visa');await fill('opening','0');await fill('limit','50000');await save();
+  await app.getByRole('button',{name:'Add an account'}).click();await pick('type','Money owed to me');
+  assert.equal(await label('acct-balance'),'Amount owed to you today');assert.equal(await sheet.locator('.acct-digits').isVisible(),false);
+  await fill('name','Lent to friend');await fill('opening','2000');await save();
+  assert.match(await app.locator('main').textContent(),/Money owed to me[\s\S]*Lent to friend/);
+  // Exchange rates arrive by themselves for a foreign-currency account
+  await app.getByRole('button',{name:'Add an account'}).click();await fill('name','Dollar savings');await fill('opening','0');await fill('currency','USD');await save();
+  await app.locator('#nav a[href="#settings"]').click();
+  await app.getByText('1 USD = 58.251296 PHP').waitFor();await shot('rates');assert.match(await app.locator('main').textContent(),/Automatic/);
+  await app.locator('#nav a[href="#home"]').click();
   await app.locator('#nav a[href="#bills"]').click();
   const bill=async(name,amount,{freq='Monthly',anchor=day(3),priority,type}={})=>{await app.getByRole('button',{name:'Add a bill'}).first().click();await fill('name',name);if(type)await pick('amountType',type);if(amount)await fill('amount',amount);await pick('freq',freq);await fill('anchor',anchor);if(priority)await pick('priority',priority);await save();};
   await bill('Rent','15000',{priority:'Essential: fund first'});
@@ -85,6 +100,49 @@ async function check(browser,name){
   await fill('closingMinor','1000');await fill('minimumMinor','500');await save();await app.getByText('₱500.00').first().waitFor();
   await shot('debt');
   assert.match(await main(),/Minimum due\s*₱500\.00/);
+  // Budgets: spending in a budgeted category counts against it automatically
+  await app.locator('#nav a[href="#budgets"]').click();await app.getByRole('heading',{name:'Budgets'}).waitFor();
+  await app.locator('[data-budget="cat-food"]').fill('6000');await app.getByRole('button',{name:'Save budgets'}).click();
+  const foodRow=app.locator('tbody tr',{hasText:'Food'}).first();
+  await foodRow.getByText('₱5,000.00').waitFor();assert.match(await foodRow.textContent(),/₱1,000\.00/);
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('button',{name:'Add expense'}).click();
+  await fill('amount','5500');await fill('memo','Groceries');await pick('accountId','Payroll · Savings account');await pick('categoryId','Food');await save();
+  await app.locator('#nav a[href="#budgets"]').click();await app.locator('tbody tr',{hasText:'Food'}).first().getByText('▲ over').waitFor();
+  assert.match(await main(),/Over budget\s*₱500\.00/);
+  // Bills list leaves budgets to the Budgets screen
+  await app.locator('#nav a[href="#bills"]').click();assert.doesNotMatch(await main(),/Food budget/);
+  // Dashboard: net worth, budget bars, charts with hover values and a table view
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
+  assert.match(await main(),/Net worth\s*₱/);assert.match(await main(),/Food[\s\S]*▲ Over by[\s\S]*₱500\.00/);
+  assert.ok(await app.locator('svg[aria-label^="Income and spending"]').count());
+  const hit=app.locator('svg[aria-label^="Income and spending"] .hit').last();await hit.hover();
+  await app.locator('.tip',{hasText:/income ₱[\d,]+\.\d\d · spending ₱21,500\.00/}).waitFor();
+  // A condo under mortgage counts its value and its loan; updating the value is not income
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('button',{name:'Add an account'}).click();
+  await pick('type','Loan');await fill('name','Condo mortgage');await fill('opening','3000000');await save();
+  await app.getByRole('button',{name:'Add an account'}).click();await pick('type','Property, vehicle or other asset');
+  assert.equal(await sheet.locator('.acct-balance > span').textContent(),'Estimated value today');
+  await fill('name','Condo');await fill('opening','5000000');await pick('linkedLoanId','Condo mortgage');await save();
+  assert.match(await main(),/Condo[\s\S]*owe ₱3,000,000\.00 on Condo mortgage · your share ₱2,000,000\.00/);
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Condo$/})}).click();await app.getByRole('button',{name:'Update value'}).click();await fill('amount','5200000');await save();
+  assert.match(await main(),/your share ₱2,200,000\.00/);
+  // Documents: linked from KeepIt (simulated library), opened from FundIt, key terms typed in
+  const fr=()=>page.frames().find(f=>f.url().includes('/partners/fundit/app/'));
+  await fr().evaluate(()=>{window.__opened=[];window.fundItKeepItLinks={list:async()=>[{scope:'sha256:t',itemId:'i-1',kind:'file',title:'Mortgage contract',filename:'Mortgage contract.pdf'},{scope:'sha256:t',itemId:'i-2',kind:'note',title:'Condo notes',filename:''}],open:async r=>{window.__opened.push(r.itemId);},addFile:async(f,{title})=>({scope:'sha256:t',itemId:'i-new',kind:'file',title})};});
+  await app.getByRole('button',{name:'Attach from KeepIt'}).click();await sheet.locator('[name="q"]').fill('mortgage');
+  await sheet.locator('.item',{hasText:'Mortgage contract'}).getByRole('button',{name:'Link'}).click();
+  await app.locator('.item',{hasText:'Mortgage contract'}).getByRole('button',{name:'Open'}).click();
+  assert.deepEqual(await fr().evaluate(()=>window.__opened),['i-1']);
+  await app.getByRole('button',{name:'Edit key terms'}).click();
+  assert.equal(await sheet.locator('[name="dl-0"]').inputValue(),'Insurance renewal');
+  await fill('fl-0','Purchase price');await fill('fv-0','₱4,800,000');await fill('dd-0',day(20));await save();
+  assert.match(await main(),/Purchase price\s*₱4,800,000[\s\S]*Insurance renewal[\s\S]*in 20 days/);
+  await app.getByRole('heading',{name:'Documents and key terms'}).scrollIntoViewIfNeeded();await shot('docs');
+  const cal=await fr().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')).items);
+  assert.ok(cal.some(i=>i.title==='Insurance renewal: Condo'),'key dates go to the LiveIt calendar');
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
+  assert.match(await main(),/property and vehicles ₱5,200,000\.00/);
+  await shot('dashboard');
   // Hide amounts blurs figures
   await app.getByRole('button',{name:'Hide amounts'}).click();assert.equal(await app.locator('html').getAttribute('data-hide'),'true');
   // Everything survives a reload, and the KeepIt adapter captures one verifiable workspace
@@ -92,7 +150,7 @@ async function check(browser,name){
   const frame=()=>page.frames().find(f=>f.url().includes('/partners/fundit/app/'));
   await page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state);
   const cap=await frame().evaluate(()=>window.keepItAppFiles.capture());
-  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,2);
+  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,6);assert.equal(ws.settings.autoRates.USD.rate,'58.251296');
   assert.ok(ws.journals.every(j=>j.postings.reduce((a,p)=>a+p.d-p.c,0)===0),'every journal balances');
   const feed=await frame().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')));
   assert.ok(feed.items.some(i=>i.title==='Rent'));assert.ok(feed.items.every(i=>!('amountMinor' in i)),'no amounts leave FundIt for the calendar');

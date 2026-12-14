@@ -6,7 +6,8 @@ import '../liveit/thinkit/connected-w18e-c15396/keepit-reference.js?v=1';
 const {isItemId, normalize} = globalThis.LiveItKeepItReferences;
 const apps = Object.freeze({
   liveit: {name:'LiveIt', path:'/partners/liveit/thinkit/connected-w18e-c15396/index.html', property:'liveItKeepItLinks'},
-  travelit: {name:'TravelIt', path:'/partners/travelit/thinkit/afda98f5ced9406d0fe5/index.html', paths:['/partners/travelit/thinkit/afda98f5ced9406d0fe5/index.html','/partners/travelit/thinkit/afda98f5ced9406d0fe5/trips.html'], property:'travelItKeepItLinks'}
+  travelit: {name:'TravelIt', path:'/partners/travelit/thinkit/afda98f5ced9406d0fe5/index.html', paths:['/partners/travelit/thinkit/afda98f5ced9406d0fe5/index.html','/partners/travelit/thinkit/afda98f5ced9406d0fe5/trips.html'], property:'travelItKeepItLinks'},
+  fundit: {name:'FundIt', path:'/partners/fundit/app/index.html', property:'fundItKeepItLinks'}
 });
 const isVisible = item => item && !item.trashedAt && isItemId(item.id) &&
   !(item.source === CALENDAR_SOURCE &&

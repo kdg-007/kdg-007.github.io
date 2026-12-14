@@ -103,16 +103,41 @@ const audit = (ws, action, entityId, detail = '') => { ws.audit.push({at: new Da
 export const byId = (list, id) => list.find(x => x.id === id);
 export const account = (ws, id) => { const a = byId(ws.accounts, id); req(a, 'Account not found.'); return a; };
 export const isLiability = a => a.type === 'credit' || a.type === 'loan';
-export const isLiquid = a => ['cash', 'bank', 'wallet'].includes(a.type) && !a.archived;
+// Spendable money: cash, e-wallets and bank accounts other than time deposits.
+export const isLiquid = a => ['cash', 'bank', 'wallet'].includes(a.type) && a.subtype !== 'time-deposit' && !a.archived;
+export const ACCOUNT_TYPES = ['cash', 'bank', 'wallet', 'credit', 'loan', 'receivable', 'asset', 'custody'];
+export const ASSET_KINDS = {property: 'Property', vehicle: 'Vehicle', other: 'Other asset'};
+export const BANK_KINDS = {savings: 'Savings', current: 'Current', 'time-deposit': 'Time deposit'};
+// The rate used for a currency: your own rate wins, then the latest automatic rate.
+export function rateFor(ws, currency) {
+  if (currency === ws.settings.currency) return {rate: '1', source: 'same'};
+  const own = ws.settings.rates?.[currency]; if (own) return {rate: own, source: 'yours'};
+  const auto = ws.settings.autoRates?.[currency]; if (auto?.rate) return {rate: auto.rate, source: 'automatic', date: auto.date};
+  return null;
+}
+// Fold fetched rates in. Each is "how many of the main currency one unit is worth".
+export function setAutoRates(ws, rates, {date, source}) {
+  ws.settings.autoRates ||= {};
+  let changed = false;
+  for (const [cur, rate] of Object.entries(rates)) {
+    req(/^[A-Z]{3}$/.test(cur) && Number(rate) > 0, 'Bad exchange rate.');
+    const prev = ws.settings.autoRates[cur];
+    if (prev?.rate !== String(rate) || prev?.date !== date) { ws.settings.autoRates[cur] = {rate: String(rate), date, source, fetchedAt: new Date().toISOString()}; changed = true; }
+  }
+  return changed;
+}
 
 // ---------- accounts and people ----------
 export function addPerson(ws, {name, roles = []}) { req(name?.trim(), 'Enter a name.'); const p = {id: uid(), name: name.trim(), roles}; ws.people.push(p); return p; }
-export function addAccount(ws, {name, type = 'bank', currency = ws.settings.currency, openingMinor = 0, openingDate, ownerId = null, institution = '', masked = '', creditLimitMinor = null}) {
+export function addAccount(ws, {name, type = 'bank', subtype = null, linkedLoanId = null, currency = ws.settings.currency, openingMinor = 0, openingDate, ownerId = null, institution = '', masked = '', creditLimitMinor = null}) {
   req(name?.trim(), 'Enter an account name.');
-  req(['cash', 'bank', 'wallet', 'credit', 'loan', 'custody'].includes(type), 'Unknown account type.');
+  req(ACCOUNT_TYPES.includes(type), 'Unknown account type.');
+  req(type !== 'bank' || !subtype || BANK_KINDS[subtype], 'Unknown bank account kind.');
+  req(type !== 'asset' || !subtype || ASSET_KINDS[subtype], 'Unknown kind of asset.');
+  if (linkedLoanId) req(byId(ws.accounts, linkedLoanId)?.type === 'loan', 'Choose a loan account for the loan against it.');
   req(isInt(openingMinor), 'Enter a valid opening balance.');
   req(!/\d{12,}/.test(masked.replace(/\D/g, '').length > 4 ? masked : ''), 'Only keep the last four digits of an account or card number.');
-  const a = {id: uid(), name: name.trim(), type, currency, openingDate: openingDate || today(ws.settings.timeZone), ownerId, institution, masked: masked.replace(/\D/g, '').slice(-4), creditLimitMinor, archived: false, reconciledAt: null};
+  const a = {id: uid(), name: name.trim(), type, subtype: type === 'bank' ? subtype || 'savings' : type === 'asset' ? subtype || 'other' : null, linkedLoanId: type === 'asset' ? linkedLoanId : null, currency, openingDate: openingDate || today(ws.settings.timeZone), ownerId, institution, masked: masked.replace(/\D/g, '').slice(-4), creditLimitMinor, archived: false, reconciledAt: null};
   ws.accounts.push(a);
   if (openingMinor) postJournal(ws, {date: a.openingDate, type: 'opening', memo: 'Opening balance', currency, source: 'opening:' + a.id,
     postings: isLiability(a) ? [{l: 'equity:opening', d: openingMinor}, {l: 'acct:' + a.id, c: openingMinor}] : [{l: 'acct:' + a.id, d: openingMinor}, {l: 'equity:opening', c: openingMinor}]});
@@ -146,7 +171,15 @@ export function reverseJournal(ws, id, {date, memo} = {}) {
   const r = postJournal(ws, {date: date || o.date, type: 'reversal', memo: memo || 'Reversal of ' + (o.memo || o.type), currency: o.currency, postings: o.postings.map(p => ({l: p.l, d: p.c, c: p.d, cur: p.cur})), source: o.source});
   r.reversalOf = o.id; o.reversedBy = r.id;
   // A reversed payment no longer settles its bill.
-  for (const occ of ws.occurrences) if (occ.settlements?.some(s => s.journalId === o.id)) { occ.settlements = occ.settlements.filter(s => s.journalId !== o.id); }
+  for (const occ of ws.occurrences) if (occ.settlements?.some(s => s.journalId === o.id)) {
+    // Undo exactly what this entry did to plans: set-aside money it drew down becomes set aside again.
+    for (const st of occ.settlements.filter(s => s.journalId === o.id)) {
+      const links = st.allocations || (st.allocationId && o.settles ? [{cycleId: o.settles.cycleId, allocationId: st.allocationId, amountMinor: st.amountMinor}] : []);
+      for (const l of links) { const c = byId(ws.cycles, l.cycleId), al = c && c.revisions.flatMap(r => r.allocations).filter(x => x.id === l.allocationId);
+        for (const x of al || []) x.executedMinor = Math.max(0, (x.executedMinor || 0) - l.amountMinor); }
+    }
+    occ.settlements = occ.settlements.filter(s => s.journalId !== o.id);
+  }
   for (const io of ws.incomeOccurrences) if (io.journalId === o.id) { io.journalId = null; io.receivedMinor = null; }
   audit(ws, 'journal.reverse', o.id);
   return r;
@@ -167,13 +200,32 @@ export function recordIncome(ws, {date, accountId, amountMinor, categoryId = 'ca
   req(amountMinor > 0, 'Enter an amount above zero.'); const a = account(ws, accountId); req(!isLiability(a), 'Income goes into a cash, bank or wallet account.');
   return postJournal(ws, {date, type: 'income', memo, currency: a.currency, key, categoryId, accountId, source: sourceId ? 'income:' + sourceId : '', postings: [{l: 'acct:' + accountId, d: amountMinor}, {l: 'inc:' + (sourceId || categoryId), c: amountMinor}]});
 }
-export function recordExpense(ws, {date, accountId, amountMinor, categoryId = 'cat-other', memo = 'Expense', splits = null, key}) {
+export function recordExpense(ws, {date, accountId, amountMinor, categoryId = 'cat-other', memo = 'Expense', splits = null, key, budget = true}) {
   const a = account(ws, accountId), parts = splits?.length ? splits : [{categoryId, amountMinor}];
   for (const s of parts) req(isInt(s.amountMinor) && s.amountMinor > 0, 'Enter amounts above zero.');
   const total = sum(parts.map(s => s.amountMinor));
   // Expense is recognised on purchase, including card purchases (paying the card later is not another expense).
-  return postJournal(ws, {date, type: isLiability(a) ? 'card-purchase' : 'expense', memo, currency: a.currency, key, categoryId: parts[0].categoryId, accountId,
+  const j = postJournal(ws, {date, type: isLiability(a) ? 'card-purchase' : 'expense', memo, currency: a.currency, key, categoryId: parts[0].categoryId, accountId,
     postings: [...parts.map(s => ({l: 'exp:' + s.categoryId, d: s.amountMinor})), {l: 'acct:' + accountId, c: total}]});
+  if (budget && a.currency === ws.settings.currency) for (const s of parts) applyToBudget(ws, j, s.categoryId, s.amountMinor);
+  return j;
+}
+// Spending in a budgeted category uses up that month's budget, and the money a pay plan set aside for it.
+// A refund gives it back. Each link is kept on the journal so a reversal undoes it exactly.
+export function budgetOccurrenceFor(ws, categoryId, date) {
+  return ws.occurrences.find(o => o.periodStart && o.status !== 'cancelled' && o.periodStart <= date && o.dueDate >= date && byId(ws.obligations, o.obligationId)?.categoryId === categoryId && byId(ws.obligations, o.obligationId)?.status === 'active');
+}
+function applyToBudget(ws, j, categoryId, amountMinor) {
+  const occ = budgetOccurrenceFor(ws, categoryId, j.date); if (!occ) return;
+  const allocs = [];
+  if (amountMinor > 0) {
+    // Draw down set-aside money first in the plan that covers the spending date, then any other open plan.
+    let left = amountMinor;
+    const plans = ws.cycles.filter(c => c.status !== 'closed').sort((a, b) => Number(!(a.start <= j.date && a.end >= j.date)) - Number(!(b.start <= j.date && b.end >= j.date)) || a.start.localeCompare(b.start));
+    for (const c of plans) { const r = activeRevision(c); if (!r) continue;
+      for (const al of r.allocations) if (left > 0 && al.occurrenceId === occ.id) { const take = Math.min(left, al.amountMinor - (al.executedMinor || 0)); if (take > 0) { al.executedMinor = (al.executedMinor || 0) + take; left -= take; allocs.push({cycleId: c.id, allocationId: al.id, amountMinor: take}); } } }
+  }
+  occ.settlements.push({journalId: j.id, amountMinor, auto: true, allocations: allocs});
 }
 export function recordTransfer(ws, {date, fromId, toId, amountMinor, toAmountMinor = null, memo = 'Transfer', key, type}) {
   req(fromId !== toId, 'Choose two different accounts.'); req(amountMinor > 0, 'Enter an amount above zero.');
@@ -203,8 +255,12 @@ export function recordReimbursement(ws, {date, personId, accountId, amountMinor,
 }
 export function recordRefund(ws, {date, accountId, amountMinor, categoryId = 'cat-other', memo = 'Refund'}) {
   req(amountMinor > 0, 'Enter an amount above zero.');
-  return postJournal(ws, {date, type: 'refund', memo, categoryId, accountId, postings: [{l: 'acct:' + accountId, d: amountMinor}, {l: 'exp:' + categoryId, c: amountMinor}]});
+  const j = postJournal(ws, {date, type: 'refund', memo, categoryId, accountId, postings: [{l: 'acct:' + accountId, d: amountMinor}, {l: 'exp:' + categoryId, c: amountMinor}]});
+  applyToBudget(ws, j, categoryId, -amountMinor);
+  return j;
 }
+// Money others owe you, recorded in 'Money owed to me' accounts.
+export function owedToMe(ws) { return sum(ws.accounts.filter(a => a.type === 'receivable' && !a.archived).map(a => balance(ws, a.id))); }
 export function owedTo(ws, personId) { return -ledgerBalance(ws, 'pay:' + personId) || 0; }
 
 // ---------- reports ----------
@@ -262,7 +318,7 @@ export function reviseObligation(ws, id, changes) {
   if (v.amountType === 'unknown') v.amountMinor = null; else req(isInt(v.amountMinor) && v.amountMinor > 0, 'Enter an amount above zero.');
   if (from <= last.from) o.versions[o.versions.length - 1] = {...v, from: last.from}; else o.versions.push(v);
   // Future occurrences not yet funded or paid follow the new terms.
-  for (const occ of ws.occurrences) if (occ.obligationId === id && occ.nominal >= from && !settled(occ) && !reservedFor(ws, occ.id)) { ws.occurrences.splice(ws.occurrences.indexOf(occ), 1); }
+  for (const occ of ws.occurrences) if (occ.obligationId === id && occ.nominal >= from && !settled(occ) && !occ.settlements?.length && !reservedFor(ws, occ.id)) { ws.occurrences.splice(ws.occurrences.indexOf(occ), 1); }
   audit(ws, 'obligation.revise', id);
   return v;
 }
@@ -338,7 +394,7 @@ export function liquidCash(ws, {asOf, currency = ws.settings.currency} = {}) {
   for (const a of ws.accounts) if (isLiquid(a)) {
     const b = balance(ws, a.id, {asOf});
     if (a.currency === currency) v += b;
-    else { const rate = ws.settings.rates?.[a.currency]; if (rate) v += Math.round(b * Number(rate) * 10 ** (minorDigits(currency) - minorDigits(a.currency))); else incomplete.push(a.currency); }
+    else { const r = currency === ws.settings.currency ? rateFor(ws, a.currency) : null; if (r) v += Math.round(b * Number(r.rate) * 10 ** (minorDigits(currency) - minorDigits(a.currency))); else incomplete.push(a.currency); }
   }
   return {amountMinor: v, incomplete: [...new Set(incomplete)]};
 }
@@ -442,6 +498,7 @@ export function approvePlan(ws, cycleId, {acknowledge = false} = {}) {
 export function executeAllocation(ws, cycleId, allocationId, {date, accountId, amountMinor} = {}) {
   const c = byId(ws.cycles, cycleId), rev = activeRevision(c); req(rev, 'Approve the plan first.');
   const a = byId(rev.allocations, allocationId); req(a, 'Line not found.');
+  req(!(a.occurrenceId && byId(ws.occurrences, a.occurrenceId)?.periodStart), 'Budgets are used up by your spending in that category; record the purchases as expenses.');
   const pay = amountMinor ?? (a.amountMinor - (a.executedMinor || 0)); req(isInt(pay) && pay > 0, 'Enter the amount paid.');
   const from = accountId || a.sourceAccountId; req(from, 'Choose the account it was paid from.');
   const src = account(ws, from);
@@ -449,7 +506,7 @@ export function executeAllocation(ws, cycleId, allocationId, {date, accountId, a
   const when = date || today(ws.settings.timeZone);
   let j;
   if (a.payToAccountId) j = recordTransfer(ws, {date: when, fromId: from, toId: a.payToAccountId, amountMinor: pay, memo: a.name});
-  else j = recordExpense(ws, {date: when, accountId: from, amountMinor: pay, categoryId: a.categoryId, memo: a.name});
+  else j = recordExpense(ws, {date: when, accountId: from, amountMinor: pay, categoryId: a.categoryId, memo: a.name, budget: !a.occurrenceId});
   j.settles = {cycleId, allocationId};
   if (a.occurrenceId) byId(ws.occurrences, a.occurrenceId).settlements.push({journalId: j.id, amountMinor: pay, allocationId});
   a.executedMinor = (a.executedMinor || 0) + pay; a.locked = true;
@@ -461,7 +518,7 @@ export function executeAllocation(ws, cycleId, allocationId, {date, accountId, a
 export function payOccurrence(ws, occurrenceId, {date, accountId, amountMinor}) {
   const occ = byId(ws.occurrences, occurrenceId), ob = byId(ws.obligations, occ.obligationId);
   const src = account(ws, accountId); req(isLiability(src) || balance(ws, accountId) >= amountMinor, 'Not enough money in ' + src.name + '.');
-  const j = ob.payToAccountId ? recordTransfer(ws, {date, fromId: accountId, toId: ob.payToAccountId, amountMinor, memo: ob.name}) : recordExpense(ws, {date, accountId, amountMinor, categoryId: ob.categoryId, memo: ob.name});
+  const j = ob.payToAccountId ? recordTransfer(ws, {date, fromId: accountId, toId: ob.payToAccountId, amountMinor, memo: ob.name}) : recordExpense(ws, {date, accountId, amountMinor, categoryId: ob.categoryId, memo: ob.name, budget: false});
   occ.settlements.push({journalId: j.id, amountMinor});
   return j;
 }
@@ -595,6 +652,118 @@ export function fundBacking(ws, {eligibleMinor, reservedMinor, newTargetMinor}) 
   return {backedMinor: Math.min(free, newTargetMinor), gapMinor: Math.max(0, newTargetMinor - free)};
 }
 
+// ---------- budgets (monthly, one per spending category) ----------
+export function categoryBudget(ws, categoryId) { return ws.obligations.find(o => o.status === 'active' && o.categoryId === categoryId && currentVersion(o).schedule?.freq === 'budget') || null; }
+// Set or change a category's monthly budget from a month onward; earlier months keep their budget.
+export function setCategoryBudget(ws, {categoryId, amountMinor, month}) {
+  const cat = byId(ws.categories, categoryId); req(cat && cat.kind === 'expense', 'Choose a spending category.');
+  const from = month + '-01', existing = categoryBudget(ws, categoryId);
+  if (!amountMinor) {
+    // No budget from this month on: earlier months keep theirs; this month's is cancelled unless spending already used it.
+    if (existing) { reviseObligation(ws, existing.id, {from, endDate: addDays(from, -1)});
+      for (const o of ws.occurrences) if (o.obligationId === existing.id && o.periodStart >= from) o.status = 'cancelled'; }
+    return null;
+  }
+  req(isInt(amountMinor) && amountMinor > 0, 'Enter a budget above zero.');
+  if (!existing) return addObligation(ws, {name: cat.name + ' budget', categoryId, amountMinor, schedule: {freq: 'budget', anchor: from}, from, priority: 'normal', kind: 'bill'});
+  reviseObligation(ws, existing.id, {amountMinor, amountType: 'fixed', from, schedule: {...currentVersion(existing).schedule}});
+  // An unfunded occurrence for this month follows the new amount right away.
+  for (const occ of ws.occurrences) if (occ.obligationId === existing.id && occ.periodStart >= from && occ.status !== 'cancelled') occ.amountMinor = amountMinor;
+  return existing;
+}
+export function versionFor(o, date) { return [...o.versions].reverse().find(v => v.from <= date) || o.versions[0]; }
+// Budget against actual for one month: every spending category with a budget or with spending.
+export function budgetVsActual(ws, month) {
+  const from = month + '-01', to = monthEnd(from), spent = expensesByCategory(ws, {from, to}), rows = [];
+  for (const c of ws.categories.filter(c => c.kind === 'expense')) {
+    const ob = ws.obligations.find(o => o.categoryId === c.id && o.versions.some(v => v.schedule?.freq === 'budget') && o.status !== 'suspended' && versionFor(o, to).schedule?.freq === 'budget' && versionFor(o, to).from <= to && (!versionFor(o, to).endDate || versionFor(o, to).endDate >= from));
+    const budget = ob ? (ws.occurrences.find(x => x.obligationId === ob.id && x.periodStart === from)?.amountMinor ?? versionFor(ob, to).amountMinor) : null;
+    const s = spent[c.id] || 0;
+    if (budget == null && !s) continue;
+    rows.push({categoryId: c.id, name: c.name, budgetMinor: budget, spentMinor: s, leftMinor: budget == null ? null : budget - s, state: budget == null ? 'no budget' : s > budget ? 'over' : s >= budget * 0.9 ? 'near' : 'within'});
+  }
+  rows.sort((a, b) => (b.budgetMinor ?? -1) - (a.budgetMinor ?? -1) || b.spentMinor - a.spentMinor);
+  const budgeted = rows.filter(r => r.budgetMinor != null);
+  return {month, rows, budgetMinor: sum(budgeted.map(r => r.budgetMinor)), spentInBudgetsMinor: sum(budgeted.map(r => r.spentMinor)), unbudgetedMinor: sum(rows.filter(r => r.budgetMinor == null).map(r => r.spentMinor)), totalSpentMinor: sum(rows.map(r => r.spentMinor))};
+}
+// Bills due in a month: what was due against what was paid.
+export function billsVsPaid(ws, month) {
+  const from = month + '-01', to = monthEnd(from);
+  const list = ws.occurrences.filter(o => !o.periodStart && o.status !== 'cancelled' && o.dueDate >= from && o.dueDate <= to && o.amountMinor != null);
+  return {dueMinor: sum(list.map(o => o.amountMinor)), paidMinor: sum(list.map(o => Math.min(o.amountMinor, settledAmount(o)))), count: list.length, paidCount: list.filter(o => settledAmount(o) >= o.amountMinor).length};
+}
+
+// ---------- property, vehicles and other assets ----------
+// An asset's value is your own estimate. Changing it is a revaluation: it moves net worth but is never income or spending.
+// Buying with cash is a transfer into the asset; a mortgage or car loan is a separate loan account linked to it.
+export function revalueAsset(ws, {accountId, valueMinor, date, memo}) {
+  const a = account(ws, accountId); req(a.type === 'asset', 'Only property, vehicles and other assets are revalued.');
+  req(isInt(valueMinor) && valueMinor >= 0, 'Enter the estimated value.');
+  const diff = valueMinor - balance(ws, accountId, {asOf: date});
+  if (!diff) return null;
+  return postJournal(ws, {date, type: 'revaluation', memo: memo || (diff > 0 ? 'Value went up' : 'Value went down'), currency: a.currency, accountId,
+    postings: diff > 0 ? [{l: 'acct:' + accountId, d: diff}, {l: 'equity:revaluation', c: diff}] : [{l: 'equity:revaluation', d: -diff}, {l: 'acct:' + accountId, c: -diff}]});
+}
+export function assetEquity(ws, accountId, {asOf} = {}) {
+  const a = account(ws, accountId), value = balance(ws, accountId, {asOf}), loan = a.linkedLoanId && byId(ws.accounts, a.linkedLoanId) ? balance(ws, a.linkedLoanId, {asOf}) : 0;
+  return {valueMinor: value, loanMinor: loan, equityMinor: value - loan};
+}
+
+// ---------- documents and key terms ----------
+// Documents stay in KeepIt; FundIt keeps only a link ({scope, itemId, kind, title}) on the account or commitment.
+// Key facts (rate, insurer, policy…) and key dates (maturity, renewal…) are typed in, so they work without opening a file.
+const holder = (ws, entityType, entityId) => { const list = entityType === 'account' ? ws.accounts : entityType === 'obligation' ? ws.obligations : null; req(list, 'Unknown record.'); const x = byId(list, entityId); req(x, 'Record not found.'); return x; };
+export function linkDocument(ws, {entityType, entityId, ref, label = ''}) {
+  const x = holder(ws, entityType, entityId);
+  req(ref && typeof ref.itemId === 'string' && typeof ref.scope === 'string', 'Choose a KeepIt document.');
+  x.documents ||= [];
+  if (x.documents.some(d => d.ref.itemId === ref.itemId && d.ref.scope === ref.scope)) return null;
+  const d = {id: uid(), ref: {scope: ref.scope, itemId: ref.itemId, kind: ref.kind === 'note' ? 'note' : 'file', title: String(ref.title || 'Document').slice(0, 256)}, label: String(label).slice(0, 80), addedAt: new Date().toISOString()};
+  x.documents.push(d); audit(ws, 'document.link', entityId, d.ref.title); return d;
+}
+export function unlinkDocument(ws, {entityType, entityId, documentId}) {
+  const x = holder(ws, entityType, entityId); x.documents = (x.documents || []).filter(d => d.id !== documentId); audit(ws, 'document.unlink', entityId);
+}
+export function setKeyTerms(ws, {entityType, entityId, facts = [], dates = []}) {
+  const x = holder(ws, entityType, entityId);
+  const cleanFacts = facts.map(f => ({label: String(f.label || '').trim().slice(0, 60), value: String(f.value || '').trim().slice(0, 200)})).filter(f => f.label && f.value);
+  for (const f of cleanFacts) req(!/\d{12,}/.test(f.value.replace(/[\s-]/g, '')), `Keep only the last few digits in “${f.label}”. FundIt does not need full account or card numbers.`);
+  const cleanDates = dates.map(d => ({label: String(d.label || '').trim().slice(0, 60), date: d.date})).filter(d => d.label && d.date);
+  for (const d of cleanDates) D(d.date);
+  x.terms = {facts: cleanFacts, dates: cleanDates}; audit(ws, 'terms.set', entityId);
+  return x.terms;
+}
+// Every key date between two days, with what it belongs to.
+export function keyDates(ws, {from, to}) {
+  const out = [];
+  for (const [type, list] of [['account', ws.accounts], ['obligation', ws.obligations]]) for (const x of list) {
+    if (x.archived || x.status === 'retired') continue;
+    for (const d of x.terms?.dates || []) if (d.date >= from && d.date <= to) out.push({entityType: type, entityId: x.id, name: x.name, label: d.label, date: d.date});
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+// ---------- dashboard figures ----------
+// What you own (cash, bank, e-wallets, time deposits, money owed to you) minus what you owe (cards, loans,
+// money others paid for you). Money you hold for someone else is not yours and is left out.
+export function netWorth(ws, {asOf = today(ws.settings.timeZone)} = {}) {
+  const base = ws.settings.currency, conv = (a, v) => { if (a.currency === base) return v; const r = rateFor(ws, a.currency); return r ? Math.round(v * Number(r.rate) * 10 ** (minorDigits(base) - minorDigits(a.currency))) : null; };
+  let own = 0, owe = 0, assets = 0; const incomplete = new Set();
+  for (const a of ws.accounts) { if (a.type === 'custody' || (a.openingDate > asOf)) continue;
+    const v = conv(a, balance(ws, a.id, {asOf})); if (v == null) { incomplete.add(a.currency); continue; }
+    if (isLiability(a)) owe += v; else { own += v; if (a.type === 'asset') assets += v; } }
+  for (const p of ws.people) owe += Math.max(0, -ledgerBalance(ws, 'pay:' + p.id, {asOf}));
+  return {ownMinor: own, assetsMinor: assets, oweMinor: owe, netMinor: own - owe, incomplete: [...incomplete]};
+}
+const monthsBack = (month, n) => Array.from({length: n}, (_, i) => monthKey(addMonthsClamped(month + '-01', i - n + 1, 1)));
+export function netWorthSeries(ws, {months = 12, on = today(ws.settings.timeZone)} = {}) {
+  const first = ws.accounts.map(a => a.openingDate).sort()[0];
+  return monthsBack(monthKey(on), months).map(m => { const end = m === monthKey(on) ? on : monthEnd(m + '-01'); return {month: m, date: end, ...(first && first <= end ? netWorth(ws, {asOf: end}) : {netMinor: null})}; }).filter(p => p.netMinor != null);
+}
+export function monthlyFlows(ws, {months = 6, on = today(ws.settings.timeZone)} = {}) {
+  return monthsBack(monthKey(on), months).map(m => { const from = m + '-01', to = monthEnd(from); return {month: m, incomeMinor: incomeTotal(ws, {from, to}), spendingMinor: expenseTotal(ws, {from, to})}; });
+}
+
 // ---------- home summary ----------
 export function overview(ws, {on = today(ws.settings.timeZone), horizon = 30} = {}) {
   const until = addDays(on, horizon);
@@ -617,5 +786,6 @@ export function markReconciled(ws, accountId, {statementMinor, date}) {
 // Bills for LiveIt's calendar: names, dates and states only, never balances.
 export function calendarItems(ws, {from, to}) {
   ensureOccurrences(ws, to);
-  return ws.occurrences.filter(o => !o.periodStart && o.status !== 'cancelled' && o.dueDate >= from && o.dueDate <= to).map(o => ({id: o.id, date: o.dueDate, title: byId(ws.obligations, o.obligationId)?.name || 'Bill', state: occurrenceState(ws, o)}));
+  return [...ws.occurrences.filter(o => !o.periodStart && o.status !== 'cancelled' && o.dueDate >= from && o.dueDate <= to).map(o => ({id: o.id, date: o.dueDate, title: byId(ws.obligations, o.obligationId)?.name || 'Bill', state: occurrenceState(ws, o)})),
+    ...keyDates(ws, {from, to}).map(k => ({id: 'date:' + k.entityId + ':' + k.date + ':' + k.label, date: k.date, title: `${k.label}: ${k.name}`, state: 'reminder'}))];
 }

@@ -1,6 +1,6 @@
 import { readCalendarNotes } from "/partners/connected/liveit-calendar-read.mjs?v=recovery-1";
 import { CALENDAR_SOURCE as ft, CALENDAR_TAG as mt, eventRecord as Qe, eventSignature as Fe, eventNoteId as Mt, eventEnvelope as $i, readEventEnvelope as $t } from "/partners/liveit/thinkit/connected-w18e-c15396/calendar-contract.mjs?v=keepit-links-1";
-import { mountKeepItItemLinks as mountLiveItKeepItLinks } from "/partners/connected/liveit-keepit-links.mjs?v=6";
+import { mountKeepItItemLinks as mountLiveItKeepItLinks } from "/partners/connected/liveit-keepit-links.mjs?v=7";
 import { mountOfflineControls } from "/partners/connected/offline-originals-ui.mjs";
 import { mountAppRepository as mountKeepItAppFiles } from "/partners/connected/app-repository-sync.mjs?v=fundit-1";
 import { a as qt } from "./chunk-W72KRQYW.js";
@@ -122,7 +122,7 @@ function Qi({ workspace: e, getLibrary: t, getReadLibrary: readLibrary=t, getTar
       N(P);
     }, p.append(z), z;
   }, h = document.createElement("iframe");
-  h.title = "LiveIt journal workspace", h.src = "/partners/liveit/thinkit/connected-w18e-c15396/index.html?v=calendars-1", h.style.cssText = "border:0;flex:1;width:100%;min-height:0", p.append(d, m, f), s.append(p, h), document.body.append(s);
+  h.title = "LiveIt journal workspace", h.src = "/partners/liveit/thinkit/connected-w18e-c15396/index.html?v=calendars-2", h.style.cssText = "border:0;flex:1;width:100%;min-height:0", p.append(d, m, f), s.append(p, h), document.body.append(s);
   mountLiveItKeepItLinks({ frame: h, getLibrary: readLibrary, getTarget: i, openItem: openKeepItItem, isNote: ue,prepareOffline:prepareOfflineItem });
   let b = Hi({ frame: h, getLibrary: t, getTarget: i, canSync: r }), y = null, I = null, C = false, l = null, c = () => {
     let O = h.contentWindow?.liveItOwnedAccess?.getScope();
@@ -1415,13 +1415,15 @@ async function prepareOfflineItem(item){
   if(ue(item))await ce();
 }
 // FundIt keeps its own ledger; KeepIt only stores its workspace file (see app-repository-sync.mjs).
-function mountFundIt({ onClose = () => {} } = {}) {
+function mountFundIt({ getReadLibrary = () => null, getLibrary = () => null, getTarget, openItem, onClose = () => {} } = {}) {
   const root = document.createElement("section");
   root.setAttribute("aria-label", "FundIt connected workspace"), root.style.cssText = "position:fixed;inset:0;background:#f4f2ec;z-index:1100;display:flex;flex-direction:column";
   const header = document.createElement("header"), frame = document.createElement("iframe");
   header.append(Object.assign(document.createElement("strong"), { textContent: "FundIt" }));
-  frame.title = "FundIt money workspace", frame.src = "/partners/fundit/app/index.html?v=1", frame.style.cssText = "border:0;flex:1;width:100%;min-height:0";
+  frame.title = "FundIt money workspace", frame.src = "/partners/fundit/app/index.html?v=5", frame.style.cssText = "border:0;flex:1;width:100%;min-height:0";
   root.append(header, frame), document.body.append(root);
+  // Contracts, policies and statements stay in KeepIt; FundIt links to them (see liveit-keepit-links.mjs).
+  mountLiveItKeepItLinks({ app: "fundit", frame, getLibrary: getReadLibrary, getWritableLibrary: getLibrary, getTarget, openItem, isNote: ue, downloadFile: at, prepareOffline: prepareOfflineItem });
   return { root, frame, dispose() { root.remove(), onClose(); } };
 }
 var Q = null, Je = Zi(location.search, { enabled: true }), zo = false;
@@ -1435,7 +1437,7 @@ function ii() {
       return;
     }
     if (Je.id === "fundit") {
-      Q = mountFundIt({ onClose: () => {
+      Q = mountFundIt({ getReadLibrary: () => u, getLibrary: () => te && !ye && !J?.startTask && u && !u.readOnly ? u : null, getTarget: G, openItem: ot, onClose: () => {
         Q = null;
       } });
       return;

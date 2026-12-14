@@ -193,7 +193,7 @@ function listForDay(iso, scope) {
   // FundIt bill due dates (names, dates and states only; FundIt never shares amounts). Shown in Personal.
   if (scope === 'personal') for (const b of fundItBills()) if (b.date === iso)
     out.push({id: 'fundit:' + b.id, body: b.title + (b.state.startsWith('overdue') ? ' (overdue)' : b.state === 'settled' ? ' (paid)' : ''), type: 'event', date: iso, time: '', endDate: iso, endTime: '', allDay: true, repeat: 'none', categories: [], workspace: scope,
-      source: 'external', accountLabel: 'FundIt', calendarName: 'Bills', color: '#a8691e'});
+      source: 'external', accountLabel: 'FundIt', calendarName: 'Bills and key dates', color: '#a8691e'});
   return out.sort((a, b) => (a.allDay ? '' : a.time || '99').localeCompare(b.allDay ? '' : b.time || '99'));
 }
 function fundItBills() { try { return JSON.parse(localStorage.getItem('fundit.calendar.v1') || 'null')?.items || []; } catch { return []; } }

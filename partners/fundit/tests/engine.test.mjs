@@ -258,3 +258,101 @@ test('executing a plan line cannot overdraw a cash account', () => {
   F.recordExpense(ws, {date: '2027-01-02', accountId: bank.id, amountMinor: P(500)});
   assert.throws(() => F.executeAllocation(ws, c.id, a.id, {date: '2027-01-05'}), /Not enough/);
 });
+
+test('bank kinds, money owed to me, and time deposits kept out of spendable cash', () => {
+  const {ws, bank} = setup(10000);
+  assert.equal(bank.subtype, 'savings');
+  F.addAccount(ws, {name: 'Time deposit', type: 'bank', subtype: 'time-deposit', openingMinor: P(50000), openingDate: '2027-01-01'});
+  const owed = F.addAccount(ws, {name: 'Loan to cousin', type: 'receivable', openingMinor: P(3000), openingDate: '2027-01-01'});
+  assert.equal(F.liquidCash(ws, {asOf: '2027-01-02'}).amountMinor, P(10000));
+  F.recordTransfer(ws, {date: '2027-01-03', fromId: owed.id, toId: bank.id, amountMinor: P(1000), memo: 'Collected'});
+  assert.equal(F.owedToMe(ws), P(2000)); assert.equal(F.expenseTotal(ws), 0); assert.equal(F.incomeTotal(ws), 0);
+  assert.throws(() => F.addAccount(ws, {name: 'x', type: 'bank', subtype: 'weird'}), /kind/);
+});
+
+test('automatic exchange rates are used unless you set your own', () => {
+  const {ws} = setup(0);
+  F.addAccount(ws, {name: 'USD', type: 'bank', currency: 'USD', openingMinor: 10000, openingDate: '2027-01-01'});
+  assert.deepEqual(F.liquidCash(ws, {asOf: '2027-01-02'}).incomplete, ['USD']);
+  assert.equal(F.setAutoRates(ws, {USD: '58.25'}, {date: '2027-01-02', source: 'test'}), true);
+  assert.equal(F.setAutoRates(ws, {USD: '58.25'}, {date: '2027-01-02', source: 'test'}), false);
+  assert.equal(F.liquidCash(ws, {asOf: '2027-01-02'}).amountMinor, 582500);
+  ws.settings.rates.USD = '56';
+  assert.equal(F.liquidCash(ws, {asOf: '2027-01-02'}).amountMinor, 560000);
+  assert.equal(F.rateFor(ws, 'USD').source, 'yours');
+});
+
+test('spending in a budgeted category uses up the budget and the money set aside for it; reversing gives it back', () => {
+  const {ws, bank} = setup(20000);
+  F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(6000), month: '2027-01'});
+  F.ensureOccurrences(ws, '2027-02-28');
+  const c = F.createCycle(ws, {start: '2027-01-01', end: '2027-01-15'});
+  F.generatePlan(ws, c.id, {asOf: '2027-01-01'}); F.approvePlan(ws, c.id);
+  assert.equal(F.reservedTotal(ws), P(6000));
+  const j = F.recordExpense(ws, {date: '2027-01-05', accountId: bank.id, amountMinor: P(2500), categoryId: 'cat-food'});
+  assert.equal(F.reservedTotal(ws), P(3500), 'set-aside money is drawn down, not counted twice');
+  let b = F.budgetVsActual(ws, '2027-01');
+  assert.deepEqual(b.rows.find(r => r.categoryId === 'cat-food'), {categoryId: 'cat-food', name: 'Food', budgetMinor: P(6000), spentMinor: P(2500), leftMinor: P(3500), state: 'within'});
+  F.recordExpense(ws, {date: '2027-01-20', accountId: bank.id, amountMinor: P(4000), categoryId: 'cat-food'});
+  assert.equal(F.budgetVsActual(ws, '2027-01').rows[0].state, 'over');
+  F.recordExpense(ws, {date: '2027-01-21', accountId: bank.id, amountMinor: P(300), categoryId: 'cat-leisure'});
+  assert.equal(F.budgetVsActual(ws, '2027-01').unbudgetedMinor, P(300));
+  F.reverseJournal(ws, j.id);
+  assert.equal(F.budgetVsActual(ws, '2027-01').rows[0].spentMinor, P(4000));
+  assert.equal(F.reservedTotal(ws), P(2500), 'reversal puts back what that entry drew down (the later 4,000 used the other 3,500)');
+  assert.throws(() => F.executeAllocation(ws, c.id, F.latestRevision(c).allocations[0].id, {date: '2027-01-06'}), /used up by your spending/);
+  // Changing the budget from February keeps January's.
+  F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(7000), month: '2027-02'}); F.ensureOccurrences(ws, '2027-03-31');
+  assert.equal(F.budgetVsActual(ws, '2027-01').rows[0].budgetMinor, P(6000));
+  assert.equal(F.budgetVsActual(ws, '2027-02').rows.find(r => r.categoryId === 'cat-food').budgetMinor, P(7000));
+  F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: 0, month: '2027-03'}); F.ensureOccurrences(ws, '2027-04-30');
+  assert.equal(F.budgetVsActual(ws, '2027-03').rows.length, 0);
+  assert.equal(F.budgetVsActual(ws, '2027-02').rows.find(r => r.categoryId === 'cat-food').budgetMinor, P(7000));
+});
+
+test('net worth counts what you own and owe, leaves out money held for others, and tracks month ends', () => {
+  const {ws, bank} = setup(30000);
+  const card = F.addAccount(ws, {name: 'Card', type: 'credit', openingMinor: P(5000), openingDate: '2027-01-01'});
+  F.addAccount(ws, {name: 'Held', type: 'custody', openingMinor: P(9000), openingDate: '2027-01-01'});
+  F.addAccount(ws, {name: 'Owed to me', type: 'receivable', openingMinor: P(1000), openingDate: '2027-01-01'});
+  assert.deepEqual(F.netWorth(ws, {asOf: '2027-01-31'}), {ownMinor: P(31000), assetsMinor: 0, oweMinor: P(5000), netMinor: P(26000), incomplete: []});
+  F.recordIncome(ws, {date: '2027-02-15', accountId: bank.id, amountMinor: P(40000)});
+  F.recordExpense(ws, {date: '2027-02-16', accountId: card.id, amountMinor: P(1000), categoryId: 'cat-food'});
+  const series = F.netWorthSeries(ws, {months: 3, on: '2027-02-20'});
+  assert.deepEqual(series.map(p => [p.month, p.netMinor]), [['2027-01', P(26000)], ['2027-02', P(65000)]]);
+  assert.deepEqual(F.monthlyFlows(ws, {months: 2, on: '2027-02-20'}).at(-1), {month: '2027-02', incomeMinor: P(40000), spendingMinor: P(1000)});
+});
+
+test('a condo under mortgage and a car: value and loan both count, revaluing changes net worth but not income', () => {
+  const {ws, bank} = setup(50000);
+  const mortgage = F.addAccount(ws, {name: 'Mortgage', type: 'loan', openingMinor: P(3000000), openingDate: '2027-01-01'});
+  const condo = F.addAccount(ws, {name: 'Condo', type: 'asset', subtype: 'property', linkedLoanId: mortgage.id, openingMinor: P(5000000), openingDate: '2027-01-01'});
+  F.addAccount(ws, {name: 'Car', type: 'asset', subtype: 'vehicle', openingMinor: P(800000), openingDate: '2027-01-01'});
+  assert.equal(F.liquidCash(ws, {asOf: '2027-01-02'}).amountMinor, P(50000), 'assets are not spendable cash');
+  let nw = F.netWorth(ws, {asOf: '2027-01-02'});
+  assert.deepEqual([nw.ownMinor, nw.assetsMinor, nw.oweMinor, nw.netMinor], [P(5850000), P(5800000), P(3000000), P(2850000)]);
+  F.recordLoanPayment(ws, {date: '2027-01-10', fromId: bank.id, loanId: mortgage.id, principalMinor: P(20000), interestMinor: P(15000)});
+  assert.deepEqual(F.assetEquity(ws, condo.id), {valueMinor: P(5000000), loanMinor: P(2980000), equityMinor: P(2020000)});
+  F.revalueAsset(ws, {accountId: condo.id, valueMinor: P(5200000), date: '2027-01-31'});
+  assert.equal(F.netWorth(ws, {asOf: '2027-01-31'}).netMinor, P(2850000) - P(15000) + P(200000), 'principal paid moves money, interest is spending, revaluation adds value');
+  assert.equal(F.incomeTotal(ws), 0); assert.equal(F.expenseTotal(ws), P(15000));
+  assert.throws(() => F.revalueAsset(ws, {accountId: bank.id, valueMinor: 1, date: '2027-01-31'}), /Only property/);
+});
+
+test('documents are linked from KeepIt, and key terms and dates are kept with the account or commitment', () => {
+  const {ws} = setup(1000);
+  const mortgage = F.addAccount(ws, {name: 'Mortgage', type: 'loan', openingMinor: P(3000000), openingDate: '2027-01-01'});
+  const ins = F.addObligation(ws, {name: 'Life insurance', categoryId: 'cat-insurance', amountMinor: P(2500), schedule: {freq: 'monthly', anchor: '2027-01-15'}});
+  const ref = {scope: 'sha256:abc', itemId: 'item-1', kind: 'file', title: 'Mortgage contract.pdf'};
+  assert.ok(F.linkDocument(ws, {entityType: 'account', entityId: mortgage.id, ref}));
+  assert.equal(F.linkDocument(ws, {entityType: 'account', entityId: mortgage.id, ref}), null, 'linking the same file twice adds nothing');
+  F.setKeyTerms(ws, {entityType: 'account', entityId: mortgage.id, facts: [{label: 'Interest rate (% a year)', value: '6.5'}, {label: '', value: 'ignored'}], dates: [{label: 'Rate repricing', date: '2027-06-01'}]});
+  F.setKeyTerms(ws, {entityType: 'obligation', entityId: ins.id, facts: [{label: 'Policy number (last 4)', value: '4417'}], dates: [{label: 'Renewal', date: '2027-03-01'}]});
+  assert.throws(() => F.setKeyTerms(ws, {entityType: 'obligation', entityId: ins.id, facts: [{label: 'Account', value: '1234 5678 9012 3456'}]}), /last few digits/);
+  assert.deepEqual(F.keyDates(ws, {from: '2027-01-01', to: '2027-12-31'}).map(k => [k.label, k.name]), [['Renewal', 'Life insurance'], ['Rate repricing', 'Mortgage']]);
+  const cal = F.calendarItems(ws, {from: '2027-02-01', to: '2027-03-31'});
+  assert.ok(cal.some(i => i.title === 'Renewal: Life insurance' && i.state === 'reminder'));
+  F.unlinkDocument(ws, {entityType: 'account', entityId: mortgage.id, documentId: mortgage.documents[0].id});
+  assert.equal(mortgage.documents.length, 0);
+  F.validateWorkspace(ws);
+});

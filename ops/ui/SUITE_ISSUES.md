@@ -227,3 +227,21 @@ Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`,
 - **LiveIt**: bill names and due dates (never amounts) appear on the LiveIt calendar in Personal; can be turned off in FundIt settings.
 - Tests: `partners/fundit/tests/engine.test.mjs` (handover T01–T17, T20–T25 and fixtures), `partners/design/fundit.browser.mjs`, FundIt two-device step in `partners/connected/liveit-calendar.browser.mjs`.
 - Not yet: funds/insurance/assets/scenarios (P1), investments/retirement/tax (P2), receipt attachments from KeepIt, loan schedules, app lock (native app), encrypted KeepIt copy (the OneDrive copy is in the owner's own account, unencrypted).
+
+## 2026-12-14 · FundIt accounts, income setup and exchange rates (KI-062)
+- Bank accounts have a kind (Savings, Current, Time deposit). Time deposits are not counted as spendable cash.
+- New account type "Money owed to me" (collectible), separate from "Money I hold for someone". Lending and collecting are transfers, never income or spending.
+- The account form shows only the fields that fit the type, with matching wording (e.g. "Amount you owe on the card today"; credit limit only for cards).
+- "Set up income" opens the income form and can create its account inline, instead of jumping to the account form.
+- Exchange rates update automatically (Frankfurter, daily when online, codes only sent); "Use my own rate" overrides per currency.
+- Status wording: an empty FundIt with nothing in KeepIt now says it will save once something is added. App name kept clear of iPad window controls.
+
+## 2026-12-14 · FundIt budgets, dashboard and assets (KI-063)
+- Budgets screen: a monthly budget per spending category, changed from a month onward (earlier months keep theirs). Every expense in a budgeted category counts against it and draws down the money pay plans set aside for it; refunds and reversals give it back. Budget lines in plans say "used as you spend" instead of "Mark paid". Budgets no longer clutter the Bills list.
+- Home is a dashboard: net worth, cash on hand, free to spend, spent this month; budget bars (over budget in red with "Over by"), net worth by month end, income vs spending (6 months), cash ahead (60 days, low point). Hover values, "Show as table" for each chart, amounts blur with Hide amounts.
+- Property, vehicles and other assets: estimated value, optional linked loan (e.g. condo + mortgage) showing your share; "Update value" is a revaluation that changes net worth but is never income or spending. Assets are not spendable cash.
+
+## 2026-12-14 · FundIt documents and key terms (KI-064)
+- Every account (loans, cards, property, vehicles, banks) and every bill or commitment (insurance, contracts) has a "Documents and key terms" panel.
+- Documents stay in KeepIt: "Attach from KeepIt" links an existing note or file; "Add a file" saves a new file into KeepIt and links it; "Open" opens it in KeepIt; "Unlink" removes only the link. Uses the same KeepIt link bridge as LiveIt and TravelIt (`liveit-keepit-links.mjs`, consumer `fundit`).
+- Key facts (rate, term, insurer, policy number last digits, coverage…) and key dates (maturity, renewal, repricing…) are typed in with suggestions per type. Long digit strings are refused. Key dates show on Home (next 60 days) and on the LiveIt calendar as "Label: Name" (no amounts).
