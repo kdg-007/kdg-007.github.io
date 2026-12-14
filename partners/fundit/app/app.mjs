@@ -1,12 +1,24 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=1';
-import {createStore} from './store.mjs?v=1';
+import * as F from './engine.mjs?v=2';
+import {createStore} from './store.mjs?v=2';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
+import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const SECTIONS = [['home', 'Home'], ['plan', 'Pay plans'], ['bills', 'Bills'], ['activity', 'Activity'], ['accounts', 'Accounts'], ['forecast', 'Forecast'], ['debt', 'Cards and loans'], ['reports', 'Reports'], ['settings', 'Settings']];
-const TYPE_LABEL = {cash: 'Cash', bank: 'Bank', wallet: 'E-wallet', credit: 'Credit card', loan: 'Loan', custody: 'Held for someone'};
+const TYPE_LABEL = {cash: 'Cash', bank: 'Bank account', wallet: 'E-wallet', credit: 'Credit card', loan: 'Loan', receivable: 'Money owed to me', custody: 'Money I hold for someone'};
+const typeLabel = a => a.type === 'bank' ? (F.BANK_KINDS[a.subtype] || 'Savings') + ' account' : TYPE_LABEL[a.type];
+// What each account type's balance means, so the form never asks the wrong question.
+const ACCOUNT_FORM = {
+  cash: {balance: 'Cash on hand today', provider: null, digits: false, example: 'e.g. Wallet cash'},
+  bank: {balance: 'Balance today', provider: 'Bank', digits: true, example: 'e.g. Payroll savings'},
+  wallet: {balance: 'Balance today', provider: 'Provider (e.g. GCash, Maya)', digits: true, example: 'e.g. GCash'},
+  credit: {balance: 'Amount you owe on the card today', provider: 'Issuing bank', digits: true, limit: true, example: 'e.g. Visa card'},
+  loan: {balance: 'Amount still owed on the loan', provider: 'Lender', digits: true, example: 'e.g. Car loan'},
+  receivable: {balance: 'Amount owed to you today', provider: 'Who owes you', digits: false, example: 'e.g. Loan to a relative'},
+  custody: {balance: 'Amount you are holding for them', provider: 'Held for', digits: false, example: 'e.g. Family fund I keep'}
+};
 const JOURNAL_LABEL = {opening: 'Opening balance', income: 'Income', expense: 'Expense', 'card-purchase': 'Card purchase', 'card-payment': 'Card payment', 'loan-payment': 'Loan payment', 'loan-draw': 'Loan received', transfer: 'Transfer', advanced: 'Paid by someone else', reimburse: 'Paid back', refund: 'Refund', reversal: 'Reversal'};
 let syncText = 'Saved on this device', route = parseRoute(), schedulePending = false;
 
@@ -14,6 +26,7 @@ const store = createStore({onChange: (ws, {reason}) => {
   publishCalendar(ws);
   if (reason !== 'open') { try { parent.document.dispatchEvent(new parent.Event('fundit-workspace-change')); } catch {} }
   if (reason !== 'schedule') queueMicrotask(refreshSchedule);
+  if (reason !== 'rates' && reason !== 'schedule') queueMicrotask(() => updateRates());
   render();
 }});
 const W = () => store.state;
@@ -28,7 +41,7 @@ function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.
 function parseRoute() { const [section = 'home', id = ''] = location.hash.slice(1).split('/'); return {section: SECTIONS.some(s => s[0] === section) ? section : 'home', id}; }
 const go = hash => { location.hash = hash; };
 const opts = (list, selected, {blank} = {}) => (blank ? `<option value="">${esc(blank)}</option>` : '') + list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(selected ?? '') ? ' selected' : ''}>${esc(l)}</option>`).join('');
-const accountOpts = (filter = () => true, selected, blank) => opts(W().accounts.filter(a => !a.archived && filter(a)).map(a => [a.id, `${a.name} · ${TYPE_LABEL[a.type]}`]), selected, {blank});
+const accountOpts = (filter = () => true, selected, blank) => opts(W().accounts.filter(a => !a.archived && filter(a)).map(a => [a.id, `${a.name} · ${typeLabel(a)}`]), selected, {blank});
 const catOpts = (kind, selected) => opts(W().categories.filter(c => c.kind === kind && !c.archived).map(c => [c.id, c.name]), selected);
 const field = (label, inner, cls = '') => `<label class="field ${cls}"><span>${esc(label)}</span>${inner}</label>`;
 const moneyInput = (name, value = '', extra = '') => `<input class="money" name="${name}" inputmode="decimal" autocomplete="off" value="${value === '' || value == null ? '' : esc((value / 10 ** F.minorDigits(cur())).toFixed(F.minorDigits(cur())))}" ${extra}>`;
@@ -75,7 +88,7 @@ window.keepItAppFiles = Object.freeze({
     await store.replace(next, 'open');
     return {payload: JSON.stringify(next), identity: next.id};
   },
-  syncStatus(message) { syncText = message; paintSync(); }
+  syncStatus(message) { syncText = /no saved fundit workspace found/i.test(message) ? 'Ready: saves to KeepIt once you add something' : message; paintSync(); }
 });
 function paintSync() { const s = $('#sync'); if (!s) return; s.textContent = syncText; s.dataset.state = /saved in keepit|up to date|verified/i.test(syncText) ? 'ok' : /review|conflict|reconnect|trash/i.test(syncText) ? 'warn' : ''; }
 // Bill names, dates and states only (never amounts) so LiveIt's calendar can show them.
@@ -137,6 +150,7 @@ function homeView(ov) {
       <button class="btn primary" data-act="new-plan">Make a pay plan</button>
       ${ov.unresolved.length ? `<div class="notice"><strong>Needs your input:</strong><ul style="margin:6px 0 0;padding-left:20px">${ov.unresolved.map(u => `<li>${esc(u.name)} — ${esc(u.reason)}</li>`).join('')}</ul></div>` : ''}
       ${ov.stale.length ? `<p class="small muted">Not checked against a statement in the last month: ${ov.stale.map(a => esc(a.name)).join(', ')}. <a href="#accounts">Check balances</a></p>` : ''}
+      ${F.owedToMe(ws) ? `<div class="item"><div class="main">Owed to you</div>${money(F.owedToMe(ws))}</div>` : ''}
       ${ov.owed.length ? `<div><h3>Owed on cards and loans</h3>${ov.owed.map(o => `<div class="item"><div class="main">${esc(o.account.name)}</div>${money(o.owedMinor)}</div>`).join('')}</div>` : ''}
     </section>
   </div>`;
@@ -283,7 +297,7 @@ function activityView() {
 function entrySheet(kind = 'expense') {
   const ws = W();
   if (!ws.accounts.some(a => !a.archived)) { toast('Add an account first.'); return accountSheet(); }
-  const kinds = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer between my accounts'], ['payment', 'Pay a card or loan'], ['advanced', 'Someone paid for me'], ['reimburse', 'I paid someone back'], ['refund', 'Refund']];
+  const kinds = [['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Move money between my accounts (incl. lending and collecting)'], ['payment', 'Pay a card or loan'], ['advanced', 'Someone paid for me'], ['reimburse', 'I paid someone back'], ['refund', 'Refund']];
   const f = sheet({title: 'Add an entry', submit: 'Add', body: `
     ${field('What happened', `<select name="kind">${opts(kinds, kind)}</select>`)}
     <div class="form">
@@ -345,9 +359,9 @@ function importSheet() {
 function accountsView() {
   const ws = W();
   if (route.id) { const a = F.byId(ws.accounts, route.id); if (a) return accountDetail(a); }
-  const groups = [['Cash, bank and e-wallets', a => F.isLiquid(a)], ['Credit cards and loans (amount owed)', a => F.isLiability(a) && !a.archived], ['Held for someone else', a => a.type === 'custody' && !a.archived], ['Archived', a => a.archived]];
+  const groups = [['Cash, bank and e-wallets', a => F.isLiquid(a)], ['Time deposits (not counted as spendable)', a => a.type === 'bank' && a.subtype === 'time-deposit' && !a.archived], ['Money owed to me', a => a.type === 'receivable' && !a.archived], ['Credit cards and loans (amount I owe)', a => F.isLiability(a) && !a.archived], ['Money I hold for someone', a => a.type === 'custody' && !a.archived], ['Archived', a => a.archived]];
   return `<div class="row between"><h1>Accounts</h1><button class="btn primary" data-act="add-account">Add an account</button></div>
-  ${groups.map(([label, test]) => { const list = ws.accounts.filter(test); return list.length ? `<div class="section-title"><h2>${label}</h2></div><div class="card list">${list.map(a => `<a class="item" href="#accounts/${a.id}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(a.name)}${a.masked ? ` ··${esc(a.masked)}` : ''}</div><div class="sub">${esc(TYPE_LABEL[a.type])}${a.currency !== cur() ? ' · ' + esc(a.currency) : ''} · ${a.reconciledAt ? 'checked ' + dateLabel(a.reconciledAt) : 'not checked against a statement'}</div></div><div class="num">${money(F.balance(ws, a.id), {currency: a.currency})}</div></a>`).join('')}</div>` : ''; }).join('') || `<div class="card empty"><h2>No accounts yet</h2><p>Add each place you keep or owe money, with today’s balance.</p><button class="btn primary" data-act="add-account">Add an account</button></div>`}
+  ${groups.map(([label, test]) => { const list = ws.accounts.filter(test); return list.length ? `<div class="section-title"><h2>${label}</h2></div><div class="card list">${list.map(a => `<a class="item" href="#accounts/${a.id}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(a.name)}${a.masked ? ` ··${esc(a.masked)}` : ''}</div><div class="sub">${esc(typeLabel(a))}${a.currency !== cur() ? ' · ' + esc(a.currency) : ''} · ${a.reconciledAt ? 'checked ' + dateLabel(a.reconciledAt) : 'not checked against a statement'}</div></div><div class="num">${money(F.balance(ws, a.id), {currency: a.currency})}</div></a>`).join('')}</div>` : ''; }).join('') || `<div class="card empty"><h2>No accounts yet</h2><p>Add each place you keep or owe money, with today’s balance.</p><button class="btn primary" data-act="add-account">Add an account</button></div>`}
   <div class="section-title"><h2>People</h2><button class="btn sm" data-act="add-person">Add a person</button></div>
   <div class="card list">${ws.people.length ? ws.people.map(p => { const owe = F.owedTo(ws, p.id); return `<div class="item"><div class="main">${esc(p.name)}</div><div class="sub">${owe ? `You owe ${money(owe)}` : ''}</div></div>`; }).join('') : '<p class="muted">Add people you support, share costs with, or who pay for things for you.</p>'}</div>`;
 }
@@ -358,27 +372,46 @@ function accountDetail(a) {
     const v = F.sum(j.postings.filter(p => p.l === ledger).map(p => p.d - p.c)) * (F.isLiability(a) ? -1 : 1); run += v; return {j, v, run};
   }).reverse().slice(0, 200);
   return `<a href="#accounts">← Accounts</a><div class="row between" style="margin-top:8px"><h1>${esc(a.name)}</h1><div class="num" style="font-size:24px;font-weight:700">${money(F.balance(ws, a.id), {currency: a.currency})}</div></div>
-  <p class="muted">${esc(TYPE_LABEL[a.type])}${F.isLiability(a) ? ' · amount owed' : ''} · as of today${a.creditLimitMinor ? ' · limit ' + money(a.creditLimitMinor, {currency: a.currency}) : ''}</p>
+  <p class="muted">${esc(typeLabel(a))}${F.isLiability(a) ? ' · amount owed' : a.type === 'receivable' ? ' · owed to you' : ''} · as of today${a.creditLimitMinor ? ' · limit ' + money(a.creditLimitMinor, {currency: a.currency}) : ''}</p>
   <div class="row"><button class="btn" data-act="reconcile" data-id="${a.id}">Check against a statement</button>${a.archived ? '' : `<button class="btn danger" data-act="archive" data-id="${a.id}">Archive</button>`}</div>
   <div class="card list" style="margin-top:14px">${rows.map(({j, v, run}) => `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${j.reversedBy ? ' · reversed' : ''}</div></div><div class="num">${money(v, {sign: true, currency: a.currency})}</div><div class="num muted small" style="width:9em;text-align:right">${money(run, {currency: a.currency})}</div></div>`).join('') || '<p class="muted">No entries yet.</p>'}</div>`;
 }
+const accountFields = (prefix = '', type = 'bank') => `<div class="form" data-account-fields>
+    ${field('Type', `<select name="${prefix}type">${opts(Object.entries(TYPE_LABEL).map(([k, l]) => [k, k === 'bank' ? 'Bank account' : l]), type)}</select>`)}
+    ${field('Kind of bank account', `<select name="${prefix}subtype">${opts(Object.entries(F.BANK_KINDS), 'savings')}</select>`, 'acct-bank')}
+    ${field('Name', `<input name="${prefix}name" placeholder="e.g. Payroll savings">`, 'wide')}
+    ${field('Balance today', moneyInput(prefix + 'opening', ''), 'acct-balance')}
+    ${field('As of', dateInput(prefix + 'openingDate'))}
+    ${field('Bank', `<input name="${prefix}institution">`, 'acct-provider')}
+    ${field('Last 4 digits (optional)', `<input name="${prefix}masked" inputmode="numeric" maxlength="4">`, 'acct-digits')}
+    ${field('Credit limit (optional)', moneyInput(prefix + 'limit'), 'acct-limit')}
+    ${field('Currency', `<input name="${prefix}currency" value="${esc(cur())}" maxlength="3" style="text-transform:uppercase">`)}
+  </div>`;
+// Show only the fields that make sense for the chosen account type, with the right wording.
+function wireAccountFields(f, prefix = '') {
+  const sync = () => {
+    const t = f.elements[prefix + 'type'].value, spec = ACCOUNT_FORM[t];
+    const show = (cls, on) => { const el = f.querySelector('.' + cls); if (el) el.hidden = !on; };
+    show('acct-bank', t === 'bank'); show('acct-provider', !!spec.provider); show('acct-digits', spec.digits); show('acct-limit', !!spec.limit);
+    f.querySelector('.acct-balance > span').textContent = spec.balance;
+    if (spec.provider) f.querySelector('.acct-provider > span').textContent = spec.provider + ' (optional)';
+    f.elements[prefix + 'name'].placeholder = spec.example;
+  };
+  f.elements[prefix + 'type'].addEventListener('change', sync); sync();
+}
+function readAccount(f, prefix = '') {
+  const currency = val(f, prefix + 'currency').toUpperCase() || cur(), type = val(f, prefix + 'type');
+  if (!/^[A-Z]{3}$/.test(currency)) throw Error('Use a three-letter currency code such as PHP.');
+  if (!val(f, prefix + 'name')) throw Error('Give the account a name.');
+  const opening = F.parseMoney(val(f, prefix + 'opening') || '0', currency); if (opening == null || opening < 0) throw Error('Enter the amount as a positive number.');
+  const spec = ACCOUNT_FORM[type];
+  return {name: val(f, prefix + 'name'), type, subtype: type === 'bank' ? val(f, prefix + 'subtype') : null, currency, openingMinor: opening, openingDate: val(f, prefix + 'openingDate'),
+    institution: spec.provider ? val(f, prefix + 'institution') : '', masked: spec.digits ? val(f, prefix + 'masked') : '', creditLimitMinor: spec.limit ? readMoney(f, prefix + 'limit', {required: false}) : null};
+}
 function accountSheet() {
-  sheet({title: 'Add an account', submit: 'Add account', body: `<div class="form">
-    ${field('Name', '<input name="name" required placeholder="e.g. Payroll account">', 'wide')}
-    ${field('Type', `<select name="type">${opts(Object.entries(TYPE_LABEL), 'bank')}</select>`)}
-    ${field('Currency', `<input name="currency" value="${esc(cur())}" maxlength="3" style="text-transform:uppercase">`)}
-    ${field('Balance today (amount owed for cards and loans)', moneyInput('opening', ''))}
-    ${field('As of', dateInput('openingDate'))}
-    ${field('Bank or provider (optional)', '<input name="institution">')}
-    ${field('Last 4 digits (optional)', '<input name="masked" inputmode="numeric" maxlength="4" pattern="\\d{4}">')}
-    ${field('Credit limit (cards, optional)', moneyInput('limit'))}
-    <p class="small muted wide">Never enter full card numbers, CVVs or passwords. FundIt does not need them.</p></div>`,
-    async onSubmit(f) {
-      const currency = val(f, 'currency').toUpperCase() || cur();
-      if (!/^[A-Z]{3}$/.test(currency)) throw Error('Use a three-letter currency code such as PHP.');
-      const opening = F.parseMoney(val(f, 'opening') || '0', currency); if (opening == null || opening < 0) throw Error('Enter the balance as a positive amount.');
-      await act(d => F.addAccount(d, {name: val(f, 'name'), type: val(f, 'type'), currency, openingMinor: opening, openingDate: val(f, 'openingDate'), institution: val(f, 'institution'), masked: val(f, 'masked'), creditLimitMinor: readMoney(f, 'limit', {required: false})}), 'Account added.');
-    }});
+  const f = sheet({title: 'Add an account', submit: 'Add account', body: `${accountFields()}<p class="small muted">Never enter full card numbers, CVVs or passwords. FundIt does not need them.</p>`,
+    async onSubmit(f) { const input = readAccount(f); await act(d => F.addAccount(d, input), 'Account added.'); }});
+  wireAccountFields(f);
 }
 
 // ---------- forecast ----------
@@ -457,9 +490,7 @@ function settingsView() {
   return `<h1>Settings</h1>
   <section class="card stack" style="margin-top:14px"><h2>Money</h2>
     <div class="form">${field('Main currency', `<input value="${esc(s.currency)}" disabled>`)}${field('Time zone', `<input id="tz" value="${esc(s.timeZone)}">`)}</div>
-    <h3>Exchange rates</h3><p class="small muted">How many ${esc(s.currency)} one unit of another currency is worth. Without a rate, totals say they are incomplete instead of counting it as zero.</p>
-    <div class="list">${Object.entries(s.rates || {}).map(([k, v]) => `<div class="item"><div class="main">1 ${esc(k)} = ${esc(v)} ${esc(s.currency)}</div><button class="btn sm danger" data-act="rate-del" data-id="${esc(k)}">Remove</button></div>`).join('')}</div>
-    <div class="row"><input id="rate-code" placeholder="USD" maxlength="3" style="width:6em;text-transform:uppercase" aria-label="Currency code"><input id="rate-val" placeholder="56.10" inputmode="decimal" style="width:8em" aria-label="Rate"><button class="btn sm" data-act="rate-add">Add rate</button></div>
+    <h3>Exchange rates</h3>${ratesPanel()}
     <h3>Categories</h3><div class="row">${ws.categories.filter(c => !c.archived).map(c => chip(c.name, c.kind === 'income' ? '' : 'quiet')).join(' ')}</div>
     <div class="row"><input id="cat-name" placeholder="New category" aria-label="New category name"><select id="cat-kind" aria-label="Category type">${opts([['expense', 'Spending'], ['income', 'Income']], 'expense')}</select><button class="btn sm" data-act="cat-add">Add</button></div>
     <label class="check"><input type="checkbox" id="calendar" ${s.calendar === false ? '' : 'checked'}> Show bill due dates on the LiveIt calendar (names and dates only, never amounts)</label>
@@ -468,6 +499,32 @@ function settingsView() {
     <p class="small muted">FundIt saves on this device and, when KeepIt is connected, in your KeepIt folder on OneDrive with earlier versions kept. A backup file is an extra copy you control, locked with a passphrase.</p>
     <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
   <section class="card stack" style="margin-top:14px"><h2>Remove from this device</h2><p class="small muted">Deletes FundIt’s copy on this device only. Your KeepIt copy and backups stay.</p><div><button class="btn danger" data-act="wipe">Remove FundIt from this device</button></div></section>`;
+}
+
+// ---------- exchange rates ----------
+const foreignInUse = ws => [...new Set(ws.accounts.filter(a => !a.archived && a.currency !== ws.settings.currency).map(a => a.currency))];
+function ratesPanel() {
+  const ws = W(), base = ws.settings.currency, used = foreignInUse(ws), extra = Object.keys(ws.settings.rates || {}).filter(c => !used.includes(c));
+  const line = c => { const r = F.rateFor(ws, c);
+    return `<div class="item"><div class="main"><div class="title">1 ${esc(c)} = ${r ? esc(r.rate) + ' ' + esc(base) : 'no rate yet'}</div><div class="sub">${!r ? 'Will update when online' : r.source === 'yours' ? 'Your own rate' : 'Automatic, ' + esc(dateLabel(r.date))}</div></div>${r?.source === 'yours' ? `<button class="btn sm" data-act="rate-del" data-id="${esc(c)}">Use automatic</button>` : `<button class="btn sm" data-act="rate-own" data-id="${esc(c)}">Use my own rate</button>`}</div>`; };
+  return `<p class="small muted">Updated automatically each day when you are online, from ${esc(RATE_SOURCE)}. Only currency codes are sent. Without any rate, totals say they are incomplete instead of counting the money as zero.</p>
+    ${used.length + extra.length ? `<div class="list">${[...used, ...extra].map(line).join('')}</div><div><button class="btn sm" data-act="rates-now">Update now</button></div>` : `<p class="small muted">All your accounts are in ${esc(base)}. Rates appear here when you add an account in another currency.</p>`}`;
+}
+let ratesBusy = false;
+async function updateRates({force = false, tell = false} = {}) {
+  const ws = W(); if (!ws || ratesBusy) return;
+  const need = foreignInUse(ws).filter(c => !ws.settings.rates?.[c]);
+  if (!need.length) { if (tell) toast('No automatic rates needed.'); return; }
+  const fresh = c => { const a = ws.settings.autoRates?.[c]; return a?.fetchedAt && Date.now() - Date.parse(a.fetchedAt) < 12 * 3600e3; };
+  if (!force && need.every(fresh)) return;
+  if (!navigator.onLine) { if (tell) toast('Offline: the last rates are kept until you are online.'); return; }
+  ratesBusy = true;
+  try {
+    const got = await fetchRates(ws.settings.currency, need);
+    if (Object.keys(got.rates).length) await store.change(d => { F.setAutoRates(d, got.rates, {date: got.date, source: RATE_SOURCE}); }, 'rates');
+    if (tell) toast(got.missing.length ? `Updated. No rate available for ${got.missing.join(', ')}; set your own.` : 'Rates updated.');
+  } catch { if (tell) toast('Could not reach the rates service. The last rates are kept.'); }
+  finally { ratesBusy = false; }
 }
 
 // ---------- files ----------
@@ -486,11 +543,22 @@ document.addEventListener('click', async ev => {
       case 'add-person': sheet({title: 'Add a person', body: field('Name', '<input name="name" required>'), onSubmit: async f => { await act(d => F.addPerson(d, {name: val(f, 'name')}), 'Added.'); }}); break;
       case 'add-entry': entrySheet(b.dataset.kind); break;
       case 'import': importSheet(); break;
-      case 'add-income':
-        if (!ws.accounts.some(x => !x.archived && !F.isLiability(x))) { toast('Add the account your income goes into first.'); accountSheet(); break; }
-        sheet({title: 'Add income', body: `<div class="form">${field('Name', '<input name="name" required placeholder="e.g. Salary">', 'wide')}${field('Paid into', `<select name="accountId">${accountOpts(x => !F.isLiability(x))}</select>`)}${field('Usual amount (after deductions)', moneyInput('amount'))}${field('How often', `<select name="freq">${opts([['monthly', 'Monthly'], ['fortnightly', 'Every 2 weeks'], ['weekly', 'Weekly'], ['annual', 'Yearly'], ['once', 'Once only'], ['', 'Irregular']], 'monthly')}</select>`)}${field('Next pay date', dateInput('anchor'))}${field('If paid on a weekend', `<select name="adjust">${opts([['none', 'Keep the date'], ['previous', 'Paid the working day before'], ['next', 'Paid the next working day']], 'previous')}</select>`)}</div><p class="small muted">Twice a month (e.g. 15th and 30th)? Add two monthly incomes.</p>`,
-          onSubmit: async f => { const freq = val(f, 'freq'); await act(d => F.addIncomeSource(d, {name: val(f, 'name'), accountId: val(f, 'accountId'), expectedMinor: readMoney(f, 'amount', {required: false}), schedule: freq ? {freq, anchor: val(f, 'anchor'), adjust: val(f, 'adjust')} : null}), 'Income added.'); }});
+      case 'add-income': {
+        const into = ws.accounts.filter(x => !x.archived && F.isLiquid(x));
+        const f = sheet({title: 'Set up income', body: `<div class="form">${field('Name', '<input name="name" required placeholder="e.g. Salary">', 'wide')}
+          ${field('Paid into', `<select name="accountId">${opts([...into.map(x => [x.id, `${x.name} · ${typeLabel(x)}`]), ['__new', '+ A new account']], into[0]?.id || '__new')}</select>`, 'wide')}</div>
+          <fieldset data-new-account style="border:1px solid var(--line);border-radius:14px;padding:12px"><legend class="small muted">New account for this income</legend>${accountFields('n-', 'bank')}</fieldset>
+          <div class="form">${field('Usual amount (after deductions)', moneyInput('amount'))}${field('How often', `<select name="freq">${opts([['monthly', 'Monthly'], ['fortnightly', 'Every 2 weeks'], ['weekly', 'Weekly'], ['annual', 'Yearly'], ['once', 'Once only'], ['', 'Irregular']], 'monthly')}</select>`)}${field('Next pay date', dateInput('anchor'))}${field('If paid on a weekend', `<select name="adjust">${opts([['none', 'Keep the date'], ['previous', 'Paid the working day before'], ['next', 'Paid the next working day']], 'previous')}</select>`)}</div><p class="small muted">Paid twice a month (e.g. 15th and 30th)? Add two monthly incomes.</p>`,
+          onSubmit: async f => {
+            const freq = val(f, 'freq'), isNew = val(f, 'accountId') === '__new', acct = isNew ? readAccount(f, 'n-') : null;
+            if (acct && !F.isLiquid({...acct, archived: false})) throw Error('Income goes into cash, a savings or current account, or an e-wallet.');
+            await act(d => { const accountId = isNew ? F.addAccount(d, acct).id : val(f, 'accountId'); return F.addIncomeSource(d, {name: val(f, 'name'), accountId, expectedMinor: readMoney(f, 'amount', {required: false}), schedule: freq ? {freq, anchor: val(f, 'anchor'), adjust: val(f, 'adjust')} : null}); }, isNew ? 'Account and income added.' : 'Income added.');
+          }});
+        wireAccountFields(f, 'n-');
+        const t = f.elements['n-type']; t.innerHTML = opts([['bank', 'Bank account'], ['wallet', 'E-wallet'], ['cash', 'Cash']], 'bank'); t.dispatchEvent(new Event('change'));
+        const toggle = () => { f.querySelector('[data-new-account]').hidden = f.elements.accountId.value !== '__new'; }; f.elements.accountId.addEventListener('change', toggle); toggle();
         break;
+      }
       case 'add-bill': sheet({title: 'Add a bill or commitment', wide: true, body: billForm(null), onSubmit: async f => {
         const b2 = readBill(f); await act(d => F.addObligation(d, {name: val(f, 'name'), payee: val(f, 'payee'), categoryId: val(f, 'categoryId'), fundingAccountId: val(f, 'fundingAccountId') || null, payToAccountId: val(f, 'payToAccountId') || null, recipientId: val(f, 'recipientId') || null, ...b2}), 'Bill added.'); }}); break;
       case 'edit-bill': sheet({title: 'Change ' + F.byId(ws.obligations, id).name, wide: true, body: billForm(F.byId(ws.obligations, id)) + '<p class="small muted">Earlier due dates keep their old terms. Due dates already funded or paid are not changed.</p>', onSubmit: async f => { const b2 = readBill(f); await act(d => F.reviseObligation(d, id, {...b2, from: val(f, 'from')}), 'Saved.'); }}); break;
@@ -536,8 +604,10 @@ document.addEventListener('click', async ev => {
       case 'export-csv': { const rows = [['Date', 'Type', 'Description', 'Account', 'Category', 'Amount', 'Currency']];
         for (const j of ws.journals.filter(j => j.date >= b.dataset.from && j.date <= b.dataset.to).sort((x, y) => x.date.localeCompare(y.date))) for (const p of j.postings) if (p.l.startsWith('acct:')) rows.push([j.date, JOURNAL_LABEL[j.type] || j.type, j.memo, F.byId(ws.accounts, p.l.slice(5))?.name || '', j.categoryId ? F.byId(ws.categories, j.categoryId)?.name || '' : '', ((p.d - p.c) / 10 ** F.minorDigits(p.cur || j.currency)).toFixed(F.minorDigits(p.cur || j.currency)), p.cur || j.currency]);
         download(`FundIt_entries_${b.dataset.from}_${b.dataset.to}.csv`, rows.map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv'); break; }
+      case 'rates-now': await updateRates({force: true, tell: true}); break;
+      case 'rate-own': { const c = id; sheet({title: 'Your own rate for ' + c, body: `<p class="muted">How many ${esc(cur())} one ${esc(c)} is worth. Your rate is used instead of the automatic one until you remove it.</p>${field('1 ' + c + ' =', `<input name="rate" inputmode="decimal" value="${esc(F.rateFor(ws, c)?.rate || '')}">`)}`, onSubmit: async f => { const r = val(f, 'rate'); if (!(Number(r) > 0)) throw Error('Enter a rate above zero.'); await act(d => { d.settings.rates[c] = r; }, 'Your rate is now used for ' + c + '.'); }}); break; }
       case 'rate-add': { const code = $('#rate-code').value.trim().toUpperCase(), rate = $('#rate-val').value.trim(); if (!/^[A-Z]{3}$/.test(code) || !(Number(rate) > 0)) { toast('Enter a currency code and a rate above zero.'); break; } await act(d => { d.settings.rates[code] = rate; }, 'Rate added.'); break; }
-      case 'rate-del': await act(d => { delete d.settings.rates[id]; }, 'Removed.'); break;
+      case 'rate-del': await act(d => { delete d.settings.rates[id]; }, 'Back to the automatic rate.'); updateRates({}); break;
       case 'cat-add': { const name = $('#cat-name').value.trim(); if (!name) break; await act(d => { d.categories.push({id: 'cat-' + crypto.randomUUID().slice(0, 8), name, kind: $('#cat-kind').value}); }, 'Category added.'); break; }
       case 'save-settings': { const tz = $('#tz').value.trim(); try { new Intl.DateTimeFormat('en', {timeZone: tz}); } catch { toast('Unknown time zone.'); break; } await act(d => { d.settings.timeZone = tz; d.settings.calendar = $('#calendar').checked; }, 'Settings saved.'); break; }
       case 'backup': sheet({title: 'Download a locked backup', submit: 'Download', body: `<p class="muted">Choose a passphrase. Without it the backup cannot be opened, by you or anyone else.</p><div class="form">${field('Passphrase', '<input type="password" name="p1" autocomplete="new-password" minlength="8">')}${field('Again', '<input type="password" name="p2" autocomplete="new-password">')}</div>`,
@@ -572,7 +642,8 @@ $('#hide').addEventListener('click', () => { localStorage.setItem('fundit.hide',
 window.addEventListener('hashchange', () => { route = parseRoute(); render(); window.scrollTo(0, 0); });
 window.addEventListener('online', () => { syncText = 'Saved on this device'; paintSync(); });
 
-const ready = store.load().then(() => { render(); refreshSchedule(); window.dispatchEvent(new Event('fundit-ready')); }).catch(e => {
+window.addEventListener('online', () => updateRates());
+const ready = store.load().then(() => { render(); refreshSchedule(); updateRates(); window.dispatchEvent(new Event('fundit-ready')); }).catch(e => {
   $('#view').innerHTML = `<div class="notice bad">FundIt could not open its data on this device: ${esc(e.message)}. Nothing was changed or deleted.</div>`; throw e;
 });
 window.FundItTest = {store, F};

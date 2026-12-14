@@ -103,16 +103,38 @@ const audit = (ws, action, entityId, detail = '') => { ws.audit.push({at: new Da
 export const byId = (list, id) => list.find(x => x.id === id);
 export const account = (ws, id) => { const a = byId(ws.accounts, id); req(a, 'Account not found.'); return a; };
 export const isLiability = a => a.type === 'credit' || a.type === 'loan';
-export const isLiquid = a => ['cash', 'bank', 'wallet'].includes(a.type) && !a.archived;
+// Spendable money: cash, e-wallets and bank accounts other than time deposits.
+export const isLiquid = a => ['cash', 'bank', 'wallet'].includes(a.type) && a.subtype !== 'time-deposit' && !a.archived;
+export const ACCOUNT_TYPES = ['cash', 'bank', 'wallet', 'credit', 'loan', 'receivable', 'custody'];
+export const BANK_KINDS = {savings: 'Savings', current: 'Current', 'time-deposit': 'Time deposit'};
+// The rate used for a currency: your own rate wins, then the latest automatic rate.
+export function rateFor(ws, currency) {
+  if (currency === ws.settings.currency) return {rate: '1', source: 'same'};
+  const own = ws.settings.rates?.[currency]; if (own) return {rate: own, source: 'yours'};
+  const auto = ws.settings.autoRates?.[currency]; if (auto?.rate) return {rate: auto.rate, source: 'automatic', date: auto.date};
+  return null;
+}
+// Fold fetched rates in. Each is "how many of the main currency one unit is worth".
+export function setAutoRates(ws, rates, {date, source}) {
+  ws.settings.autoRates ||= {};
+  let changed = false;
+  for (const [cur, rate] of Object.entries(rates)) {
+    req(/^[A-Z]{3}$/.test(cur) && Number(rate) > 0, 'Bad exchange rate.');
+    const prev = ws.settings.autoRates[cur];
+    if (prev?.rate !== String(rate) || prev?.date !== date) { ws.settings.autoRates[cur] = {rate: String(rate), date, source, fetchedAt: new Date().toISOString()}; changed = true; }
+  }
+  return changed;
+}
 
 // ---------- accounts and people ----------
 export function addPerson(ws, {name, roles = []}) { req(name?.trim(), 'Enter a name.'); const p = {id: uid(), name: name.trim(), roles}; ws.people.push(p); return p; }
-export function addAccount(ws, {name, type = 'bank', currency = ws.settings.currency, openingMinor = 0, openingDate, ownerId = null, institution = '', masked = '', creditLimitMinor = null}) {
+export function addAccount(ws, {name, type = 'bank', subtype = null, currency = ws.settings.currency, openingMinor = 0, openingDate, ownerId = null, institution = '', masked = '', creditLimitMinor = null}) {
   req(name?.trim(), 'Enter an account name.');
-  req(['cash', 'bank', 'wallet', 'credit', 'loan', 'custody'].includes(type), 'Unknown account type.');
+  req(ACCOUNT_TYPES.includes(type), 'Unknown account type.');
+  req(type !== 'bank' || !subtype || BANK_KINDS[subtype], 'Unknown bank account kind.');
   req(isInt(openingMinor), 'Enter a valid opening balance.');
   req(!/\d{12,}/.test(masked.replace(/\D/g, '').length > 4 ? masked : ''), 'Only keep the last four digits of an account or card number.');
-  const a = {id: uid(), name: name.trim(), type, currency, openingDate: openingDate || today(ws.settings.timeZone), ownerId, institution, masked: masked.replace(/\D/g, '').slice(-4), creditLimitMinor, archived: false, reconciledAt: null};
+  const a = {id: uid(), name: name.trim(), type, subtype: type === 'bank' ? subtype || 'savings' : null, currency, openingDate: openingDate || today(ws.settings.timeZone), ownerId, institution, masked: masked.replace(/\D/g, '').slice(-4), creditLimitMinor, archived: false, reconciledAt: null};
   ws.accounts.push(a);
   if (openingMinor) postJournal(ws, {date: a.openingDate, type: 'opening', memo: 'Opening balance', currency, source: 'opening:' + a.id,
     postings: isLiability(a) ? [{l: 'equity:opening', d: openingMinor}, {l: 'acct:' + a.id, c: openingMinor}] : [{l: 'acct:' + a.id, d: openingMinor}, {l: 'equity:opening', c: openingMinor}]});
@@ -205,6 +227,8 @@ export function recordRefund(ws, {date, accountId, amountMinor, categoryId = 'ca
   req(amountMinor > 0, 'Enter an amount above zero.');
   return postJournal(ws, {date, type: 'refund', memo, categoryId, accountId, postings: [{l: 'acct:' + accountId, d: amountMinor}, {l: 'exp:' + categoryId, c: amountMinor}]});
 }
+// Money others owe you, recorded in 'Money owed to me' accounts.
+export function owedToMe(ws) { return sum(ws.accounts.filter(a => a.type === 'receivable' && !a.archived).map(a => balance(ws, a.id))); }
 export function owedTo(ws, personId) { return -ledgerBalance(ws, 'pay:' + personId) || 0; }
 
 // ---------- reports ----------
@@ -338,7 +362,7 @@ export function liquidCash(ws, {asOf, currency = ws.settings.currency} = {}) {
   for (const a of ws.accounts) if (isLiquid(a)) {
     const b = balance(ws, a.id, {asOf});
     if (a.currency === currency) v += b;
-    else { const rate = ws.settings.rates?.[a.currency]; if (rate) v += Math.round(b * Number(rate) * 10 ** (minorDigits(currency) - minorDigits(a.currency))); else incomplete.push(a.currency); }
+    else { const r = currency === ws.settings.currency ? rateFor(ws, a.currency) : null; if (r) v += Math.round(b * Number(r.rate) * 10 ** (minorDigits(currency) - minorDigits(a.currency))); else incomplete.push(a.currency); }
   }
   return {amountMinor: v, incomplete: [...new Set(incomplete)]};
 }

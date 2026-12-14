@@ -227,3 +227,11 @@ Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`,
 - **LiveIt**: bill names and due dates (never amounts) appear on the LiveIt calendar in Personal; can be turned off in FundIt settings.
 - Tests: `partners/fundit/tests/engine.test.mjs` (handover T01–T17, T20–T25 and fixtures), `partners/design/fundit.browser.mjs`, FundIt two-device step in `partners/connected/liveit-calendar.browser.mjs`.
 - Not yet: funds/insurance/assets/scenarios (P1), investments/retirement/tax (P2), receipt attachments from KeepIt, loan schedules, app lock (native app), encrypted KeepIt copy (the OneDrive copy is in the owner's own account, unencrypted).
+
+## 2026-12-14 · FundIt accounts, income setup and exchange rates (KI-062)
+- Bank accounts have a kind (Savings, Current, Time deposit). Time deposits are not counted as spendable cash.
+- New account type "Money owed to me" (collectible), separate from "Money I hold for someone". Lending and collecting are transfers, never income or spending.
+- The account form shows only the fields that fit the type, with matching wording (e.g. "Amount you owe on the card today"; credit limit only for cards).
+- "Set up income" opens the income form and can create its account inline, instead of jumping to the account form.
+- Exchange rates update automatically (Frankfurter, daily when online, codes only sent); "Use my own rate" overrides per currency.
+- Status wording: an empty FundIt with nothing in KeepIt now says it will save once something is added. App name kept clear of iPad window controls.

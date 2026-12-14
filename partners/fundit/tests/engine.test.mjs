@@ -258,3 +258,26 @@ test('executing a plan line cannot overdraw a cash account', () => {
   F.recordExpense(ws, {date: '2027-01-02', accountId: bank.id, amountMinor: P(500)});
   assert.throws(() => F.executeAllocation(ws, c.id, a.id, {date: '2027-01-05'}), /Not enough/);
 });
+
+test('bank kinds, money owed to me, and time deposits kept out of spendable cash', () => {
+  const {ws, bank} = setup(10000);
+  assert.equal(bank.subtype, 'savings');
+  F.addAccount(ws, {name: 'Time deposit', type: 'bank', subtype: 'time-deposit', openingMinor: P(50000), openingDate: '2027-01-01'});
+  const owed = F.addAccount(ws, {name: 'Loan to cousin', type: 'receivable', openingMinor: P(3000), openingDate: '2027-01-01'});
+  assert.equal(F.liquidCash(ws, {asOf: '2027-01-02'}).amountMinor, P(10000));
+  F.recordTransfer(ws, {date: '2027-01-03', fromId: owed.id, toId: bank.id, amountMinor: P(1000), memo: 'Collected'});
+  assert.equal(F.owedToMe(ws), P(2000)); assert.equal(F.expenseTotal(ws), 0); assert.equal(F.incomeTotal(ws), 0);
+  assert.throws(() => F.addAccount(ws, {name: 'x', type: 'bank', subtype: 'weird'}), /kind/);
+});
+
+test('automatic exchange rates are used unless you set your own', () => {
+  const {ws} = setup(0);
+  F.addAccount(ws, {name: 'USD', type: 'bank', currency: 'USD', openingMinor: 10000, openingDate: '2027-01-01'});
+  assert.deepEqual(F.liquidCash(ws, {asOf: '2027-01-02'}).incomplete, ['USD']);
+  assert.equal(F.setAutoRates(ws, {USD: '58.25'}, {date: '2027-01-02', source: 'test'}), true);
+  assert.equal(F.setAutoRates(ws, {USD: '58.25'}, {date: '2027-01-02', source: 'test'}), false);
+  assert.equal(F.liquidCash(ws, {asOf: '2027-01-02'}).amountMinor, 582500);
+  ws.settings.rates.USD = '56';
+  assert.equal(F.liquidCash(ws, {asOf: '2027-01-02'}).amountMinor, 560000);
+  assert.equal(F.rateFor(ws, 'USD').source, 'yours');
+});

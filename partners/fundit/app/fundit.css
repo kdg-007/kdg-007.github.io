@@ -4,6 +4,7 @@
 --line:light-dark(#e1ddd2,#25392f);--green:light-dark(#1d4e3c,#1b5a44);--green-ink:#eaf5ef;--green-soft:light-dark(#dcece3,#173a2d);
 --gold:light-dark(#a8691e,#e3a95a);--gold-soft:light-dark(#f8ead6,#3a2b17);--ok:light-dark(#2f7a55,#5cc58f);--warn:light-dark(#a86a00,#f0b445);--bad:light-dark(#b23a2c,#ff7b6b);--bad-soft:light-dark(#fbe3df,#3a1d19)}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif}
 h1,h2,h3{margin:0;letter-spacing:-.015em}h1{font-size:clamp(26px,3.6vw,36px);line-height:1.1}h2{font-size:20px}h3{font-size:16px}
@@ -13,7 +14,9 @@ button,input,select,textarea{font:inherit;font-size:16px;color:inherit}button{cu
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}.stack{display:grid;gap:12px}
 .top{background:var(--green);color:var(--green-ink);position:sticky;top:0;z-index:20}
 .top .bar{display:flex;align-items:center;gap:12px;min-height:56px;padding:env(safe-area-inset-top) max(16px,var(--connected-controls-width,0px)) 0 16px}
-.brand{font-weight:700;font-size:20px}.sync{border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;background:#ffffff22;max-width:44ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brand{font-weight:700;font-size:20px}
+/* iPad windows draw their close/resize dots over the top-left corner; keep the name clear of them. */
+@media (pointer:coarse) and (min-width:700px){.brand{margin-left:64px}}.sync{border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;background:#ffffff22;max-width:44ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sync[data-state=ok]{background:#2f7a55}.sync[data-state=warn]{background:#a8691e}
 .eye{background:#ffffff22;border:0;color:inherit;border-radius:10px;min-height:36px;padding:0 12px;font-weight:600}
 .layout{display:grid;grid-template-columns:210px 1fr;min-height:calc(100dvh - 56px)}
