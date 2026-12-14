@@ -235,3 +235,8 @@ Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`,
 - "Set up income" opens the income form and can create its account inline, instead of jumping to the account form.
 - Exchange rates update automatically (Frankfurter, daily when online, codes only sent); "Use my own rate" overrides per currency.
 - Status wording: an empty FundIt with nothing in KeepIt now says it will save once something is added. App name kept clear of iPad window controls.
+
+## 2026-12-14 · FundIt budgets, dashboard and assets (KI-063)
+- Budgets screen: a monthly budget per spending category, changed from a month onward (earlier months keep theirs). Every expense in a budgeted category counts against it and draws down the money pay plans set aside for it; refunds and reversals give it back. Budget lines in plans say "used as you spend" instead of "Mark paid". Budgets no longer clutter the Bills list.
+- Home is a dashboard: net worth, cash on hand, free to spend, spent this month; budget bars (over budget in red with "Over by"), net worth by month end, income vs spending (6 months), cash ahead (60 days, low point). Hover values, "Show as table" for each chart, amounts blur with Hide amounts.
+- Property, vehicles and other assets: estimated value, optional linked loan (e.g. condo + mortgage) showing your share; "Update value" is a revaluation that changes net worth but is never income or spending. Assets are not spendable cash.

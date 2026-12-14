@@ -47,7 +47,7 @@ async function check(browser,name){
   await app.getByRole('button',{name:'Set up income'}).first().click();
   assert.equal(await sheet.locator('[name="accountId"]').inputValue(),'__new');
   await fill('name','Salary');await fill('n-name','Payroll');await fill('n-opening','40,000');await fill('amount','45000');await fill('anchor',day(10));await shot('income');await save();
-  await app.locator('#nav a[href="#accounts"]').click();
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
   assert.match(await app.locator('main').textContent(),/Payroll[\s\S]*Savings account[\s\S]*40,000\.00/);
   // The account form asks the right question for each type
   await app.getByRole('button',{name:'Add an account'}).click();
@@ -100,6 +100,35 @@ async function check(browser,name){
   await fill('closingMinor','1000');await fill('minimumMinor','500');await save();await app.getByText('₱500.00').first().waitFor();
   await shot('debt');
   assert.match(await main(),/Minimum due\s*₱500\.00/);
+  // Budgets: spending in a budgeted category counts against it automatically
+  await app.locator('#nav a[href="#budgets"]').click();await app.getByRole('heading',{name:'Budgets'}).waitFor();
+  await app.locator('[data-budget="cat-food"]').fill('6000');await app.getByRole('button',{name:'Save budgets'}).click();
+  const foodRow=app.locator('tbody tr',{hasText:'Food'}).first();
+  await foodRow.getByText('₱5,000.00').waitFor();assert.match(await foodRow.textContent(),/₱1,000\.00/);
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('button',{name:'Add expense'}).click();
+  await fill('amount','5500');await fill('memo','Groceries');await pick('accountId','Payroll · Savings account');await pick('categoryId','Food');await save();
+  await app.locator('#nav a[href="#budgets"]').click();await app.locator('tbody tr',{hasText:'Food'}).first().getByText('▲ over').waitFor();
+  assert.match(await main(),/Over budget\s*₱500\.00/);
+  // Bills list leaves budgets to the Budgets screen
+  await app.locator('#nav a[href="#bills"]').click();assert.doesNotMatch(await main(),/Food budget/);
+  // Dashboard: net worth, budget bars, charts with hover values and a table view
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
+  assert.match(await main(),/Net worth\s*₱/);assert.match(await main(),/Food[\s\S]*▲ Over by[\s\S]*₱500\.00/);
+  assert.ok(await app.locator('svg[aria-label^="Income and spending"]').count());
+  const hit=app.locator('svg[aria-label^="Income and spending"] .hit').last();await hit.hover();
+  await app.locator('.tip',{hasText:/income ₱[\d,]+\.\d\d · spending ₱21,500\.00/}).waitFor();
+  // A condo under mortgage counts its value and its loan; updating the value is not income
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('button',{name:'Add an account'}).click();
+  await pick('type','Loan');await fill('name','Condo mortgage');await fill('opening','3000000');await save();
+  await app.getByRole('button',{name:'Add an account'}).click();await pick('type','Property, vehicle or other asset');
+  assert.equal(await sheet.locator('.acct-balance > span').textContent(),'Estimated value today');
+  await fill('name','Condo');await fill('opening','5000000');await pick('linkedLoanId','Condo mortgage');await save();
+  assert.match(await main(),/Condo[\s\S]*owe ₱3,000,000\.00 on Condo mortgage · your share ₱2,000,000\.00/);
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Condo$/})}).click();await app.getByRole('button',{name:'Update value'}).click();await fill('amount','5200000');await save();
+  assert.match(await main(),/your share ₱2,200,000\.00/);
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
+  assert.match(await main(),/property and vehicles ₱5,200,000\.00/);
+  await shot('dashboard');
   // Hide amounts blurs figures
   await app.getByRole('button',{name:'Hide amounts'}).click();assert.equal(await app.locator('html').getAttribute('data-hide'),'true');
   // Everything survives a reload, and the KeepIt adapter captures one verifiable workspace
@@ -107,7 +136,7 @@ async function check(browser,name){
   const frame=()=>page.frames().find(f=>f.url().includes('/partners/fundit/app/'));
   await page.waitForFunction(()=>document.querySelector('iframe[title="FundIt money workspace"]')?.contentWindow?.FundItTest?.store?.state);
   const cap=await frame().evaluate(()=>window.keepItAppFiles.capture());
-  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,4);assert.equal(ws.settings.autoRates.USD.rate,'58.251296');
+  const ws=JSON.parse(cap.payload);assert.equal(ws.schema,'fundit-workspace-v1');assert.equal(cap.empty,false);assert.equal(ws.accounts.length,6);assert.equal(ws.settings.autoRates.USD.rate,'58.251296');
   assert.ok(ws.journals.every(j=>j.postings.reduce((a,p)=>a+p.d-p.c,0)===0),'every journal balances');
   const feed=await frame().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')));
   assert.ok(feed.items.some(i=>i.title==='Rent'));assert.ok(feed.items.every(i=>!('amountMinor' in i)),'no amounts leave FundIt for the calendar');
