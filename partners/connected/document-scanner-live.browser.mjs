@@ -122,9 +122,10 @@ try {
         const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
         const g = c.getContext('2d'); g.drawImage(img, 0, 0);
         const at = (x, y) => g.getImageData(x, y, 1, 1).data[1];
-        return [at(6, 6), at(c.width - 7, 6), at(6, c.height - 7), at(c.width - 7, c.height - 7)];
+        let sum = 0; const d = g.getImageData(0, 0, c.width, c.height).data; for (let i = 1; i < d.length; i += 4 * 97) sum += d[i];
+        return { corners: [at(6, 6), at(c.width - 7, 6), at(6, c.height - 7), at(c.width - 7, c.height - 7)], size: c.width + 'x' + c.height, mean: Math.round(sum / (d.length / (4 * 97))), open: document.querySelector('dialog.kscan').open, label: img.alt };
       });
-      look.forEach(v => assert.ok(v > 200, 'page corner is paper (' + v + ')'));
+      look.corners.forEach(v => assert.ok(v > 200, 'page corner is paper: ' + JSON.stringify(look)));
       await shot(page, tag + '-live-3-review');
 
       // Add page goes back to the live camera.
