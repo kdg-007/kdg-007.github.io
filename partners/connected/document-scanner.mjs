@@ -262,7 +262,7 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       let stream;
       try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } }); }
-      catch (e) { throw Error(e?.name === 'NotAllowedError' ? 'Camera access is off for KeepIt. Allow it in Settings, or use Camera app.' : 'The camera couldn’t start. Use Camera app instead.'); }
+      catch (e) { dlg.dataset.camera = `try ${attempt}: ${e?.name}: ${e?.message}`; throw Error(e?.name === 'NotAllowedError' ? 'Camera access is off for KeepIt. Allow it in Settings, or use Camera app.' : 'The camera couldn’t start. Use Camera app instead.'); }
       if (!dlg.isConnected) { stream.getTracks().forEach(t => t.stop()); return; }
       // A fresh video element each time: Safari can refuse to play a new stream in
       // an element whose previous camera stream was stopped.
