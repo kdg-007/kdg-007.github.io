@@ -227,6 +227,10 @@ jobs:
         run: node partners/connected/keepit-single-tab-draft.browser.mjs
       - name: Repeated edits between two devices reach the open note both ways
         run: node partners/connected/keepit-sync-roundtrip.browser.mjs
+      - name: Document scanner engine (synthetic photos)
+        run: node --test partners/connected/document-scan-engine.test.mjs
+      - name: Document scanner screen (Chromium and WebKit)
+        run: node partners/connected/document-scanner.browser.mjs
       - name: Verify full-screen sketchbook controls and editable drawing round trip
         run: node partners/connected/keepit-sketchbook.browser.mjs
       - name: Verify Apple Pencil capture, pressure and pastel palette

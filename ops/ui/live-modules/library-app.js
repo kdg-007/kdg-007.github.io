@@ -1585,7 +1585,7 @@ function j(e) {
   return e.name === "AbortError" ? "Operation cancelled. Existing library files were retained." : Be && ["NotAllowedError", "SecurityError"].includes(e.name) ? "Folder permission is unavailable. Reconnect the folder or choose another one. Files are not saved into browser storage as a fallback." : /quota/i.test(`${e.name} ${e.message}`) ? "Device storage is full. Existing items were retained. Export a backup before making space." : e.name === "OpenFailedError" || e.name === "SecurityError" ? "Browser storage is unavailable. Open in a normal browser tab and allow site storage." : e.message || "The operation stopped. Your existing library is retained.";
 }
 function sn(e) {
-  for (let t of ["add-files", "add-upload", "sketch-note", "write-note", "note-drafts", "take-photo", "empty-add", "capture-close"]) a(t).disabled = !e;
+  for (let t of ["add-files", "add-upload", "scan-document", "scan-toolbar", "sketch-note", "write-note", "note-drafts", "take-photo", "empty-add", "capture-close"]) a(t).disabled = !e;
   a("capture-form").querySelectorAll("button").forEach((t) => t.disabled = !e);
 }
 async function ci() {
@@ -2038,6 +2038,16 @@ a("note-drafts").onclick = () => {
   a("add-menu").hidden = true, ce().then((e) => e.menu()).catch((e) => E(j(e), true));
 };
 a("take-photo").onclick = () => a("camera-input").click();
+// Document scanner (Add > Scan document): loaded ahead so the camera opens on the same tap.
+let documentScanner = null;
+const loadDocumentScanner = () => import("/partners/connected/document-scanner.mjs?v=1").then((m) => documentScanner = m);
+loadDocumentScanner().catch(() => {});
+a("scan-document").onclick = a("scan-toolbar").onclick = () => {
+  a("add-menu").hidden = true;
+  if (!u) return E("Choose a library folder first.");
+  const open = (m, start) => m.scanDocument({ start }).then((file) => file && pi([file])).catch((e) => E(j(e), true));
+  documentScanner ? open(documentScanner, nn ? "camera" : null) : loadDocumentScanner().then((m) => open(m, null)).catch((e) => E("The scanner could not open. Check your connection and try again. " + j(e), true));
+};
 function pi(e) {
   if (!u) return E("Choose a library folder first.");
   let t = [...e];
@@ -2254,10 +2264,10 @@ function si() {
     return;
   }
   if (u?.isCloud) {
-    document.body.classList.remove("folder-library-mode"), a("choose-folder").hidden = true, a("choose-other-folder").hidden = true, a("request-persistence").hidden = true, a("take-photo").hidden = !nn, a("storage-location-label").textContent = "OneDrive \xB7 " + u.root.name, document.querySelector(".device-badge").textContent = "\u25CF OneDrive", a("settings-folder").textContent = u.displayPath, a("storage-description").textContent = "Saved in OneDrive. Changes are shared across your connected devices.", a("backup-location-copy").textContent = "Your originals and catalog are saved in OneDrive. Export a ZIP for an independent backup.";
+    document.body.classList.remove("folder-library-mode"), a("choose-folder").hidden = true, a("choose-other-folder").hidden = true, a("request-persistence").hidden = true, a("take-photo").hidden = !nn, a("scan-toolbar").hidden = !nn, a("storage-location-label").textContent = "OneDrive \xB7 " + u.root.name, document.querySelector(".device-badge").textContent = "\u25CF OneDrive", a("settings-folder").textContent = u.displayPath, a("storage-description").textContent = "Saved in OneDrive. Changes are shared across your connected devices.", a("backup-location-copy").textContent = "Your originals and catalog are saved in OneDrive. Export a ZIP for an independent backup.";
     return;
   }
-  Be && (document.body.classList.add("folder-library-mode"), a("choose-folder").hidden = !he, a("choose-folder").textContent = u ? "Change folder" : le ? "Reconnect folder" : "Choose folder", a("choose-other-folder").hidden = !he || !!u || !le, a("backup-shortcut").hidden = true, a("request-persistence").hidden = true, a("take-photo").hidden = true, a("storage-location-label").textContent = u ? "Local folder \xB7 " + u.root.name : "Folder library", document.querySelector(".device-badge").textContent = u ? "\u25CF In your folder" : "Choose a folder", document.querySelector(".sidebar-bottom p").textContent = "Your files, close at hand.", a("storage-description").textContent = u ? `Saved in ${u.root.name}.` : he ? "Connect OneDrive or choose a folder on this Mac." : "Connect OneDrive to open your shared library.", a("backup-location-copy").textContent = "Your library is saved in your chosen folder. Keep a separate backup for extra peace of mind, or bring in a backup from another device.");
+  Be && (document.body.classList.add("folder-library-mode"), a("choose-folder").hidden = !he, a("choose-folder").textContent = u ? "Change folder" : le ? "Reconnect folder" : "Choose folder", a("choose-other-folder").hidden = !he || !!u || !le, a("backup-shortcut").hidden = true, a("request-persistence").hidden = true, a("take-photo").hidden = true, a("scan-toolbar").hidden = true, a("storage-location-label").textContent = u ? "Local folder \xB7 " + u.root.name : "Folder library", document.querySelector(".device-badge").textContent = u ? "\u25CF In your folder" : "Choose a folder", document.querySelector(".sidebar-bottom p").textContent = "Your files, close at hand.", a("storage-description").textContent = u ? `Saved in ${u.root.name}.` : he ? "Connect OneDrive or choose a folder on this Mac." : "Connect OneDrive to open your shared library.", a("backup-location-copy").textContent = "Your library is saved in your chosen folder. Keep a separate backup for extra peace of mind, or bring in a backup from another device.");
 }
 async function jo(e) {
   if (u?.isFolder && u.release && await u.root.isSameEntry(e)) {

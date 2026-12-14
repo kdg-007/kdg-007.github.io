@@ -245,3 +245,10 @@ Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`,
 - Every account (loans, cards, property, vehicles, banks) and every bill or commitment (insurance, contracts) has a "Documents and key terms" panel.
 - Documents stay in KeepIt: "Attach from KeepIt" links an existing note or file; "Add a file" saves a new file into KeepIt and links it; "Open" opens it in KeepIt; "Unlink" removes only the link. Uses the same KeepIt link bridge as LiveIt and TravelIt (`liveit-keepit-links.mjs`, consumer `fundit`).
 - Key facts (rate, term, insurer, policy number last digits, coverage…) and key dates (maturity, renewal, repricing…) are typed in with suggestions per type. Long digit strings are refused. Key dates show on Home (next 60 days) and on the LiveIt calendar as "Label: Name" (no amounts).
+
+## 2026-12-14 · KeepIt document scanner (KI-065)
+- Add > Scan document (and a Scan button beside Camera on iPad). Take a photo, or choose photos; KeepIt finds the page corners, shows them over the photo, and lets you drag each corner with a magnifier (arrow keys nudge). Find edges / Whole photo / Retake.
+- Keep scan straightens the page (perspective correction, true page proportions from the camera geometry), whitens paper and removes shadows. Looks: Colour (default), Greyscale, Black & white, Original. Rotate, Crop again, Delete page, Add page; new pages keep the last look.
+- Save makes one PDF (or a JPEG for a single page) named "Scan YYYY-MM-DD HH.MM" and hands it to the usual KeepIt save sheet (title, category, tags), then the upload queue. Processing is on the device; no photo leaves it except the saved file into KeepIt.
+- Files: `partners/connected/document-scan-engine.mjs` (detection, warp, clean-up, PDF), `document-scanner.mjs` (screen). Tests: `document-scan-engine.test.mjs` (synthetic photos), `document-scanner.browser.mjs`, and a scan-to-library step in `keepit-write-beside.browser.mjs`.
+- Not yet: live edge tracking in the camera view with automatic capture (uses the iPad camera app's photo), and searchable text (OCR) in the PDF.
