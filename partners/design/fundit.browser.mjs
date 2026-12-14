@@ -114,8 +114,10 @@ async function check(browser,name){
   // Bills list leaves budgets to the Budgets screen
   await app.locator('#nav a[href="#bills"]').click();assert.doesNotMatch(await main(),/Food budget/);
   // Dashboard: net worth, budget bars, charts with hover values and a table view
-  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
-  assert.match(await main(),/Net worth\s*₱/);assert.match(await main(),/Food[\s\S]*▲ Over by[\s\S]*₱500\.00/);
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budgets this month'}).waitFor();
+  assert.match(await main(),/Net worth\s*₱/);assert.match(await main(),/Food\s*₱500 over/);
+  for(const l of ['Where a month of pay goes','What each coming payday covers'])assert.ok(await app.locator(`svg[aria-label="${l}"]`).count(),l);
+  await app.locator('svg[aria-label="What each coming payday covers"] .hit').first().hover();await app.locator('.tip',{hasText:/pay ₱[\d,]+\.\d\d · to cover/}).waitFor();
   assert.ok(await app.locator('svg[aria-label^="Income and spending"]').count());
   const hit=app.locator('svg[aria-label^="Income and spending"] .hit').last();await hit.hover();
   await app.locator('.tip',{hasText:/income ₱[\d,]+\.\d\d · spending ₱21,500\.00/}).waitFor();
@@ -142,7 +144,7 @@ async function check(browser,name){
   await app.getByRole('heading',{name:'Documents and key terms'}).scrollIntoViewIfNeeded();await shot('docs');
   const cal=await fr().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')).items);
   assert.ok(cal.some(i=>i.title==='Insurance renewal: Condo'),'key dates go to the LiveIt calendar');
-  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budgets this month'}).waitFor();
   assert.match(await main(),/property and vehicles ₱5,200,000\.00/);
   await shot('dashboard');
   // Accounts stay editable: details any time, a corrected starting balance keeps later entries

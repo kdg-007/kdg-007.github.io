@@ -35,7 +35,7 @@ const day=n=>{const t=new Date(manilaToday()+'T00:00:00Z');t.setUTCDate(t.getUTC
 // IMPORT_WORKBOOK=<path> also imports that workbook and prints what it produced (nothing asserted about its contents).
 const sample=new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname, extra=process.env.IMPORT_WORKBOOK;
 async function check(browser,name){
- const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
+ const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true,colorScheme:process.env.DARK?'dark':'light'});
  try{
   await context.route('https://api.frankfurter.dev/**',route=>route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:'[]'}));
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
@@ -98,7 +98,7 @@ async function check(browser,name){
    const r=await importFile(extra);
    console.log('WORKBOOK preview:',r.table,'problems:',r.problems.join(' | ')||'none');
    console.log('WORKBOOK imported:',JSON.stringify(await ws()));
-   await nav('home');if(process.env.SHOTS){await page.setViewportSize({width:1180,height:2400});await page.waitForTimeout(500);await page.screenshot({path:'/tmp/sk/startover-workbook-home.png'});await page.setViewportSize({width:1180,height:860});}
+   await nav('home');if(process.env.SHOTS){await page.setViewportSize({width:+(process.env.VW||1180),height:2400});await page.waitForTimeout(500);await page.screenshot({path:'/tmp/sk/startover-workbook-home.png'});await page.setViewportSize({width:1180,height:860});}
    await nav('bills');await shot('workbook-bills');
    await nav('budgets');await shot('workbook-reports');
    await nav('plan','Pay plans');await app.getByRole('button',{name:'New pay plan'}).click();

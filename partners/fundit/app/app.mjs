@@ -138,8 +138,9 @@ function homeView(ov) {
   const guide = firstOpen < 0 ? '' : `<section class="card stack" aria-label="Getting started"><h2>Getting started</h2>${steps.map(([t, s, a, label, done], i) => `<div class="item"><span class="chip ${done ? '' : 'quiet'}">${done ? 'Done' : i + 1}</span><div class="main"><div class="title">${t}</div><div class="sub">${s}</div></div>${done ? '' : `<button class="btn sm${i === firstOpen ? ' primary' : ''}" data-act="${a}">${label}</button>`}</div>`).join('')}</section>`;
   if (!ov.hasAccounts) return `<h1>Welcome to FundIt</h1><p class="muted">Four steps get you to your first pay plan. Balances appear once you add an account.</p>${guide}`;
   const next = ov.nextIncome;
-  return `${guide ? guide + '<div style="height:18px"></div>' : ''}<div class="row between"><h1>Today</h1><div class="row"><button class="btn primary" data-act="add-entry" data-kind="expense">Add expense</button><button class="btn" data-act="add-entry" data-kind="income">Add income</button><button class="btn" data-act="add-entry" data-kind="transfer">Transfer</button></div></div>
+  return `<div class="row between"><h1>Today</h1><div class="row"><button class="btn primary" data-act="add-entry" data-kind="expense">Add expense</button><button class="btn" data-act="add-entry" data-kind="income">Add income</button><button class="btn" data-act="add-entry" data-kind="transfer">Transfer</button></div></div>
   ${dashboard(ov)}
+  ${guide ? '<div style="height:14px"></div>' + guide : ''}
   ${ov.overdue.length ? `<div class="notice bad" style="margin-top:14px"><strong>${ov.overdue.length} overdue:</strong> ${ov.overdue.map(o => esc(o.name)).join(', ')}.</div>` : ''}
   <div class="grid" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
     <section class="card"><div class="section-title" style="margin-top:0"><h2>Bills in the next 30 days</h2><a class="btn sm" href="#bills">All bills</a></div>
@@ -169,27 +170,29 @@ const cashWarning = f => { if (!f.firstNegative) return ''; const next = f.event
 const monthName = (m, long = false) => new Date(m + '-01T00:00:00').toLocaleDateString(undefined, {month: long ? 'long' : 'short', year: long ? 'numeric' : undefined});
 const plain = (minor, o) => F.formatMoney(minor, cur(), o);
 function dashboard(ov) {
-  const ws = W(), clone = structuredClone(ws), m = F.monthKey(today()), nw = F.netWorth(clone), bva = F.budgetVsActual(clone, m), bills = F.billsVsPaid(clone, m);
+  const ws = W(), clone = structuredClone(ws), m = F.monthKey(today()), nw = F.netWorth(clone), bva = F.budgetVsActual(clone, m);
   const series = F.netWorthSeries(clone, {months: 12}), flows = F.monthlyFlows(clone, {months: 6}), fc = F.forecast(clone, {from: today(), days: 60});
-  const thisFlow = flows.at(-1), savingsRate = thisFlow.incomeMinor > 0 ? Math.round((thisFlow.incomeMinor - thisFlow.spendingMinor) / thisFlow.incomeMinor * 100) : null;
+  const mo = F.monthlyOverview(clone), loads = F.paydayLoads(clone, {from: today(), count: 6}), thisFlow = flows.at(-1);
+  const hasFlows = flows.some(f => f.incomeMinor || f.spendingMinor), hasTrend = series.filter(p => p.netMinor != null).length > 1 && new Set(series.map(p => p.netMinor)).size > 1;
   const kpi = (label, value, sub, cls = '') => `<div class="card stat ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="small muted">${sub}</div></div>`;
-  return `<div class="grid kpis" style="margin-top:14px">
-    ${kpi('Net worth', money(nw.netMinor), `Own ${money(nw.ownMinor)}${nw.assetsMinor ? ` (property and vehicles ${money(nw.assetsMinor)})` : ''} · owe ${money(nw.oweMinor)}${nw.incomplete.length ? ' · ' + esc(nw.incomplete.join(', ')) + ' not counted' : ''}`, nw.netMinor < 0 ? 'neg' : '')}
+  const card = (title, body, link = '', wide = false) => `<section class="card viz${wide ? ' wide' : ''}"><div class="section-title" style="margin-top:0"><h2>${title}</h2>${link}</div>${body}</section>`;
+  const tiles = `<div class="grid kpis" style="margin-top:14px">
+    ${kpi('Net worth', money(nw.netMinor), `Own ${money(nw.ownMinor)}${nw.assetsMinor ? ` (property and vehicles ${money(nw.assetsMinor)})` : ''} · owe ${money(nw.oweMinor)}${nw.incomplete.length ? ' · some balances not counted' : ''}`)}
     ${kpi('Cash on hand', money(ov.cashMinor), `Set aside for bills ${money(ov.reservedMinor)}`)}
-    ${kpi('Free to spend', money(ov.freeMinor), 'Cash on hand minus what is set aside', ov.freeMinor < 0 ? 'neg' : 'free')}
-    ${kpi('Spent this month', money(thisFlow.spendingMinor), bva.budgetMinor ? `${money(bva.spentInBudgetsMinor)} of ${money(bva.budgetMinor)} budgeted` : savingsRate != null ? `Saved ${savingsRate}% of income` : 'No budgets set yet')}
-  </div>
-  <div class="dash">
-    <section class="card"><div class="section-title" style="margin-top:0"><h2>Budget this month</h2><a class="btn sm" href="#budgets">All budgets</a></div>${budgetBars(bva, 6)}
-      ${bills.count ? `<p class="small muted" style="margin:10px 0 0">Bills due in ${esc(monthName(m, true))}: ${bills.paidCount} of ${bills.count} paid · ${money(bills.paidMinor)} of ${money(bills.dueMinor)}</p>` : ''}</section>
-    <section class="card"><h2>Net worth</h2>${series.length > 1 ? lineChart(series.map(p => ({label: monthName(p.month), value: p.netMinor, tip: `${monthName(p.month, true)}: ${plain(p.netMinor)}`})), {name: 'Net worth by month end'}) : '<p class="muted">The trend appears after your first month.</p>'}
-      ${tableView('Net worth by month', ['Month', 'Net worth'], series.map(p => [monthName(p.month, true), plain(p.netMinor)]))}</section>
-    <section class="card"><h2>Income and spending</h2>${groupedBars(flows)}
-      ${tableView('Income and spending by month', ['Month', 'Income', 'Spending'], flows.map(f => [monthName(f.month, true), plain(f.incomeMinor), plain(f.spendingMinor)]))}</section>
-    <section class="card"><div class="section-title" style="margin-top:0"><h2>Cash ahead</h2><a class="btn sm" href="#forecast">Forecast</a></div>
-      ${lineChart(fc.series.filter((_, i) => i % 2 === 0 || i === fc.series.length - 1).map(p => ({label: dateLabel(p.date), value: p.cashMinor, tip: `${dateLabel(p.date)}: ${plain(p.cashMinor)}${p.events.length ? ' · ' + p.events.map(e => e.name).join(', ') : ''}`})), {name: 'Projected cash, next 60 days', zero: true, markLow: true})}
-      <p class="small ${fc.warning ? '' : 'muted'}" style="margin:8px 0 0">${fc.warning ? '⚠ ' + esc(cashWarning(fc)) : `Lowest point ${money(fc.low?.cashMinor ?? 0)} on ${esc(dateLabel(fc.low?.date))}.`}</p></section>
-  </div>`;
+    ${kpi('Free to spend', money(ov.freeMinor), 'Cash minus what is set aside', ov.freeMinor < 0 ? 'neg' : 'free')}
+    ${kpi('Spent this month', money(thisFlow.spendingMinor), bva.budgetMinor ? `${money(bva.spentInBudgetsMinor)} of ${money(bva.budgetMinor)} budgeted` : 'Nothing recorded yet')}</div>`;
+  const cards = [
+    mo.incomeMinor || mo.totalMinor ? card('Your month', monthDonut(mo) + tableView('A month of pay', ['Part', 'Per month'], [...GROUPS.map(([k, label]) => [label, plain(mo.groups[k] || 0)]), ['Expected pay', plain(mo.incomeMinor)]]), '<a class="btn sm" href="#reports">Reports</a>') : '',
+    loads.length ? card('Each payday', paydayChart(loads) + tableView('Each payday', ['Payday', 'Pay', 'To cover', 'Left'], loads.map(x => [dateLabel(x.date), plain(x.payMinor), plain(x.totalMinor), plain(x.payMinor - x.totalMinor)])), '<a class="btn sm" href="#plan">Pay plans</a>') : '',
+    Object.keys(mo.mains).length ? card('Where it goes', '<p class="small muted" style="margin:-4px 0 10px">Bills and budgets in an average month</p>' + categoryChart(mo.mains), '<a class="btn sm" href="#bills">Bills</a>') : '',
+    card('Cash ahead', lineChart(fc.series.filter((_, i) => i % 2 === 0 || i === fc.series.length - 1).map(p => ({label: dateLabel(p.date), value: p.cashMinor, tip: `${dateLabel(p.date)}: ${plain(p.cashMinor)}${p.events.length ? ' · ' + p.events.map(e => e.name).join(', ') : ''}`})), {name: 'Projected cash, next 60 days', zero: true, markLow: true, area: true})
+      + `<p class="small ${fc.warning ? '' : 'muted'}" style="margin:8px 0 0">${fc.warning ? '⚠ ' + esc(cashWarning(fc)) : `Lowest point ${money(fc.low?.cashMinor ?? 0)} on ${esc(dateLabel(fc.low?.date))}.`}</p>`, '<a class="btn sm" href="#forecast">Forecast</a>'),
+    bva.budgetMinor ? card('Budgets this month', budgetRings(bva), '<a class="btn sm" href="#budgets">All budgets</a>') : '',
+    hasTrend ? card('Net worth', lineChart(series.map(p => ({label: monthName(p.month), value: p.netMinor, tip: `${monthName(p.month, true)}: ${plain(p.netMinor)}`})), {name: 'Net worth by month end', area: true})
+      + tableView('Net worth by month', ['Month', 'Net worth'], series.map(p => [monthName(p.month, true), plain(p.netMinor)]))) : '',
+    hasFlows ? card('Income and spending', groupedBars(flows) + tableView('Income and spending by month', ['Month', 'Income', 'Spending'], flows.map(f => [monthName(f.month, true), plain(f.incomeMinor), plain(f.spendingMinor)]))) : ''
+  ].filter(Boolean);
+  return `${tiles}<div class="dash">${cards.join('')}</div>`;
 }
 function tableView(caption, head, rows) {
   return rows.length ? `<details class="tableview"><summary class="small">Show as table</summary><table><caption class="sr">${esc(caption)}</caption><thead><tr>${head.map((h, i) => `<th${i ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td${i ? ' class="num amt"' : ''}>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></details>` : '';
@@ -205,18 +208,19 @@ function budgetBars(bva, limit = 99) {
     ${extra.length ? `<p class="small muted" style="margin:8px 0 0">Also spent without a budget: <span class="num amt">${esc(plain(bva.unbudgetedMinor))}</span></p>` : ''}`;
 }
 // A single-series line with a hover point per value (crosshair + tooltip via data-tip).
-function lineChart(points, {name, zero = false, markLow = false} = {}) {
-  if (points.length < 2) return '';
-  const w = 520, h = 170, l = 8, r = 8, t = 12, b = 26, vals = points.map(p => p.value), max = Math.max(...vals, zero ? 0 : -Infinity), min = Math.min(...vals, zero ? 0 : Infinity);
+function lineChart(points, {name, zero = false, markLow = false, area = false} = {}) {
+  if (points.length < 2) return ''; const gid = ++gradSeq;
+  const w = 440, h = 190, l = 6, r = 6, t = 14, b = 26, vals = points.map(p => p.value), max = Math.max(...vals, zero ? 0 : -Infinity), min = Math.min(...vals, zero ? 0 : Infinity);
   const pad = (max - min) * 0.08 || Math.abs(max) * 0.1 || 1, hi = max + pad, lo = min - pad;
   const X = i => l + i / (points.length - 1) * (w - l - r), Y = v => t + (hi - v) / (hi - lo) * (h - t - b);
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(p.value).toFixed(1)}`).join('');
   const lowI = markLow ? vals.indexOf(Math.min(...vals)) : -1, step = (w - l - r) / (points.length - 1);
   return `<svg class="chart amt" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(name)}">
     ${lo < 0 && hi > 0 ? `<line x1="${l}" x2="${w - r}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)" stroke-width="1"/><text x="${w - r}" y="${Y(0) - 4}" text-anchor="end" font-size="11" fill="var(--muted)">0</text>` : ''}
-    <path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${area ? `<defs><linearGradient id="g${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--s1)" stop-opacity=".32"/><stop offset="1" stop-color="var(--s1)" stop-opacity="0"/></linearGradient></defs><path d="${d}L${X(points.length - 1).toFixed(1)} ${h - b}L${X(0).toFixed(1)} ${h - b}Z" fill="url(#g${gid})"/>` : ''}
+    <path d="${d}" fill="none" stroke="var(--s1)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
     ${lowI >= 0 ? `<circle cx="${X(lowI)}" cy="${Y(vals[lowI])}" r="5" fill="${vals[lowI] < 0 ? 'var(--bad)' : 'var(--s1)'}" stroke="var(--paper)" stroke-width="2"/>` : `<circle cx="${X(points.length - 1)}" cy="${Y(vals.at(-1))}" r="4.5" fill="var(--s1)" stroke="var(--paper)" stroke-width="2"/>`}
-    <text x="${l}" y="${h - 6}" font-size="11" fill="var(--muted)">${esc(points[0].label)}</text><text x="${w - r}" y="${h - 6}" font-size="11" fill="var(--muted)" text-anchor="end">${esc(points.at(-1).label)}</text>
+    <text x="${l}" y="${h - 6}" font-size="12" fill="var(--muted)">${esc(points[0].label)}</text><text x="${w - r}" y="${h - 6}" font-size="11" fill="var(--muted)" text-anchor="end">${esc(points.at(-1).label)}</text>
     ${points.map((p, i) => `<rect class="hit" x="${(X(i) - step / 2).toFixed(1)}" y="${t}" width="${step.toFixed(1)}" height="${h - t - b}" fill="transparent" data-tip="${esc(p.tip)}" data-x="${X(i).toFixed(1)}"/>`).join('')}
     <line class="cross" x1="0" x2="0" y1="${t}" y2="${h - b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/>
   </svg>`;
@@ -232,6 +236,60 @@ function groupedBars(flows) {
     ${flows.map((f, i) => { const cx = l + slot * i + slot / 2; return `<g>${bar(cx - bw - 1, f.incomeMinor, '--s1')}${bar(cx + 1, f.spendingMinor, '--s2')}<text x="${cx}" y="${h - 8}" font-size="11" text-anchor="middle" fill="var(--muted)">${esc(monthName(f.month))}</text>
       <rect class="hit" x="${l + slot * i}" y="${t}" width="${slot}" height="${h - t - b}" fill="transparent" data-tip="${esc(`${monthName(f.month, true)} · income ${plain(f.incomeMinor)} · spending ${plain(f.spendingMinor)}`)}"/></g>`; }).join('')}
   </svg>`;
+}
+
+// ---------- dashboard graphics ----------
+// Groups keep one colour everywhere: needs blue, wants orange, savings and debt aqua, not grouped grey; left over is the empty track.
+const GROUPS = [['need', 'Needs', '--s1'], ['want', 'Wants', '--s2'], ['save', 'Savings and debt', '--s3'], ['none', 'Not grouped', '--s0']];
+const short = minor => { try { return new Intl.NumberFormat(undefined, {style: 'currency', currency: cur(), notation: 'compact', maximumFractionDigits: minor >= 1e8 ? 1 : 0}).format(minor / 100); } catch { return plain(minor); } };
+const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
+let gradSeq = 0;
+// Donut: the month's pay and where it is promised. A gap of the card colour separates the slices.
+function donut(segments, {total, center, sub, name}) {
+  const r = 78, c = 2 * Math.PI * r, gap = segments.filter(x => x.value > 0).length > 1 ? 3 : 0; let at = 0;
+  const arcs = segments.filter(x => x.value > 0).map(x => { const len = x.value / total * c, a = `<circle cx="110" cy="110" r="${r}" fill="none" stroke="var(${x.color})" stroke-width="30" stroke-dasharray="${Math.max(0, len - gap).toFixed(2)} ${(c - Math.max(0, len - gap)).toFixed(2)}" stroke-dashoffset="${(-at).toFixed(2)}" transform="rotate(-90 110 110)" data-tip="${esc(`${x.label}: ${plain(x.value)} · ${pct(x.value, total)}%`)}" class="slice"/>`; at += len; return a; }).join('');
+  return `<svg class="chart amt donut" viewBox="0 0 220 220" role="img" aria-label="${esc(name)}"><circle cx="110" cy="110" r="${r}" fill="none" stroke="var(--track)" stroke-width="30"/>${arcs}
+    <text x="110" y="106" text-anchor="middle" font-size="30" font-weight="750" fill="var(--ink)" letter-spacing="-.5">${esc(center)}</text><text x="110" y="130" text-anchor="middle" font-size="13" fill="var(--muted)">${esc(sub)}</text></svg>`;
+}
+function legendList(segments, total) {
+  return `<ul class="dlegend">${segments.map(x => `<li><i style="background:var(${x.color})"></i><span class="name">${esc(x.label)}</span><span class="pct">${pct(x.value, total)}%</span><span class="amt small muted">${esc(short(x.value))}</span></li>`).join('')}</ul>`;
+}
+function monthDonut(mo) {
+  const over = mo.totalMinor - mo.incomeMinor, total = over > 0 ? mo.totalMinor : mo.incomeMinor;
+  const segs = [...GROUPS.map(([k, label, color]) => ({label, color, value: mo.groups[k] || 0})), {label: 'Left over', color: '--track-strong', value: over > 0 ? 0 : -over}].filter(x => x.value > 0);
+  return `<div class="donut-wrap">${donut(segs, {total, center: short(mo.incomeMinor), sub: 'pay a month', name: 'Where a month of pay goes'})}<div>${legendList(segs, total)}
+    ${over > 0 ? `<p class="overtext small" style="margin:12px 0 0">Bills and budgets are <span class="amt">${esc(short(over))}</span> more than your pay each month.</p>` : ''}</div></div>`;
+}
+// Paydays: what each one must cover, stacked by group, with the pay expected that day as a marker.
+function paydayChart(loads) {
+  const w = 420, h = 260, l = 4, r = 4, t = 30, b = 30, max = Math.max(1, ...loads.flatMap(x => [x.payMinor, x.totalMinor])) * 1.04;
+  const slot = (w - l - r) / loads.length, bw = Math.min(42, slot * .6), base = h - b, Y = v => base - v / max * (base - t);
+  const bars = loads.map((x, i) => {
+    const cx = l + slot * i + slot / 2, x0 = cx - bw / 2; let y = base; const parts = GROUPS.filter(([k]) => x[k] > 0);
+    const segs = parts.map(([k, label, color], j) => { const hgt = x[k] / max * (base - t), top = y - hgt, last = j === parts.length - 1, gap = j ? 2 : 0;
+      const d = last && hgt > 5 ? `M${x0} ${y - gap}V${top + 5}q0 -5 5 -5h${bw - 10}q5 0 5 5V${y - gap}z` : `M${x0} ${y - gap}V${top}h${bw}V${y - gap}z`; y = top; return `<path d="${d}" fill="var(${color})"/>`; }).join('');
+    const py = Y(x.payMinor), diff = x.payMinor - x.totalMinor;
+    return `<g>${segs}${x.payMinor ? `<line x1="${x0 - 7}" x2="${x0 + bw + 7}" y1="${py}" y2="${py}" stroke="var(--ink)" stroke-width="2.5" stroke-linecap="round"/>` : ''}
+      <text x="${cx}" y="${Math.min(py, Y(x.totalMinor)) - 8}" text-anchor="middle" font-size="14" font-weight="750" fill="${diff < 0 ? 'var(--bad)' : 'var(--ok)'}">${diff < 0 ? '−' + esc(short(-diff)) : '+' + esc(short(diff))}</text>
+      <text x="${cx}" y="${h - 8}" text-anchor="middle" font-size="13" fill="var(--muted)">${esc(dateLabel(x.date).replace(/,? \d{4}$/, ''))}</text>
+      <rect class="hit" x="${l + slot * i}" y="0" width="${slot}" height="${base}" fill="transparent" data-tip="${esc(`${dateLabel(x.date)} · pay ${plain(x.payMinor)} · to cover ${plain(x.totalMinor)} · ${diff < 0 ? 'short ' + plain(-diff) : plain(diff) + ' left'}`)}"/></g>`; }).join('');
+  return `<div class="legend small">${GROUPS.filter(([k]) => loads.some(x => x[k])).map(([, label, color]) => `<span><i style="background:var(${color})"></i>${label}</span>`).join('')}<span><i class="mark"></i>Pay that day</span></div>
+  <svg class="chart amt" viewBox="0 0 ${w} ${h}" role="img" aria-label="What each coming payday covers"><line x1="${l}" x2="${w - r}" y1="${base}" y2="${base}" stroke="var(--line)"/>${bars}</svg>`;
+}
+// Where it goes: monthly commitments by main category, one hue, largest first.
+function categoryChart(mains) {
+  const ws = W(), rows = Object.entries(mains).filter(([, v]) => v > 0).map(([id, v]) => ({name: F.byId(ws.categories, id)?.name || 'No category', v})).sort((a, b) => b.v - a.v);
+  const top = rows.slice(0, 7), rest = rows.slice(7).reduce((a, x) => a + x.v, 0); if (rest) top.push({name: 'Everything else', v: rest});
+  const max = Math.max(1, ...top.map(x => x.v)), total = rows.reduce((a, x) => a + x.v, 0);
+  return `<div class="hbars">${top.map(x => `<div class="hbar" data-tip="${esc(`${x.name}: ${plain(x.v)} a month · ${pct(x.v, total)}%`)}"><span class="name">${esc(x.name)}</span><span class="track"><span class="fill" style="width:${(x.v / max * 100).toFixed(1)}%"></span></span><span class="amt num small">${esc(short(x.v))}</span></div>`).join('')}</div>`;
+}
+// Budget rings: how much of each budget is used this month.
+function budgetRings(bva) {
+  const rows = bva.rows.filter(r => r.budgetMinor).slice(0, 4); if (!rows.length) return '';
+  return `<div class="rings">${rows.map(r => { const used = Math.min(1, r.spentMinor / r.budgetMinor), c = 2 * Math.PI * 34, over = r.state === 'over', near = r.state === 'near';
+    return `<figure class="ring" data-tip="${esc(`${r.name}: ${plain(r.spentMinor)} of ${plain(r.budgetMinor)}`)}"><svg viewBox="0 0 90 90" class="amt" role="img" aria-label="${esc(`${r.name}: ${pct(r.spentMinor, r.budgetMinor)}% used`)}"><circle cx="45" cy="45" r="34" fill="none" stroke="var(--track)" stroke-width="9"/>
+      ${used > 0 ? `<circle cx="45" cy="45" r="34" fill="none" stroke="var(${over ? '--bad' : near ? '--gold' : '--s3'})" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(used * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 45 45)"/>` : ''}
+      <text x="45" y="50" text-anchor="middle" font-size="16" font-weight="750" fill="var(--ink)">${pct(r.spentMinor, r.budgetMinor)}%</text></svg><figcaption>${esc(r.name)}<span class="small muted">${over ? esc(short(-r.leftMinor)) + ' over' : esc(short(r.leftMinor)) + ' left'}</span></figcaption></figure>`; }).join('')}</div>`;
 }
 
 // ---------- budgets ----------

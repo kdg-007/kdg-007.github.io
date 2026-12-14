@@ -751,3 +751,16 @@ test('on payday, expected pay not yet received counts before that day\'s bills',
   assert.equal(f.firstNegative, null);
   assert.equal(f.series[0].cashMinor, P(36000));
 });
+
+test('payday loads: each payday covers the bills up to the next one, by group, next to its pay', () => {
+  const {ws, bank} = setup(0);
+  const food = ws.categories.find(c => c.name === 'Food'), fun = F.addCategory(ws, {name: 'Fun', kind: 'expense', group: 'want'});
+  F.addIncomeSource(ws, {name: 'Salary', accountId: bank.id, expectedMinor: P(30000), schedule: {freq: 'semimonthly', days: [15, 'last'], anchor: '2027-01-15'}});
+  F.addObligation(ws, {name: 'Rent', amountMinor: P(20000), categoryId: food.id, schedule: monthly('2027-01-20')});
+  F.addObligation(ws, {name: 'Movies', amountMinor: P(1000), categoryId: fun.id, schedule: monthly('2027-02-02')});
+  const loads = F.paydayLoads(ws, {from: '2027-01-15', count: 2});
+  assert.deepEqual(loads.map(x => x.date), ['2027-01-15', '2027-01-31']);
+  assert.equal(loads[0].payMinor, P(30000)); assert.equal(loads[0].totalMinor, P(20000));
+  assert.equal(loads[1].want, P(1000));
+  const mo = F.monthlyOverview(ws); assert.equal(mo.mains[food.id], P(20000));
+});

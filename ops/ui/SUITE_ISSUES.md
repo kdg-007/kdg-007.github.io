@@ -306,3 +306,10 @@ From the FundIt developer recommendations v1.1 (accepted items; acceptance tests
 - It saves as a new version of the same FundIt, so a connected KeepIt copy is replaced by the empty one on the next sync, instead of the old data coming back. The data from before is kept in Settings → Earlier versions on this device (last 30 saves).
 - "Remove FundIt from this device" is unchanged: it deletes the local copy only.
 - Tests: engine test for startOver; new browser test partners/design/fundit-start-over.browser.mjs (import → start over → empty → import again adds everything again → earlier version restores the data with its pay plan). Set IMPORT_WORKBOOK=<path> to try your own workbook privately; it prints the results and asserts nothing about them.
+
+## 2026-12-15 · FundIt: graphical dashboard (KI-072)
+
+- Home now leads with graphics: **Your month** (donut of a month's pay: needs, wants, savings and debt, left over; a red note when commitments exceed pay), **Each payday** (stacked bars of what each of the next 6 paydays covers, with the pay as a marker and +/− above each bar), **Where it goes** (bars by main category), **Cash ahead** (area line, lowest point marked), **Budgets this month** (rings). Net worth and Income and spending charts appear once there is history to show, instead of empty charts.
+- Colours follow the data-viz palette (blue, orange, aqua; validated light and dark); every chart has hover values and a table view; Hide amounts blurs them.
+- Getting started moves below the dashboard once accounts exist.
+- Engine: paydayLoads, monthlyOverview().mains. Forecast fix: today's expected pay counts before today's bills (it warned "cash runs out" on payday).
