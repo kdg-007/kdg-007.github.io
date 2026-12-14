@@ -25,8 +25,8 @@ const origin = 'http://127.0.0.1:' + server.address().port;
 // window.__cam.quad = null shows the bare desk, window.__cam.refuse denies access.
 const camera = () => {
   window.__cam = { quad: [[380, 140], [900, 170], [930, 840], [330, 810]], refuse: false, tracks: [] };
-  navigator.mediaDevices ??= {};
-  navigator.mediaDevices.getUserMedia = async () => {
+  // Replace the camera on the prototype too, so every route to it is simulated.
+  const fake = async () => {
     if (window.__cam.refuse) throw new DOMException('Permission denied', 'NotAllowedError');
     const c = document.createElement('canvas'); c.width = 1280; c.height = 960;
     const g = c.getContext('2d');
@@ -52,6 +52,9 @@ const camera = () => {
     window.__cam.tracks.push(...stream.getTracks());
     return stream;
   };
+  if (window.MediaDevices) MediaDevices.prototype.getUserMedia = fake;
+  navigator.mediaDevices ??= {};
+  try { navigator.mediaDevices.getUserMedia = fake; } catch {}
 };
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 const doneCount = async dialog => +((await dialog.getByRole('button', { name: /^Done/ }).textContent()).match(/\d+/)?.[0] || 0);
