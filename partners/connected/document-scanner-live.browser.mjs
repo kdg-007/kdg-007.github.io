@@ -113,7 +113,9 @@ try {
 
       // Each saved page is straightened and white at the corners.
       const look = await page.evaluate(async () => {
-        const img = document.querySelector('.kscan-review'); await img.decode();
+        const img = document.querySelector('.kscan-review');
+          for (let i = 0; i < 100 && !(img.getAttribute('src') && img.complete && img.naturalWidth); i++) await new Promise(r => setTimeout(r, 50));
+          await img.decode();
         const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
         const g = c.getContext('2d'); g.drawImage(img, 0, 0);
         const at = (x, y) => g.getImageData(x, y, 1, 1).data[1];
