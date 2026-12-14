@@ -255,22 +255,31 @@ export function scanDocument({ doc = document, start = 'camera' } = {}) {
     video.srcObject = null; live = null;
   }
   async function startLive() {
-    if (!navigator.mediaDevices?.getUserMedia) throw Error('This browser can’t show the camera inside KeepIt. Use Camera app instead.');
+    if (!navigator.mediaDevices?.getUserMedia) throw Error('This browser can’t show the camera here. Use Camera app instead.');
     stopLive();
     status('Starting the camera…');
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } }); }
-    catch (e) { throw Error(e?.name === 'NotAllowedError' ? 'Camera access is off for KeepIt. Allow it in Settings, or use Camera app.' : 'The camera couldn’t start. Use Camera app instead.'); }
-    if (!dlg.isConnected) { stream.getTracks().forEach(t => t.stop()); return; }
-    // A fresh video element each time: Safari can refuse to play a new stream in
-    // an element whose previous camera stream was stopped.
-    const fresh = video.cloneNode(false); video.replaceWith(fresh); video = fresh;
-    video.muted = true; video.playsInline = true; video.toggleAttribute('hidden', false);
-    video.srcObject = stream;
-    live = { stream, prev: null, shown: null, steady: 0, lost: 0, armed: true, captured: null, timer: 0 };
-    await video.play().catch(() => {});
-    for (let i = 0; i < 60 && !video.videoWidth; i++) await new Promise(r => setTimeout(r, 50));
-    if (!video.videoWidth) { stopLive(); throw Error('The camera couldn’t start. Use Camera app instead.'); }
+    // Two tries: Safari sometimes gives a new camera stream that never sends a frame.
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } }); }
+      catch (e) { throw Error(e?.name === 'NotAllowedError' ? 'Camera access is off for KeepIt. Allow it in Settings, or use Camera app.' : 'The camera couldn’t start. Use Camera app instead.'); }
+      if (!dlg.isConnected) { stream.getTracks().forEach(t => t.stop()); return; }
+      // A fresh video element each time: Safari can refuse to play a new stream in
+      // an element whose previous camera stream was stopped.
+      const fresh = video.cloneNode(false); video.replaceWith(fresh); video = fresh;
+      video.muted = true; video.playsInline = true; video.toggleAttribute('hidden', false);
+      video.srcObject = stream;
+      live = { stream, prev: null, shown: null, steady: 0, lost: 0, armed: true, captured: null, timer: 0 };
+      const ready = new Promise(r => { video.addEventListener('loadedmetadata', r, { once: true }); video.addEventListener('resize', r, { once: true }); });
+      video.play().catch(() => {});
+      await Promise.race([ready, new Promise(r => setTimeout(r, 4000))]);
+      for (let i = 0; i < 20 && !video.videoWidth; i++) await new Promise(r => setTimeout(r, 50));
+      dlg.dataset.camera = `try ${attempt}: ready ${video.readyState}, size ${video.videoWidth}x${video.videoHeight}, track ${stream.getVideoTracks()[0]?.readyState}`;
+      if (video.videoWidth) break;
+      stopLive();
+      if (attempt === 2) throw Error('The camera couldn’t start. Use Camera app instead.');
+    }
+    if (!live) return;
     setMode('live');
     drawLive(null);
     status('Point the camera at a page.');
