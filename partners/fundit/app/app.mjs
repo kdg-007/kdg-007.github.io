@@ -1,7 +1,7 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=7';
+import * as F from './engine.mjs?v=8';
 import {readXlsx, sheetObjects} from './xlsx-read.mjs?v=1';
-import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=1';
+import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=2';
 import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
@@ -795,6 +795,7 @@ function settingsView() {
   <section class="card stack" style="margin-top:14px"><h2>Backup and recovery</h2>
     <p class="small muted">FundIt saves on this device and, when KeepIt is connected, in your KeepIt folder on OneDrive with earlier versions kept. A backup file is an extra copy you control, locked with a passphrase.</p>
     <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
+  <section class="card stack" style="margin-top:14px"><h2>Start over</h2><p class="small muted">Empties FundIt — accounts, income, bills, budgets, plans, people and all entries — on this device and in your KeepIt copy. Your settings stay. The current data stays in Earlier versions on this device and in any backup you download.</p><div><button class="btn danger" data-act="start-over">Start over…</button></div></section>
   <section class="card stack" style="margin-top:14px"><h2>Remove from this device</h2><p class="small muted">Deletes FundIt’s copy on this device only. Your KeepIt copy and backups stay.</p><div><button class="btn danger" data-act="wipe">Remove FundIt from this device</button></div></section>`;
 }
 
@@ -950,6 +951,16 @@ document.addEventListener('click', async ev => {
           onSubmit: async f => { const next = F.validateWorkspace(JSON.parse(await decryptBackup(text, val(f, 'p')))); if (W()) next.revision = W().revision + 1; await store.replace(next, 'restore'); toast('Backup restored.'); go('home'); }}); }); break;
       case 'history': { const list = await store.history(); sheet({title: 'Earlier versions on this device', submit: '', body: `<p class="small muted">The last 30 saves on this device. Restoring one makes it the newest version; nothing is deleted.</p><div class="list">${list.map((h, i) => `<div class="item"><div class="main">${esc(new Date(h.at).toLocaleString())}<div class="sub">${esc(h.reason)} · version ${h.revision}</div></div><button class="btn sm" data-act="restore-history" data-id="${i}">Restore</button></div>`).join('')}</div>`}); restoreHistory.list = list; break; }
       case 'restore-history': { const h = restoreHistory.list?.[Number(id)]; if (!h || !confirm('Restore this version? The current one stays in the list.')) break; const next = F.validateWorkspace(JSON.parse(h.text)); next.revision = W().revision + 1; await store.replace(next, 'restore'); $('#sheet').close(); toast('Version restored.'); break; }
+      case 'start-over': { const d0 = W();
+        sheet({title: 'Start over', submit: 'Start over', body: `<p>This removes <strong>${d0.accounts.length} account${d0.accounts.length === 1 ? '' : 's'}, ${d0.obligations.length} bill${d0.obligations.length === 1 ? '' : 's'} and budget${d0.obligations.length === 1 ? '' : 's'}, ${d0.cycles.length} pay plan${d0.cycles.length === 1 ? '' : 's'} and ${d0.journals.length} entr${d0.journals.length === 1 ? 'y' : 'ies'}</strong>, here and in your KeepIt copy. Currency, time zone and rates stay.</p>
+          <p class="small muted">To get it back later: Settings → Earlier versions on this device, or a backup. A backup is the safe copy — earlier versions keep only the last 30 saves.</p>
+          <div class="row"><button class="btn" type="button" data-act="backup">Download a locked backup first</button></div>
+          <div class="form">${field('Type START OVER to confirm', '<input name="confirm" autocomplete="off" autocapitalize="characters">')}</div>`,
+          async onSubmit(f) {
+            if (val(f, 'confirm').trim().toUpperCase() !== 'START OVER') throw Error('Type START OVER to confirm.');
+            const next = F.startOver(W()); next.revision = W().revision + 1; next.updatedAt = new Date().toISOString();
+            await store.replace(next, 'start over'); location.hash = '#home'; toast('Started over. The previous data is in Earlier versions.');
+          }}); break; }
       case 'wipe': if (prompt('Type REMOVE to delete FundIt from this device. Your KeepIt copy and backups stay.') === 'REMOVE') { await store.clear(); toast('Removed from this device.'); } break;
     }
   } catch (e) { if (e?.message) toast(e.message); }

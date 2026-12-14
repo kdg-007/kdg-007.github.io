@@ -299,3 +299,10 @@ From the FundIt developer recommendations v1.1 (accepted items; acceptance tests
 - Import format v1 additions: Categories sheet (category, main_category, group), Accounts purpose / rate_pct / monthly_payment / life_years / end_value, Budgets paid_from, categories written "Main › Sub". A built-in category's group is filled in from the workbook only if you never chose one.
 - Budget lines in plans now carry their month, e.g. "Food budget (Jan)".
 - Tests: 5 engine tests; import tests extended; FundIt browser test covers the loan estimate, depreciation note, category kinds, Reports and money to move.
+
+## 2026-12-15 · FundIt: Start over (KI-071)
+
+- **Start over** in Settings empties FundIt (accounts, people, bills, budgets, pay plans, entries) but keeps currency, time zone and rates. You type START OVER to confirm, and the sheet offers a locked backup first.
+- It saves as a new version of the same FundIt, so a connected KeepIt copy is replaced by the empty one on the next sync, instead of the old data coming back. The data from before is kept in Settings → Earlier versions on this device (last 30 saves).
+- "Remove FundIt from this device" is unchanged: it deletes the local copy only.
+- Tests: engine test for startOver; new browser test partners/design/fundit-start-over.browser.mjs (import → start over → empty → import again adds everything again → earlier version restores the data with its pay plan). Set IMPORT_WORKBOOK=<path> to try your own workbook privately; it prints the results and asserts nothing about them.

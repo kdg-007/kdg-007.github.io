@@ -103,6 +103,14 @@ function defaultCategories() {
     .map(([name, kind]) => ({id: 'cat-' + name.toLowerCase().replace(/[^a-z]+/g, '-'), name, kind}));
   // Groups for the default categories come from DEFAULT_GROUP until you change them.
 }
+// Start over: an empty workspace with the same identity and settings (currency, time zone, rates, holidays).
+// Saved as a new version, so the previous data stays in the device's earlier versions and in backups.
+export function startOver(ws, {now = new Date().toISOString()} = {}) {
+  const fresh = createWorkspace({currency: ws.settings.currency, timeZone: ws.settings.timeZone, now});
+  Object.assign(fresh, {id: ws.id, createdAt: ws.createdAt, revision: ws.revision, settings: structuredClone(ws.settings)});
+  fresh.audit.push({at: now, action: 'workspace.start-over', id: ws.id, detail: `cleared ${ws.accounts.length} accounts, ${ws.obligations.length} commitments, ${ws.journals.length} entries; previous revision ${ws.revision}`});
+  return fresh;
+}
 export function validateWorkspace(ws) {
   req(ws && ws.schema === SCHEMA, 'This is not a FundIt workspace.');
   for (const k of ['people', 'accounts', 'categories', 'journals', 'incomeSources', 'incomeOccurrences', 'obligations', 'occurrences', 'cycles', 'statements', 'imports', 'audit']) req(Array.isArray(ws[k]), 'FundIt workspace is missing ' + k + '.');

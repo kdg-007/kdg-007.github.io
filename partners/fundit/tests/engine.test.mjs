@@ -727,3 +727,18 @@ test('a subcategory set back to "same as main" follows its main category again',
   assert.equal(F.categoryGroup(ws, 'cat-food'), null, 'deliberately not grouped');
   assert.equal(F.categoryGroup(ws, sub.id), null);
 });
+
+test('start over empties the workspace but keeps its identity, settings and an audit note', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  ws.settings.rates = {USD: {rate: 58}}; ws.settings.hide = true;
+  F.addAccount(ws, {name: 'Bank', type: 'bank', openingMinor: P(1000), openingDate: '2027-01-01'});
+  F.addObligation(ws, {name: 'Rent', amountMinor: P(500), schedule: monthly('2027-01-05')});
+  ws.revision = 7;
+  const fresh = F.startOver(ws);
+  assert.equal(fresh.id, ws.id); assert.equal(fresh.revision, 7);
+  assert.deepEqual([fresh.accounts.length, fresh.obligations.length, fresh.journals.length, fresh.people.length], [0, 0, 0, 0]);
+  assert.deepEqual(fresh.settings, ws.settings); assert.notEqual(fresh.settings, ws.settings, 'a copy, not shared');
+  assert.match(fresh.audit[0].detail, /cleared 1 accounts, 1 commitments, 1 entries; previous revision 7/);
+  assert.equal(F.validateWorkspace(fresh), fresh);
+  assert.equal(ws.accounts.length, 1, 'the old workspace object is untouched');
+});
