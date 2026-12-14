@@ -356,3 +356,74 @@ test('documents are linked from KeepIt, and key terms and dates are kept with th
   assert.equal(mortgage.documents.length, 0);
   F.validateWorkspace(ws);
 });
+
+// ---------- editing accounts after they are created ----------
+test('account details can be edited at any time; the change is in the audit trail', () => {
+  const {ws, bank} = setup();
+  F.recordExpense(ws, {date: '2027-01-03', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-food'});
+  F.updateAccount(ws, bank.id, {name: 'Payroll savings', subtype: 'current', institution: 'Sample Bank', masked: '1234'});
+  const a = F.account(ws, bank.id);
+  assert.deepEqual([a.name, a.subtype, a.institution, a.masked], ['Payroll savings', 'current', 'Sample Bank', '1234']);
+  assert.equal(F.balance(ws, bank.id), P(39500), 'balance untouched');
+  assert.match(ws.audit.at(-1).detail, /name/);
+  assert.throws(() => F.updateAccount(ws, bank.id, {masked: '4000123412341234'}), /last four digits/);
+  assert.throws(() => F.updateAccount(ws, bank.id, {name: '  '}), /name/);
+});
+
+test('correcting the starting balance keeps later entries and records the correction', () => {
+  const {ws, bank} = setup(40000);
+  F.recordExpense(ws, {date: '2027-01-03', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-food'});
+  F.updateAccount(ws, bank.id, {openingMinor: P(42000)});
+  assert.equal(F.balance(ws, bank.id), P(41500));
+  assert.equal(F.openingOf(ws, bank.id).amountMinor, P(42000));
+  const openings = ws.journals.filter(j => j.source === 'opening:' + bank.id);
+  assert.equal(openings.length, 3, 'old opening, its reversal, new opening: nothing deleted');
+  assert.equal(openings.filter(j => j.type === 'opening' && !j.reversedBy).length, 1);
+  // Moving the start date changes balances only from the new date.
+  F.updateAccount(ws, bank.id, {openingDate: '2027-01-02'});
+  assert.equal(F.balance(ws, bank.id, {asOf: '2027-01-01'}), 0);
+  assert.equal(F.balance(ws, bank.id), P(41500));
+  // Starting from zero removes the opening entry's effect.
+  F.updateAccount(ws, bank.id, {openingMinor: 0});
+  assert.equal(F.balance(ws, bank.id), -P(500));
+});
+
+test('type and currency changes that would change what the history means are refused once there are entries', () => {
+  const {ws, bank} = setup();
+  F.recordExpense(ws, {date: '2027-01-03', accountId: bank.id, amountMinor: P(500), categoryId: 'cat-food'});
+  F.updateAccount(ws, bank.id, {type: 'wallet'});
+  assert.equal(F.account(ws, bank.id).type, 'wallet', 'cash, bank and e-wallet are interchangeable');
+  assert.equal(F.account(ws, bank.id).subtype, null);
+  assert.throws(() => F.updateAccount(ws, bank.id, {type: 'loan'}), /already has entries/);
+  assert.throws(() => F.updateAccount(ws, bank.id, {currency: 'USD'}), /currency can’t change/);
+  assert.deepEqual(F.accountEditLimits(ws, bank.id).types, ['cash', 'bank', 'wallet']);
+});
+
+test('with only a starting balance, an account can become any type; a loan keeps the amount owed', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const a = F.addAccount(ws, {name: 'Car loan', type: 'bank', openingMinor: P(300000), openingDate: '2027-01-01'});
+  assert.equal(F.accountEditLimits(ws, a.id).busy, false);
+  F.updateAccount(ws, a.id, {type: 'loan'});
+  assert.equal(F.balance(ws, a.id), P(300000), 'owed amount shown positive');
+  assert.equal(F.netWorth(ws, {asOf: '2027-02-01'}).netMinor, -P(300000), 'now counted as owed, not owned');
+  F.updateAccount(ws, a.id, {type: 'credit', creditLimitMinor: P(50000)});
+  assert.equal(ws.obligations.filter(o => o.kind === 'card' && o.linkedAccountId === a.id && o.status === 'active').length, 1);
+  F.updateAccount(ws, a.id, {type: 'cash'});
+  assert.equal(ws.obligations.find(o => o.linkedAccountId === a.id).status, 'retired');
+  assert.equal(F.account(ws, a.id).creditLimitMinor, null);
+  F.updateAccount(ws, a.id, {currency: 'USD'});
+  assert.equal(ws.journals.find(j => j.type === 'opening' && !j.reversedBy && j.source === 'opening:' + a.id).currency, 'USD');
+});
+
+test('an asset can be linked to its loan later; archived accounts can be restored', () => {
+  const ws = F.createWorkspace({currency: 'PHP'});
+  const loan = F.addAccount(ws, {name: 'Mortgage', type: 'loan', openingMinor: P(2000000), openingDate: '2027-01-01'});
+  const condo = F.addAccount(ws, {name: 'Condo', type: 'asset', subtype: 'property', openingMinor: P(3500000), openingDate: '2027-01-01'});
+  F.updateAccount(ws, condo.id, {linkedLoanId: loan.id});
+  assert.equal(F.assetEquity(ws, condo.id).equityMinor, P(1500000));
+  assert.throws(() => F.updateAccount(ws, condo.id, {linkedLoanId: condo.id}), /loan account/);
+  F.archiveAccount(ws, loan.id);
+  assert.equal(F.account(ws, loan.id).archived, true);
+  F.restoreAccount(ws, loan.id);
+  assert.equal(F.account(ws, loan.id).archived, false);
+});

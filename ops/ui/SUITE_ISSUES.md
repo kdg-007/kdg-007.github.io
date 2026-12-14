@@ -259,3 +259,10 @@ Built from FundIt_Handover v1.0 as a fifth suite app at `/partners/fundit/app/`,
 - Camera app and Photos remain for full-resolution photos. If camera access is refused or unavailable, the scanner says so and offers Use Camera app.
 - The camera is released while adjusting corners, on Done/Save/Cancel, and while KeepIt is in the background (restarted on return).
 - Test: `partners/connected/document-scanner-live.browser.mjs` (simulated camera stream; Chromium and WebKit).
+
+## 2026-12-14 · FundIt: edit accounts after creating them (KI-067)
+- Each account has **Edit**: name, kind (savings/current/time deposit; property/vehicle/other), bank or provider, last four digits, credit limit, owner, and the loan linked to a property can change any time.
+- **Starting balance** and its date can be corrected. The old opening entry is reversed and the new one recorded; later entries are untouched, and the correction shows in the account's history.
+- Type changes are always allowed between cash, bank and e-wallet. Other type changes, and currency changes, are allowed only while the account has no entries besides its starting balance (otherwise its history would change meaning); the form explains this and offers "add a new account and archive this one".
+- Archived accounts (already listed under Archived) can now be **Restored**.
+- Engine: `updateAccount`, `restoreAccount`, `openingOf`, `accountHasActivity`, `accountEditLimits`. Tests: 5 engine tests; FundIt browser test edits Payroll, checks the card's locked type, archives and restores.

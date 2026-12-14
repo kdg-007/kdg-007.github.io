@@ -146,6 +146,64 @@ export function addAccount(ws, {name, type = 'bank', subtype = null, linkedLoanI
   return a;
 }
 export function archiveAccount(ws, id) { account(ws, id).archived = true; audit(ws, 'account.archive', id); }
+export function restoreAccount(ws, id) { account(ws, id).archived = false; audit(ws, 'account.restore', id); }
+
+// The account's current starting balance (the opening entry that has not been corrected).
+export function openingOf(ws, id) {
+  const j = ws.journals.find(x => x.type === 'opening' && x.source === 'opening:' + id && !x.reversedBy);
+  if (!j) return {amountMinor: 0, date: account(ws, id).openingDate, journalId: null};
+  const a = account(ws, id), v = sum(j.postings.filter(p => p.l === 'acct:' + id).map(p => p.d - p.c));
+  return {amountMinor: isLiability(a) ? -v : v, date: j.date, journalId: j.id};
+}
+// Entries other than the starting balance (and corrections to it).
+export function accountHasActivity(ws, id) {
+  const opening = new Set(ws.journals.filter(j => j.type === 'opening' && j.source === 'opening:' + id).map(j => j.id));
+  return ws.journals.some(j => !opening.has(j.id) && !opening.has(j.reversalOf) && j.postings.some(p => p.l === 'acct:' + id));
+}
+const LIQUID_TYPES = ['cash', 'bank', 'wallet'];
+// What can change once an account has entries: anything that doesn't change what its history means.
+export function accountEditLimits(ws, id) {
+  const a = account(ws, id), busy = accountHasActivity(ws, id);
+  return {busy, types: !busy ? ACCOUNT_TYPES : LIQUID_TYPES.includes(a.type) ? LIQUID_TYPES : [a.type], currency: !busy};
+}
+
+// Edit an account after it was created. History is never rewritten: a corrected
+// starting balance reverses the old opening entry and records the new one.
+export function updateAccount(ws, id, changes) {
+  const a = account(ws, id), lim = accountEditLimits(ws, id), before = {...a};
+  const next = {...a, ...Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== undefined))};
+  req(next.name?.trim(), 'Enter an account name.');
+  req(ACCOUNT_TYPES.includes(next.type), 'Unknown account type.');
+  req(lim.types.includes(next.type), `This account already has entries, so it can only change between ${lim.types.length > 1 ? 'cash, bank and e-wallet' : 'its current type'}. Start a new account instead and archive this one.`);
+  req(next.currency === a.currency || lim.currency, 'This account already has entries in ' + a.currency + ', so its currency can’t change. Start a new account instead.');
+  req(/^[A-Z]{3}$/.test(next.currency), 'Use a three-letter currency code such as PHP.');
+  req(next.type !== 'bank' || !next.subtype || BANK_KINDS[next.subtype], 'Unknown bank account kind.');
+  req(next.type !== 'asset' || !next.subtype || ASSET_KINDS[next.subtype], 'Unknown kind of asset.');
+  if (next.type === 'asset' && next.linkedLoanId) req(byId(ws.accounts, next.linkedLoanId)?.type === 'loan', 'Choose a loan account for the loan against it.');
+  const masked = String(changes.masked ?? a.masked ?? '');
+  req(!/\d{12,}/.test(masked.replace(/\D/g, '').length > 4 ? masked : ''), 'Only keep the last four digits of an account or card number.');
+  if (next.creditLimitMinor != null) req(isInt(next.creditLimitMinor) && next.creditLimitMinor >= 0, 'Enter a valid credit limit.');
+  const old = openingOf(ws, id), openingMinor = changes.openingMinor ?? old.amountMinor, openingDate = changes.openingDate || old.date;
+  req(isInt(openingMinor) && openingMinor >= 0, 'Enter a valid starting balance.'); D(openingDate);
+  Object.assign(a, {
+    name: next.name.trim(), type: next.type, currency: next.currency,
+    subtype: next.type === 'bank' ? next.subtype || 'savings' : next.type === 'asset' ? next.subtype || 'other' : null,
+    linkedLoanId: next.type === 'asset' ? next.linkedLoanId || null : null,
+    institution: next.institution || '', masked: masked.replace(/\D/g, '').slice(-4), ownerId: next.ownerId ?? null,
+    creditLimitMinor: next.type === 'credit' ? next.creditLimitMinor ?? null : null, openingDate,
+  });
+  const sideChanged = isLiability(before) !== isLiability(a) || before.currency !== a.currency;
+  if (openingMinor !== old.amountMinor || openingDate !== old.date || (sideChanged && old.journalId)) {
+    if (old.journalId) reverseJournal(ws, old.journalId, {memo: 'Starting balance corrected'});
+    if (openingMinor) postJournal(ws, {date: openingDate, type: 'opening', memo: 'Opening balance', currency: a.currency, source: 'opening:' + a.id,
+      postings: isLiability(a) ? [{l: 'equity:opening', d: openingMinor}, {l: 'acct:' + a.id, c: openingMinor}] : [{l: 'acct:' + a.id, d: openingMinor}, {l: 'equity:opening', c: openingMinor}]});
+  }
+  if (a.type === 'credit') { for (const o of ws.obligations) if (o.kind === 'card' && o.linkedAccountId === a.id && o.status === 'retired') o.status = 'active'; ensureCardObligation(ws, a); }
+  else if (before.type === 'credit') for (const o of ws.obligations) if (o.kind === 'card' && o.linkedAccountId === a.id) o.status = 'retired';
+  const changed = Object.keys(a).filter(k => JSON.stringify(a[k]) !== JSON.stringify(before[k]));
+  audit(ws, 'account.update', a.id, [...changed, ...(openingMinor !== old.amountMinor ? ['starting balance'] : [])].join(', '));
+  return a;
+}
 
 // ---------- ledger ----------
 function checkBalanced(j) {

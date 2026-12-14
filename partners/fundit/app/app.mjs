@@ -1,5 +1,5 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=4';
+import * as F from './engine.mjs?v=5';
 import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
@@ -519,7 +519,8 @@ function accountDetail(a) {
   return `<a href="#accounts">← Accounts</a><div class="row between" style="margin-top:8px"><h1>${esc(a.name)}</h1><div class="num" style="font-size:24px;font-weight:700">${money(F.balance(ws, a.id), {currency: a.currency})}</div></div>
   <p class="muted">${esc(typeLabel(a))}${F.isLiability(a) ? ' · amount owed' : a.type === 'receivable' ? ' · owed to you' : ''} · as of today${a.creditLimitMinor ? ' · limit ' + money(a.creditLimitMinor, {currency: a.currency}) : ''}</p>
   ${a.type === 'asset' ? `<p>${assetLine(a)}</p>` : ''}
-  <div class="row">${a.type === 'asset' ? `<button class="btn" data-act="revalue" data-id="${a.id}">Update value</button>` : `<button class="btn" data-act="reconcile" data-id="${a.id}">Check against a statement</button>`}${a.archived ? '' : `<button class="btn danger" data-act="archive" data-id="${a.id}">Archive</button>`}</div>
+  <div class="row">${a.type === 'asset' ? `<button class="btn" data-act="revalue" data-id="${a.id}">Update value</button>` : `<button class="btn" data-act="reconcile" data-id="${a.id}">Check against a statement</button>`}<button class="btn" data-act="edit-account" data-id="${a.id}">Edit</button>${a.archived ? `<button class="btn" data-act="restore" data-id="${a.id}">Restore</button>` : `<button class="btn danger" data-act="archive" data-id="${a.id}">Archive</button>`}</div>
+  ${a.archived ? '<div class="notice" style="margin-top:10px">Archived: hidden from totals, plans and pickers. Its history is kept. Restore it to use it again.</div>' : ''}
   ${docsPanel('account', a)}
   <div class="section-title"><h2>Entries</h2></div>
   <div class="card list">${rows.map(({j, v, run}) => `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${j.reversedBy ? ' · reversed' : ''}</div></div><div class="num">${money(v, {sign: true, currency: a.currency})}</div><div class="num muted small" style="width:9em;text-align:right">${money(run, {currency: a.currency})}</div></div>`).join('') || '<p class="muted">No entries yet.</p>'}</div>`;
@@ -538,12 +539,12 @@ const accountFields = (prefix = '', type = 'bank') => `<div class="form" data-ac
     ${field('Currency', `<input name="${prefix}currency" value="${esc(cur())}" maxlength="3" style="text-transform:uppercase">`)}
   </div>`;
 // Show only the fields that make sense for the chosen account type, with the right wording.
-function wireAccountFields(f, prefix = '') {
+function wireAccountFields(f, prefix = '', {edit = false} = {}) {
   const sync = () => {
     const t = f.elements[prefix + 'type'].value, spec = ACCOUNT_FORM[t];
     const show = (cls, on) => { const el = f.querySelector('.' + cls); if (el) el.hidden = !on; };
     show('acct-bank', t === 'bank'); show('acct-asset', t === 'asset'); show('acct-loanlink', t === 'asset'); show('acct-provider', !!spec.provider); show('acct-digits', spec.digits); show('acct-limit', !!spec.limit);
-    f.querySelector('.acct-balance > span').textContent = spec.balance;
+    f.querySelector('.acct-balance > span').textContent = edit ? 'Starting balance' : spec.balance;
     if (spec.provider) f.querySelector('.acct-provider > span').textContent = spec.provider + ' (optional)';
     f.elements[prefix + 'name'].placeholder = spec.example;
   };
@@ -557,6 +558,25 @@ function readAccount(f, prefix = '') {
   const spec = ACCOUNT_FORM[type];
   return {name: val(f, prefix + 'name'), type, subtype: type === 'bank' ? val(f, prefix + 'subtype') : type === 'asset' ? val(f, prefix + 'assetkind') : null, linkedLoanId: type === 'asset' ? val(f, prefix + 'linkedLoanId') || null : null, currency, openingMinor: opening, openingDate: val(f, prefix + 'openingDate'),
     institution: spec.provider ? val(f, prefix + 'institution') : '', masked: spec.digits ? val(f, prefix + 'masked') : '', creditLimitMinor: spec.limit ? readMoney(f, prefix + 'limit', {required: false}) : null};
+}
+// Edit an account. Fields that would change what its history means are locked once it has entries.
+function editAccountSheet(a) {
+  const ws = W(), lim = F.accountEditLimits(ws, a.id), open = F.openingOf(ws, a.id), dg = F.minorDigits(a.currency);
+  const amount = v => v == null ? '' : (v / 10 ** dg).toFixed(dg);
+  const f = sheet({title: 'Edit ' + a.name, submit: 'Save changes', body: `${accountFields('', a.type)}
+    <p class="small muted">Starting balance is what the account held on the “As of” date, before anything you recorded in FundIt. Correcting it keeps every later entry and is noted in the history.</p>
+    ${lim.busy ? `<p class="small muted">This account has entries, so ${lim.types.length > 1 ? 'it can change only between cash, bank and e-wallet' : 'its type stays the same'}, and its currency stays ${esc(a.currency)}. To change those, add a new account and archive this one.</p>` : ''}
+    <p class="small muted">Never enter full card numbers, CVVs or passwords.</p>`,
+    async onSubmit(f) { const input = readAccount(f); await act(d => F.updateAccount(d, a.id, input), 'Account updated.'); }});
+  const el = f.elements, set = (n, v) => { if (el[n] && v != null) el[n].value = v; };
+  set('name', a.name); set('subtype', a.type === 'bank' ? a.subtype : null); set('assetkind', a.type === 'asset' ? a.subtype : null);
+  set('linkedLoanId', a.linkedLoanId || ''); set('opening', amount(open.amountMinor)); set('openingDate', open.date); set('institution', a.institution); set('masked', a.masked);
+  set('limit', amount(a.creditLimitMinor)); set('currency', a.currency);
+  for (const o of el.type.options) o.disabled = !lim.types.includes(o.value);
+  if (!lim.currency) { el.currency.readOnly = true; el.currency.setAttribute('aria-readonly', 'true'); }
+  // An asset can't be its own loan.
+  for (const o of el.linkedLoanId.options) if (o.value === a.id) o.remove();
+  wireAccountFields(f, '', {edit: true});
 }
 function accountSheet() {
   const f = sheet({title: 'Add an account', submit: 'Add account', body: `${accountFields()}<p class="small muted">Never enter full card numbers, CVVs or passwords. FundIt does not need them.</p>`,
@@ -749,6 +769,8 @@ document.addEventListener('click', async ev => {
       case 'doc-unlink': if (confirm('Remove this link? The document stays in KeepIt.')) await act(d => F.unlinkDocument(d, {entityType: b.dataset.type, entityId: id, documentId: b.dataset.doc}), 'Link removed.'); break;
       case 'revalue': { const acc = F.account(ws, id); sheet({title: 'Update value: ' + acc.name, body: `<p class="muted">Your best estimate of what it would sell for now, e.g. from recent sales nearby or a dealer’s price guide. This changes your net worth only; it is never counted as income or spending.</p><div class="form">${field('Estimated value', moneyInput('amount', F.balance(ws, id)))}${field('As of', dateInput('date'))}${field('Note (optional)', '<input name="memo" placeholder="e.g. Appraisal">', 'wide')}</div>`,
         onSubmit: async f => { const v = F.parseMoney(val(f, 'amount'), acc.currency); if (v == null || v < 0) throw Error('Enter the estimated value.'); await act(d => F.revalueAsset(d, {accountId: id, valueMinor: v, date: val(f, 'date'), memo: val(f, 'memo')}), 'Value updated.'); }}); break; }
+      case 'edit-account': editAccountSheet(F.account(ws, id)); break;
+      case 'restore': await act(d => F.restoreAccount(d, id), 'Restored.'); break;
       case 'archive': if (confirm('Archive this account? Its history stays.')) { await act(d => F.archiveAccount(d, id), 'Archived.'); go('accounts'); } break;
       case 'statement': statementSheet(id); break;
       case 'repay-check': { const amt = F.parseMoney($('#repay-' + id).value, cur()); $('#repay-msg-' + id).textContent = amt == null ? 'Enter an amount.' : F.repaymentCheck(ws, id, amt).message; break; }

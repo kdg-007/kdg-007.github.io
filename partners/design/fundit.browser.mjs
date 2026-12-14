@@ -143,6 +143,40 @@ async function check(browser,name){
   await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
   assert.match(await main(),/property and vehicles ₱5,200,000\.00/);
   await shot('dashboard');
+  // Accounts stay editable: details any time, a corrected starting balance keeps later entries
+  await app.locator('#nav a[href="#accounts"]').click();
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Payroll$/})}).click();
+  const bal=async()=>Number((await app.locator('main h1 + div.num, main .row.between > .num').first().textContent()).replace(/[^\d.-]/g,''));
+  const before=await bal();
+  await app.getByRole('button',{name:'Edit',exact:true}).click();
+  assert.equal(await sheet.locator('[name="name"]').inputValue(),'Payroll');
+  assert.equal(await sheet.locator('[name="opening"]').inputValue(),'40000.00');
+  assert.equal(await sheet.locator('.acct-balance > span').textContent(),'Starting balance');
+  await fill('name','Payroll savings');await fill('institution','Sample Bank');await fill('masked','1234');await fill('opening','41000');await shot('edit-account');await save();
+  await app.getByRole('heading',{name:'Payroll savings'}).waitFor();
+  assert.equal(await bal(),before+1000,'starting balance corrected by 1,000; later entries kept');
+  assert.match(await main(),/Starting balance corrected/);
+  // A card with purchases can't turn into something else or change currency
+  await app.locator('#nav a[href="#accounts"]').click();
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Visa$/})}).click();
+  await app.getByRole('button',{name:'Edit',exact:true}).click();
+  const allowed=await sheet.locator('[name="type"]').evaluate(s=>[...s.options].filter(o=>!o.disabled).map(o=>o.value));
+  assert.deepEqual(allowed,['credit'],'a used card cannot become another kind of account');
+  assert.equal(await sheet.locator('[name="currency"]').getAttribute('readonly'),'');
+  assert.match(await sheet.textContent(),/its type stays the same/);
+  await fill('limit','60000');await save();
+  assert.match(await main(),/limit ₱60,000\.00/);
+  // Archive and restore
+  await app.locator('#nav a[href="#accounts"]').click();
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Lent to friend$/})}).click();
+  await app.getByRole('button',{name:'Archive'}).click();await app.getByRole('button',{name:'Restore'}).or(app.getByRole('heading',{name:'Accounts',exact:true})).first().waitFor();
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
+  assert.match(await main(),/Archived[\s\S]*Lent to friend/);assert.doesNotMatch(await main(),/Money owed to me[\s\S]*Lent to friend[\s\S]*Archived/);
+  await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Lent to friend$/})}).click();
+  assert.match(await main(),/Archived: hidden from totals/);
+  await app.getByRole('button',{name:'Restore'}).click();await app.getByRole('button',{name:'Archive'}).waitFor();
+  await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
+  assert.match(await main(),/Money owed to me[\s\S]*Lent to friend/);assert.doesNotMatch(await main(),/Archived[\s\S]*Lent to friend/);
   // Hide amounts blurs figures
   await app.getByRole('button',{name:'Hide amounts'}).click();assert.equal(await app.locator('html').getAttribute('data-hide'),'true');
   // Everything survives a reload, and the KeepIt adapter captures one verifiable workspace
