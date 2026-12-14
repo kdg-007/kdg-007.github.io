@@ -101,9 +101,11 @@ try {
         const look = await page.evaluate(async () => {
           const img = document.querySelector('.kscan-review');
           for (let i = 0; i < 100 && !(img.getAttribute('src') && img.complete && img.naturalWidth); i++) await new Promise(r => setTimeout(r, 50));
-          await img.decode();
-          const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
-          const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+          // Read the page from the file the scanner made (not the screen), and redraw until it is really drawn.
+          const bmp = await createImageBitmap(await (await fetch(img.getAttribute('src'))).blob());
+          const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+          const g = c.getContext('2d', {willReadFrequently: true});
+          for (let i = 0; i < 20; i++) { g.drawImage(bmp, 0, 0); if (g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3]) break; await new Promise(r => setTimeout(r, 100)); }
           const at = (x, y) => g.getImageData(x, y, 1, 1).data[1];
           let ink = 0; for (let y = 0; y < c.height; y += 2) if (at(Math.round(c.width * 0.3), y) < 90) ink++;
           return { w: c.width, h: c.height, corners: [at(6, 6), at(c.width - 7, 6), at(6, c.height - 7), at(c.width - 7, c.height - 7)], ink };
