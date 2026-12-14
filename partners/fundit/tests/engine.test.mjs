@@ -338,3 +338,21 @@ test('a condo under mortgage and a car: value and loan both count, revaluing cha
   assert.equal(F.incomeTotal(ws), 0); assert.equal(F.expenseTotal(ws), P(15000));
   assert.throws(() => F.revalueAsset(ws, {accountId: bank.id, valueMinor: 1, date: '2027-01-31'}), /Only property/);
 });
+
+test('documents are linked from KeepIt, and key terms and dates are kept with the account or commitment', () => {
+  const {ws} = setup(1000);
+  const mortgage = F.addAccount(ws, {name: 'Mortgage', type: 'loan', openingMinor: P(3000000), openingDate: '2027-01-01'});
+  const ins = F.addObligation(ws, {name: 'Life insurance', categoryId: 'cat-insurance', amountMinor: P(2500), schedule: {freq: 'monthly', anchor: '2027-01-15'}});
+  const ref = {scope: 'sha256:abc', itemId: 'item-1', kind: 'file', title: 'Mortgage contract.pdf'};
+  assert.ok(F.linkDocument(ws, {entityType: 'account', entityId: mortgage.id, ref}));
+  assert.equal(F.linkDocument(ws, {entityType: 'account', entityId: mortgage.id, ref}), null, 'linking the same file twice adds nothing');
+  F.setKeyTerms(ws, {entityType: 'account', entityId: mortgage.id, facts: [{label: 'Interest rate (% a year)', value: '6.5'}, {label: '', value: 'ignored'}], dates: [{label: 'Rate repricing', date: '2027-06-01'}]});
+  F.setKeyTerms(ws, {entityType: 'obligation', entityId: ins.id, facts: [{label: 'Policy number (last 4)', value: '4417'}], dates: [{label: 'Renewal', date: '2027-03-01'}]});
+  assert.throws(() => F.setKeyTerms(ws, {entityType: 'obligation', entityId: ins.id, facts: [{label: 'Account', value: '1234 5678 9012 3456'}]}), /last few digits/);
+  assert.deepEqual(F.keyDates(ws, {from: '2027-01-01', to: '2027-12-31'}).map(k => [k.label, k.name]), [['Renewal', 'Life insurance'], ['Rate repricing', 'Mortgage']]);
+  const cal = F.calendarItems(ws, {from: '2027-02-01', to: '2027-03-31'});
+  assert.ok(cal.some(i => i.title === 'Renewal: Life insurance' && i.state === 'reminder'));
+  F.unlinkDocument(ws, {entityType: 'account', entityId: mortgage.id, documentId: mortgage.documents[0].id});
+  assert.equal(mortgage.documents.length, 0);
+  F.validateWorkspace(ws);
+});

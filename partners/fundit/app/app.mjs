@@ -1,6 +1,6 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=3';
-import {createStore} from './store.mjs?v=3';
+import * as F from './engine.mjs?v=4';
+import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
 
@@ -145,6 +145,7 @@ function homeView(ov) {
     <section class="card stack"><h2>Next income</h2>
       ${next ? `<div class="item"><div class="main"><div class="title">${esc(next.name)}</div><div class="sub">${dateLabel(next.date)}</div></div><div class="num">${next.expectedMinor == null ? 'Amount varies' : money(next.expectedMinor)}</div><button class="btn sm" data-act="receive" data-id="${next.id}">Mark received</button></div>` : `<p class="muted">No income scheduled.</p><button class="btn sm" data-act="add-income">Set up income</button>`}
       <button class="btn primary" data-act="new-plan">Make a pay plan</button>
+      ${(() => { const k = F.keyDates(W(), {from: today(), to: F.addDays(today(), 60)}); return k.length ? `<div><h3>Key dates in the next 60 days</h3>${k.map(d => `<a class="item" href="#${d.entityType === 'account' ? 'accounts' : 'bills'}/${d.entityId}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(d.label)}</div><div class="sub">${esc(d.name)}</div></div>${esc(dateLabel(d.date))}</a>`).join('')}</div>` : ''; })()}
       ${ov.unresolved.length ? `<div class="notice"><strong>Needs your input:</strong><ul style="margin:6px 0 0;padding-left:20px">${ov.unresolved.map(u => `<li>${esc(u.name)} — ${esc(u.reason)}</li>`).join('')}</ul></div>` : ''}
       ${ov.stale.length ? `<p class="small muted">Not checked against a statement in the last month: ${ov.stale.map(a => esc(a.name)).join(', ')}. <a href="#accounts">Check balances</a></p>` : ''}
       ${F.owedToMe(ws) ? `<div class="item"><div class="main">Owed to you</div>${money(F.owedToMe(ws))}</div>` : ''}
@@ -344,6 +345,7 @@ function billDetail(o) {
   <div class="card list">${shown.length ? shown.map(x => { const st = F.occurrenceState(ws, x), left = x.amountMinor == null ? null : x.amountMinor - F.settledAmount(x);
     return `<div class="item"><div class="main"><div class="title">${dateLabel(x.dueDate)}${x.periodStart ? ' (month budget)' : ''}</div><div class="sub">${stateChip(st)}${F.settledAmount(x) ? ' paid ' + money(F.settledAmount(x)) : ''}</div></div><div class="num">${x.amountMinor == null ? chip('unknown', 'warn') : money(x.amountMinor)}</div>
     ${st === 'cancelled' || st === 'settled' ? '' : `<button class="btn sm" data-act="set-amount" data-id="${x.id}">${x.amountMinor == null ? 'Set amount' : 'Actual amount'}</button>${left ? `<button class="btn sm" data-act="pay-bill" data-id="${x.id}">Pay</button>` : ''}<button class="btn sm danger" data-act="skip" data-id="${x.id}">Skip</button>`}</div>`; }).join('') : `<p class="muted">${v.schedule?.freq ? 'No due dates in range yet.' : 'Set how often this is due to see its dates. Until then it stays listed as unresolved.'}</p>`}</div>
+  ${docsPanel('obligation', o)}
   <div class="row" style="margin-top:16px">${o.kind === 'card' ? '<a class="btn" href="#debt">Add a statement</a>' : `<button class="btn" data-act="edit-bill" data-id="${o.id}">Change from a date</button>`}
   ${o.status === 'active' ? `<button class="btn" data-act="bill-status" data-id="${o.id}" data-status="suspended">Pause</button><button class="btn danger" data-act="bill-status" data-id="${o.id}" data-status="retired">End this commitment</button>` : `<button class="btn" data-act="bill-status" data-id="${o.id}" data-status="active">Make active again</button>`}</div>`;
 }
@@ -447,6 +449,52 @@ function importSheet() {
   });
 }
 
+// ---------- documents and key terms ----------
+// Files stay in KeepIt (the suite hands FundIt window.fundItKeepItLinks); FundIt stores only links and typed key terms.
+const keepIt = () => { const l = window.fundItKeepItLinks; if (!l) throw Error('Open FundIt from the suite with KeepIt connected to attach documents.'); return l; };
+const SUGGEST = {
+  loan: {facts: ['Interest rate (% a year)', 'Term', 'Monthly amortization', 'Lender contact', 'Collateral'], dates: ['Maturity date', 'Rate repricing date', 'Next payment date']},
+  credit: {facts: ['Interest rate (% a month)', 'Statement day', 'Due day', 'Customer service'], dates: ['Card expiry', 'Annual fee date']},
+  asset: {facts: ['Purchase price', 'Purchase date', 'Title or plate (last digits)', 'Insurer'], dates: ['Insurance renewal', 'Registration renewal', 'Real property tax due']},
+  bank: {facts: ['Interest rate (% a year)', 'Branch', 'Maintaining balance'], dates: ['Time deposit maturity']},
+  insurance: {facts: ['Insurer', 'Policy number (last 4)', 'Coverage', 'Beneficiary', 'Agent'], dates: ['Renewal date', 'Policy end', 'Grace period ends']},
+  bill: {facts: ['Contract with', 'Account number (last 4)', 'Notice period'], dates: ['Contract end', 'Renewal date', 'Price change']}
+};
+const suggestFor = (type, x) => type === 'account' ? SUGGEST[x.type] || SUGGEST.bill : x.categoryId === 'cat-insurance' ? SUGGEST.insurance : SUGGEST.bill;
+function docsPanel(type, x) {
+  const docs = x.documents || [], facts = x.terms?.facts || [], dates = x.terms?.dates || [], t = today();
+  return `<section class="card" style="margin-top:16px"><div class="section-title" style="margin-top:0"><h2>Documents and key terms</h2><div class="row">
+      <button class="btn sm" data-act="doc-attach" data-type="${type}" data-id="${x.id}">Attach from KeepIt</button><button class="btn sm" data-act="doc-add" data-type="${type}" data-id="${x.id}">Add a file</button><button class="btn sm" data-act="terms-edit" data-type="${type}" data-id="${x.id}">Edit key terms</button></div></div>
+    ${docs.length ? `<div class="list">${docs.map(d => `<div class="item"><div class="main"><div class="title">${esc(d.ref.title)}</div><div class="sub">${d.label ? esc(d.label) + ' · ' : ''}${d.ref.kind === 'note' ? 'KeepIt note' : 'File in KeepIt'} · linked ${esc(dateLabel(d.addedAt.slice(0, 10)))}</div></div><button class="btn sm" data-act="doc-open" data-type="${type}" data-id="${x.id}" data-doc="${d.id}">Open</button><button class="btn sm danger" data-act="doc-unlink" data-type="${type}" data-id="${x.id}" data-doc="${d.id}" aria-label="Remove the link to ${esc(d.ref.title)}">Unlink</button></div>`).join('')}</div>`
+      : `<p class="muted small">Link the contract, policy, loan terms, statements or photos. They stay in KeepIt; FundIt keeps only a link, so nothing is copied.</p>`}
+    ${facts.length || dates.length ? `<div class="grid" style="margin-top:10px">${facts.map(f => `<div><div class="small muted">${esc(f.label)}</div><div>${esc(f.value)}</div></div>`).join('')}${dates.map(d => { const n = F.daysBetween(t, d.date); return `<div><div class="small muted">${esc(d.label)}</div><div>${esc(dateLabel(d.date))} ${n >= 0 && n <= 60 ? chip(n === 0 ? 'today' : `in ${n} days`, 'warn') : n < 0 ? chip('passed', 'quiet') : ''}</div></div>`; }).join('')}</div>`
+      : `<p class="muted small">Key terms such as the interest rate, insurer or policy number, and dates such as maturity or renewal, can be typed in so you can see them without opening the file. Key dates also appear on the LiveIt calendar.</p>`}
+  </section>`;
+}
+const recordOf = (type, id) => F.byId(type === 'account' ? W().accounts : W().obligations, id);
+function termsSheet(type, id) {
+  const x = recordOf(type, id), sg = suggestFor(type, x), facts = [...(x.terms?.facts || [])], dates = [...(x.terms?.dates || [])];
+  // Suggested rows first, plus one spare row for anything else.
+  const used = new Set([...facts.map(f => f.label), ...dates.map(d => d.label)]);
+  for (const l of sg.facts) if (!used.has(l)) facts.push({label: l, value: ''});
+  for (const l of sg.dates) if (!used.has(l)) dates.push({label: l, date: ''});
+  facts.push({label: '', value: ''}); dates.push({label: '', date: ''});
+  sheet({title: 'Key terms: ' + x.name, wide: true, body: `<datalist id="fact-labels">${sg.facts.map(l => `<option value="${esc(l)}">`).join('')}</datalist><datalist id="date-labels">${sg.dates.map(l => `<option value="${esc(l)}">`).join('')}</datalist>
+    <h3>Key facts</h3><p class="small muted">Leave a value empty to leave it out. Keep only the last few digits of account or policy numbers.</p>
+    ${facts.map((f, i) => `<div class="row"><input name="fl-${i}" list="fact-labels" value="${esc(f.label)}" aria-label="Fact ${i + 1} name" style="flex:1"><input name="fv-${i}" value="${esc(f.value)}" aria-label="Fact ${i + 1} value" style="flex:1.4"></div>`).join('')}
+    <h3>Key dates</h3>${dates.map((d, i) => `<div class="row"><input name="dl-${i}" list="date-labels" value="${esc(d.label)}" aria-label="Date ${i + 1} name" style="flex:1"><input type="date" name="dd-${i}" value="${esc(d.date)}" aria-label="Date ${i + 1}"></div>`).join('')}`,
+    onSubmit: async f => { await act(d => F.setKeyTerms(d, {entityType: type, entityId: id, facts: facts.map((_, i) => ({label: val(f, 'fl-' + i), value: val(f, 'fv-' + i)})), dates: dates.map((_, i) => ({label: val(f, 'dl-' + i), date: val(f, 'dd-' + i)}))}), 'Key terms saved.'); }});
+}
+async function attachSheet(type, id) {
+  const items = await keepIt().list(), x = recordOf(type, id), linked = new Set((x.documents || []).map(d => d.ref.itemId));
+  const f = sheet({title: 'Attach from KeepIt to ' + x.name, submit: '', wide: true, body: `<input type="search" name="q" placeholder="Search your KeepIt library" aria-label="Search KeepIt"><div data-list class="list" style="max-height:50dvh;overflow:auto"></div>`});
+  const paint = () => { const q = val(f, 'q').toLowerCase(), list = items.filter(i => !q || (i.title + ' ' + i.filename).toLowerCase().includes(q)).slice(0, 150);
+    f.querySelector('[data-list]').innerHTML = list.length ? list.map((i, n) => `<div class="item"><div class="main"><div class="title">${esc(i.title)}</div><div class="sub">${i.kind === 'note' ? 'Note' : esc(i.filename || 'File')}</div></div>${linked.has(i.itemId) ? chip('linked') : `<button class="btn sm" type="button" data-pick="${items.indexOf(i)}">Link</button>`}</div>`).join('') : '<p class="muted">Nothing matches.</p>'; };
+  f.elements.q.addEventListener('input', paint); paint();
+  f.querySelector('[data-list]').addEventListener('click', async ev => { const b = ev.target.closest('[data-pick]'); if (!b) return; b.disabled = true;
+    try { await act(d => F.linkDocument(d, {entityType: type, entityId: id, ref: items[Number(b.dataset.pick)]}), 'Linked.'); $('#sheet').close(); } catch { b.disabled = false; } });
+}
+
 // ---------- accounts and people ----------
 function accountsView() {
   const ws = W();
@@ -472,7 +520,9 @@ function accountDetail(a) {
   <p class="muted">${esc(typeLabel(a))}${F.isLiability(a) ? ' · amount owed' : a.type === 'receivable' ? ' · owed to you' : ''} · as of today${a.creditLimitMinor ? ' · limit ' + money(a.creditLimitMinor, {currency: a.currency}) : ''}</p>
   ${a.type === 'asset' ? `<p>${assetLine(a)}</p>` : ''}
   <div class="row">${a.type === 'asset' ? `<button class="btn" data-act="revalue" data-id="${a.id}">Update value</button>` : `<button class="btn" data-act="reconcile" data-id="${a.id}">Check against a statement</button>`}${a.archived ? '' : `<button class="btn danger" data-act="archive" data-id="${a.id}">Archive</button>`}</div>
-  <div class="card list" style="margin-top:14px">${rows.map(({j, v, run}) => `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${j.reversedBy ? ' · reversed' : ''}</div></div><div class="num">${money(v, {sign: true, currency: a.currency})}</div><div class="num muted small" style="width:9em;text-align:right">${money(run, {currency: a.currency})}</div></div>`).join('') || '<p class="muted">No entries yet.</p>'}</div>`;
+  ${docsPanel('account', a)}
+  <div class="section-title"><h2>Entries</h2></div>
+  <div class="card list">${rows.map(({j, v, run}) => `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${j.reversedBy ? ' · reversed' : ''}</div></div><div class="num">${money(v, {sign: true, currency: a.currency})}</div><div class="num muted small" style="width:9em;text-align:right">${money(run, {currency: a.currency})}</div></div>`).join('') || '<p class="muted">No entries yet.</p>'}</div>`;
 }
 const accountFields = (prefix = '', type = 'bank') => `<div class="form" data-account-fields>
     ${field('Type', `<select name="${prefix}type">${opts(Object.entries(TYPE_LABEL).map(([k, l]) => [k, k === 'bank' ? 'Bank account' : l]), type)}</select>`)}
@@ -691,6 +741,12 @@ document.addEventListener('click', async ev => {
       case 'reverse': if (confirm('Reverse this entry? A matching opposite entry is added; the original stays in the history.')) await act(d => F.reverseJournal(d, id, {date: today()}), 'Reversed.'); break;
       case 'reconcile': { const acc = F.account(ws, id); sheet({title: 'Check ' + acc.name, body: `<p class="muted">Enter the balance shown by your bank, card or e-wallet.</p><div class="form">${field('Balance on statement or app', moneyInput('amount', '', 'required'))}${field('As of', dateInput('date'))}</div>`,
         onSubmit: async f => { const r = await act(d => F.markReconciled(d, id, {statementMinor: F.parseMoney(val(f, 'amount'), acc.currency), date: val(f, 'date')})); if (!r.ok) throw Error(`FundIt shows ${F.formatMoney(F.balance(W(), id, {asOf: val(f, 'date')}), acc.currency)}, which differs by ${F.formatMoney(r.differenceMinor, acc.currency)}. Add the missing entries, then check again.`); toast('Balances match.'); }}); break; }
+      case 'terms-edit': termsSheet(b.dataset.type, id); break;
+      case 'doc-attach': await attachSheet(b.dataset.type, id); break;
+      case 'doc-add': { const type = b.dataset.type; pickFile('*/*', async file => {
+        try { const ref = await keepIt().addFile(file, {title: file.name.replace(/\.[a-z0-9]+$/i, '')}); await act(d => F.linkDocument(d, {entityType: type, entityId: id, ref}), 'Saved in KeepIt and linked.'); } catch (e) { toast(e.message); } }); break; }
+      case 'doc-open': { const d = (recordOf(b.dataset.type, id).documents || []).find(x => x.id === b.dataset.doc); await keepIt().open(d.ref); break; }
+      case 'doc-unlink': if (confirm('Remove this link? The document stays in KeepIt.')) await act(d => F.unlinkDocument(d, {entityType: b.dataset.type, entityId: id, documentId: b.dataset.doc}), 'Link removed.'); break;
       case 'revalue': { const acc = F.account(ws, id); sheet({title: 'Update value: ' + acc.name, body: `<p class="muted">Your best estimate of what it would sell for now, e.g. from recent sales nearby or a dealer’s price guide. This changes your net worth only; it is never counted as income or spending.</p><div class="form">${field('Estimated value', moneyInput('amount', F.balance(ws, id)))}${field('As of', dateInput('date'))}${field('Note (optional)', '<input name="memo" placeholder="e.g. Appraisal">', 'wide')}</div>`,
         onSubmit: async f => { const v = F.parseMoney(val(f, 'amount'), acc.currency); if (v == null || v < 0) throw Error('Enter the estimated value.'); await act(d => F.revalueAsset(d, {accountId: id, valueMinor: v, date: val(f, 'date'), memo: val(f, 'memo')}), 'Value updated.'); }}); break; }
       case 'archive': if (confirm('Archive this account? Its history stays.')) { await act(d => F.archiveAccount(d, id), 'Archived.'); go('accounts'); } break;

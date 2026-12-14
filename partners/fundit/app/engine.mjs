@@ -709,6 +709,40 @@ export function assetEquity(ws, accountId, {asOf} = {}) {
   return {valueMinor: value, loanMinor: loan, equityMinor: value - loan};
 }
 
+// ---------- documents and key terms ----------
+// Documents stay in KeepIt; FundIt keeps only a link ({scope, itemId, kind, title}) on the account or commitment.
+// Key facts (rate, insurer, policy…) and key dates (maturity, renewal…) are typed in, so they work without opening a file.
+const holder = (ws, entityType, entityId) => { const list = entityType === 'account' ? ws.accounts : entityType === 'obligation' ? ws.obligations : null; req(list, 'Unknown record.'); const x = byId(list, entityId); req(x, 'Record not found.'); return x; };
+export function linkDocument(ws, {entityType, entityId, ref, label = ''}) {
+  const x = holder(ws, entityType, entityId);
+  req(ref && typeof ref.itemId === 'string' && typeof ref.scope === 'string', 'Choose a KeepIt document.');
+  x.documents ||= [];
+  if (x.documents.some(d => d.ref.itemId === ref.itemId && d.ref.scope === ref.scope)) return null;
+  const d = {id: uid(), ref: {scope: ref.scope, itemId: ref.itemId, kind: ref.kind === 'note' ? 'note' : 'file', title: String(ref.title || 'Document').slice(0, 256)}, label: String(label).slice(0, 80), addedAt: new Date().toISOString()};
+  x.documents.push(d); audit(ws, 'document.link', entityId, d.ref.title); return d;
+}
+export function unlinkDocument(ws, {entityType, entityId, documentId}) {
+  const x = holder(ws, entityType, entityId); x.documents = (x.documents || []).filter(d => d.id !== documentId); audit(ws, 'document.unlink', entityId);
+}
+export function setKeyTerms(ws, {entityType, entityId, facts = [], dates = []}) {
+  const x = holder(ws, entityType, entityId);
+  const cleanFacts = facts.map(f => ({label: String(f.label || '').trim().slice(0, 60), value: String(f.value || '').trim().slice(0, 200)})).filter(f => f.label && f.value);
+  for (const f of cleanFacts) req(!/\d{12,}/.test(f.value.replace(/[\s-]/g, '')), `Keep only the last few digits in “${f.label}”. FundIt does not need full account or card numbers.`);
+  const cleanDates = dates.map(d => ({label: String(d.label || '').trim().slice(0, 60), date: d.date})).filter(d => d.label && d.date);
+  for (const d of cleanDates) D(d.date);
+  x.terms = {facts: cleanFacts, dates: cleanDates}; audit(ws, 'terms.set', entityId);
+  return x.terms;
+}
+// Every key date between two days, with what it belongs to.
+export function keyDates(ws, {from, to}) {
+  const out = [];
+  for (const [type, list] of [['account', ws.accounts], ['obligation', ws.obligations]]) for (const x of list) {
+    if (x.archived || x.status === 'retired') continue;
+    for (const d of x.terms?.dates || []) if (d.date >= from && d.date <= to) out.push({entityType: type, entityId: x.id, name: x.name, label: d.label, date: d.date});
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 // ---------- dashboard figures ----------
 // What you own (cash, bank, e-wallets, time deposits, money owed to you) minus what you owe (cards, loans,
 // money others paid for you). Money you hold for someone else is not yours and is left out.
@@ -752,5 +786,6 @@ export function markReconciled(ws, accountId, {statementMinor, date}) {
 // Bills for LiveIt's calendar: names, dates and states only, never balances.
 export function calendarItems(ws, {from, to}) {
   ensureOccurrences(ws, to);
-  return ws.occurrences.filter(o => !o.periodStart && o.status !== 'cancelled' && o.dueDate >= from && o.dueDate <= to).map(o => ({id: o.id, date: o.dueDate, title: byId(ws.obligations, o.obligationId)?.name || 'Bill', state: occurrenceState(ws, o)}));
+  return [...ws.occurrences.filter(o => !o.periodStart && o.status !== 'cancelled' && o.dueDate >= from && o.dueDate <= to).map(o => ({id: o.id, date: o.dueDate, title: byId(ws.obligations, o.obligationId)?.name || 'Bill', state: occurrenceState(ws, o)})),
+    ...keyDates(ws, {from, to}).map(k => ({id: 'date:' + k.entityId + ':' + k.date + ':' + k.label, date: k.date, title: `${k.label}: ${k.name}`, state: 'reminder'}))];
 }

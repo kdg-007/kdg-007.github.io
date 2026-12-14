@@ -126,6 +126,20 @@ async function check(browser,name){
   assert.match(await main(),/Condo[\s\S]*owe ₱3,000,000\.00 on Condo mortgage · your share ₱2,000,000\.00/);
   await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Condo$/})}).click();await app.getByRole('button',{name:'Update value'}).click();await fill('amount','5200000');await save();
   assert.match(await main(),/your share ₱2,200,000\.00/);
+  // Documents: linked from KeepIt (simulated library), opened from FundIt, key terms typed in
+  const fr=()=>page.frames().find(f=>f.url().includes('/partners/fundit/app/'));
+  await fr().evaluate(()=>{window.__opened=[];window.fundItKeepItLinks={list:async()=>[{scope:'sha256:t',itemId:'i-1',kind:'file',title:'Mortgage contract',filename:'Mortgage contract.pdf'},{scope:'sha256:t',itemId:'i-2',kind:'note',title:'Condo notes',filename:''}],open:async r=>{window.__opened.push(r.itemId);},addFile:async(f,{title})=>({scope:'sha256:t',itemId:'i-new',kind:'file',title})};});
+  await app.getByRole('button',{name:'Attach from KeepIt'}).click();await sheet.locator('[name="q"]').fill('mortgage');
+  await sheet.locator('.item',{hasText:'Mortgage contract'}).getByRole('button',{name:'Link'}).click();
+  await app.locator('.item',{hasText:'Mortgage contract'}).getByRole('button',{name:'Open'}).click();
+  assert.deepEqual(await fr().evaluate(()=>window.__opened),['i-1']);
+  await app.getByRole('button',{name:'Edit key terms'}).click();
+  assert.equal(await sheet.locator('[name="dl-0"]').inputValue(),'Insurance renewal');
+  await fill('fl-0','Purchase price');await fill('fv-0','₱4,800,000');await fill('dd-0',day(20));await save();
+  assert.match(await main(),/Purchase price\s*₱4,800,000[\s\S]*Insurance renewal[\s\S]*in 20 days/);
+  await app.getByRole('heading',{name:'Documents and key terms'}).scrollIntoViewIfNeeded();await shot('docs');
+  const cal=await fr().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')).items);
+  assert.ok(cal.some(i=>i.title==='Insurance renewal: Condo'),'key dates go to the LiveIt calendar');
   await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budget this month'}).waitFor();
   assert.match(await main(),/property and vehicles ₱5,200,000\.00/);
   await shot('dashboard');
