@@ -840,7 +840,7 @@ export function forecast(ws, {from = today(ws.settings.timeZone), days = 90} = {
   ensureOccurrences(ws, to); ensureIncome(ws, to);
   const start = liquidCash(ws, {asOf: from}), reserved = reservedTotal(ws);
   const events = [];
-  for (const o of ws.incomeOccurrences) if (!o.journalId && o.date > from && o.date <= to) events.push({date: o.date, amountMinor: o.expectedMinor, name: byId(ws.incomeSources, o.sourceId)?.name || 'Income', kind: 'income', status: o.expectedMinor == null ? 'unknown' : 'expected'});
+  for (const o of ws.incomeOccurrences) if (!o.journalId && o.date >= from && o.date <= to) events.push({date: o.date, amountMinor: o.expectedMinor, name: byId(ws.incomeSources, o.sourceId)?.name || 'Income', kind: 'income', status: o.expectedMinor == null ? 'unknown' : 'expected'});
   for (const occ of ws.occurrences) {
     if (occ.status === 'cancelled' || occ.dueDate > to || occ.dueDate < from && occ.periodStart) continue;
     const left = occ.amountMinor == null ? null : occ.amountMinor - settledAmount(occ);

@@ -742,3 +742,12 @@ test('start over empties the workspace but keeps its identity, settings and an a
   assert.equal(F.validateWorkspace(fresh), fresh);
   assert.equal(ws.accounts.length, 1, 'the old workspace object is untouched');
 });
+
+test('on payday, expected pay not yet received counts before that day\'s bills', () => {
+  const {ws, bank} = setup(0);
+  F.addIncomeSource(ws, {name: 'Salary', accountId: bank.id, expectedMinor: P(40000), schedule: monthly('2027-01-15')});
+  F.addObligation(ws, {name: 'Parking', amountMinor: P(4000), schedule: monthly('2027-01-15')});
+  const f = F.forecast(ws, {from: '2027-01-15', days: 10});
+  assert.equal(f.firstNegative, null);
+  assert.equal(f.series[0].cashMinor, P(36000));
+});
