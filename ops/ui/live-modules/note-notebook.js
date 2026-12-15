@@ -5,7 +5,10 @@
 import {p as makeAsset} from './chunk-G42SHEZJ.js';
 
 export const PAGE_ALT = 'KeepIt notebook page.png';
-export const SIZES = {A5: [148, 210], A4: [210, 297], A6: [105, 148], B5: [176, 250], Letter: [215.9, 279.4]};
+export const SIZES = {A5: [148, 210], A4: [210, 297], A3: [297, 420], A6: [105, 148], B5: [176, 250], Letter: [215.9, 279.4], Legal: [215.9, 355.6]};
+// Layer blend modes (the same names in canvas and CSS, so the screen and the saved page agree).
+export const BLENDS = [['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'], ['darken', 'Darken'], ['lighten', 'Lighten'], ['difference', 'Difference'], ['exclusion', 'Exclusion'], ['hue', 'Hue'], ['saturation', 'Saturation'], ['color', 'Colour'], ['luminosity', 'Luminosity']];
+const BLEND_SET = new Set(BLENDS.map(b => b[0]));
 // Built-in page types. Users save their own named styles on top of these.
 export const TEMPLATES = [
   ['blank', 'Blank'], ['ruled', 'Ruled'], ['margin', 'Ruled with margin'], ['grid', 'Grid'], ['dots', 'Dots'],
@@ -15,21 +18,33 @@ export const TEMPLATES = [
 export const DATED = new Set(['daily', 'weekly', 'monthly', 'meeting', 'todo']);
 const SPACING = {ruled: 7.1, margin: 7.1, grid: 5, dots: 5, cornell: 7.1, todo: 8.5, meeting: 7.1, daily: 7.1, weekly: 6, monthly: 6, blank: 7.1};
 export function defaultStyle(template = 'ruled') {
-  return {template, size: 'A5', spacing: SPACING[template] ?? 7.1, margin: template === 'margin' ? 22 : 0, top: 0, columns: 1, header: false, line: '#a9bdc8', accent: '#d98282', paper: '#ffffff'};
+  return {template, size: 'A5', landscape: false, spacing: SPACING[template] ?? 7.1, margin: template === 'margin' ? 22 : 0, top: 0, columns: 1, header: false, line: '#a9bdc8', accent: '#d98282', paper: '#ffffff'};
 }
 const isColor = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 const num = (v, lo, hi, d) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d;
 export function cleanStyle(s = {}) {
   const base = defaultStyle(TEMPLATES.some(t => t[0] === s.template) ? s.template : 'ruled');
   const size = Object.hasOwn(SIZES, s.size) ? s.size : 'A5';
-  return {template: base.template, size, spacing: num(s.spacing, 3, 20, base.spacing), margin: num(s.margin, 0, 80, base.margin), top: num(s.top, 0, 80, 0),
+  return {template: base.template, size, landscape: !!s.landscape, spacing: num(s.spacing, 3, 20, base.spacing), margin: num(s.margin, 0, 80, base.margin), top: num(s.top, 0, 80, 0),
     columns: Math.round(num(s.columns, 1, 3, 1)), header: !!s.header, line: isColor(s.line) ? s.line : base.line, accent: isColor(s.accent) ? s.accent : base.accent, paper: isColor(s.paper) ? s.paper : base.paper,
     ...(typeof s.name === 'string' && s.name.trim() ? {name: s.name.trim().slice(0, 60)} : {})};
 }
 export function todayISO(d = new Date()) { return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); }
-export function newPage(style = defaultStyle(), date = todayISO()) {
+export function sizeMm(style) { const [w, h] = SIZES[style.size] || SIZES.A5; return style.landscape ? [h, w] : [w, h]; }
+// A new page starts with two layers: a sketch layer below and a writing layer above.
+export function newLayer(id, name) { return {id, name, visible: true, opacity: 1, blend: 'normal'}; }
+export function newPage(style = defaultStyle(), date = todayISO(), {layers} = {}) {
   const s = cleanStyle(style);
-  return {version: 1, kind: 'keepit-notebook-page', mm: [...SIZES[s.size]], style: s, date, strokes: []};
+  return {version: 1, kind: 'keepit-notebook-page', mm: sizeMm(s), style: s, date, layers: layers || [newLayer(0, 'Sketch'), newLayer(1, 'Writing')], images: [], strokes: []};
+}
+function cleanLayers(list) {
+  const seen = new Set(), out = [];
+  for (const l of Array.isArray(list) ? list : []) {
+    if (!Number.isInteger(l?.id) || l.id < 0 || seen.has(l.id) || out.length >= 64) continue;
+    seen.add(l.id);
+    out.push({id: l.id, name: typeof l.name === 'string' && l.name.trim() ? l.name.trim().slice(0, 60) : 'Layer ' + (out.length + 1), visible: l.visible !== false, opacity: num(l.opacity, 0, 1, 1), blend: BLEND_SET.has(l.blend) ? l.blend : 'normal'});
+  }
+  return out.length ? out : [newLayer(0, 'Layer 1')];
 }
 
 // ---- Saving pages inside PNG files ------------------------------------------------------------
@@ -42,9 +57,13 @@ function crc32(bytes) {
 const round = v => Math.round(v * 100) / 100;
 // Only what is needed to redraw the page is kept: tool, colour, opacity, the pencil's grain or the blender's strength,
 // and [x, y, width(, opacity)] in millimetres.
+// Layers keep their name, visibility, opacity and blend mode; each stroke and picture names its layer. Pictures on a
+// layer (a captured PDF region, a sketchbook layer that was already pixels) keep their own PNG and size in millimetres.
 export function pageRecord(page) {
   return {version: 1, kind: 'keepit-notebook-page', mm: page.mm.map(round), style: cleanStyle(page.style), date: page.date,
-    strokes: page.strokes.map(s => ({tool: s.tool, color: s.color, opacity: round(s.opacity), points: s.points.map(round),
+    layers: cleanLayers(page.layers),
+    images: (page.images || []).map(i => ({layer: i.layer, x: round(i.x), y: round(i.y), w: round(i.w), h: round(i.h), src: i.src})),
+    strokes: page.strokes.map(s => ({tool: s.tool, color: s.color, opacity: round(s.opacity), points: s.points.map(round), ...(s.layer ? {layer: s.layer} : {}),
       ...(s.stride === 4 ? {stride: 4} : {}), ...(Number.isFinite(s.grain) ? {grain: round(s.grain)} : {}), ...(Number.isFinite(s.strength) ? {strength: round(s.strength)} : {})}))};
 }
 export async function packNotebookPage(png, page) {
@@ -62,8 +81,11 @@ export function validPage(p) {
       const st = s.stride === undefined ? 3 : s.stride;
       return ['pen', 'technical', 'fountain', 'pencil', 'marker', 'highlighter', 'line', 'erase', 'blend'].includes(s.tool) && isColor(s.color) && Number.isFinite(s.opacity)
         && (st === 3 || st === 4) && ['grain', 'strength'].every(k => s[k] === undefined || Number.isFinite(s[k]) && s[k] >= 0 && s[k] <= 1)
+        && (s.layer === undefined || Number.isInteger(s.layer) && s.layer >= 0)
         && Array.isArray(s.points) && s.points.length >= st && s.points.length % st === 0 && s.points.every(Number.isFinite);
-    });
+    })
+    && (p.images === undefined || Array.isArray(p.images) && p.images.length <= 200 && p.images.every(i => Number.isInteger(i.layer) && ['x', 'y', 'w', 'h'].every(k => Number.isFinite(i[k])) && i.w > 0 && i.h > 0 && typeof i.src === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(i.src)))
+    && (p.layers === undefined || Array.isArray(p.layers));
 }
 export async function readNotebookPage(png) {
   if (!png) return null;
@@ -75,7 +97,8 @@ export async function readNotebookPage(png) {
       if (crc32(bytes.subarray(i + 4, end - 4)) !== view.getUint32(end - 4)) return null;
       try {
         const p = JSON.parse(new TextDecoder().decode(bytes.subarray(i + 8, end - 4)));
-        if (validPage(p)) return {...p, style: cleanStyle(p.style), date: typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : todayISO()};
+        // pages saved before layers had one layer: every stroke goes to it
+        if (validPage(p)) return {...p, layers: cleanLayers(p.layers || [newLayer(0, 'Layer 1')]), images: p.images || [], style: cleanStyle(p.style), date: typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : todayISO()};
       } catch {}
       return null;
     }
@@ -341,17 +364,35 @@ export function strokeHits(s, x, y, r) {
   return false;
 }
 // Paper and ink are drawn on separate layers and combined, so erasing and blending never touch the paper.
+// Which layer a stroke or picture is on (a missing or unknown layer means the bottom one).
+export function layerOf(page, item) { const id = item.layer || 0; return page.layers.some(l => l.id === id) ? id : page.layers[0].id; }
+// One layer's pictures, then its strokes. Erasing and blending inside a layer touch that layer only.
+export function drawLayer(ctx, page, layerId, {without} = {}) {
+  for (const i of page.images || []) if (layerOf(page, i) === layerId && i.img) ctx.drawImage(i.img, i.x, i.y, i.w, i.h);
+  for (const s of page.strokes) if (layerOf(page, s) === layerId && !without?.has(s)) drawStroke(ctx, s);
+}
+export async function decodeImages(page) {
+  for (const i of page.images || []) if (!i.img) try { i.img = await createImageBitmap(await (await fetch(i.src)).blob()); } catch {}
+}
+// Paper, then each visible layer combined over it with its own opacity and blend mode.
 export function renderLayers(page, pxPerMm, {base} = {}) {
   const w = Math.round(page.mm[0] * pxPerMm), h = Math.round(page.mm[1] * pxPerMm);
-  const paper = document.createElement('canvas'), ink = document.createElement('canvas');
-  paper.width = ink.width = w; paper.height = ink.height = h;
-  const pc = paper.getContext('2d'), ic = ink.getContext('2d');
-  pc.scale(w / page.mm[0], h / page.mm[1]); ic.scale(w / page.mm[0], h / page.mm[1]);
+  const paper = document.createElement('canvas'), layer = document.createElement('canvas');
+  paper.width = layer.width = w; paper.height = layer.height = h;
+  const pc = paper.getContext('2d'), lc = layer.getContext('2d');
+  pc.scale(w / page.mm[0], h / page.mm[1]);
   drawPaper(pc, page);
   if (base) pc.drawImage(base, 0, 0, page.mm[0], page.mm[1]);
-  for (const s of page.strokes) drawStroke(ic, s);
-  pc.setTransform(1, 0, 0, 1, 0, 0); pc.drawImage(ink, 0, 0);
-  ink.width = ink.height = 0;
+  pc.setTransform(1, 0, 0, 1, 0, 0);
+  for (const l of page.layers) {
+    if (!l.visible || l.opacity <= 0) continue;
+    lc.setTransform(1, 0, 0, 1, 0, 0); lc.clearRect(0, 0, w, h); lc.setTransform(w / page.mm[0], 0, 0, h / page.mm[1], 0, 0);
+    drawLayer(lc, page, l.id);
+    pc.globalAlpha = l.opacity; pc.globalCompositeOperation = l.blend === 'normal' ? 'source-over' : l.blend;
+    pc.drawImage(layer, 0, 0);
+  }
+  pc.globalAlpha = 1; pc.globalCompositeOperation = 'source-over';
+  layer.width = layer.height = 0;
   return paper;
 }
 export async function renderPage(page, pxPerMm, options) { return renderLayers(page, pxPerMm, options); }
@@ -386,7 +427,7 @@ export function saveStyles(state) {
 const STYLE = `
 .nb{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:14px 10px 40px;background:#e9edef;min-height:100%;width:max-content;min-width:100%;box-sizing:border-box;touch-action:pan-x pan-y}
 [data-theme=dark] .nb{background:#23272d}
-.nb-page{position:relative;margin:0 auto;background:#fff;box-shadow:0 1px 3px #0003,0 6px 18px #00000014;flex:none;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overflow:hidden}
+.nb-page{position:relative;isolation:isolate;margin:0 auto;background:#fff;box-shadow:0 1px 3px #0003,0 6px 18px #00000014;flex:none;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overflow:hidden}
 .nb.nb-finger .nb-page{touch-action:none}
 .nb-page canvas{position:absolute;display:block;pointer-events:none}
 .nb-page svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
@@ -424,6 +465,13 @@ const STYLE = `
 .nb-form input[type=range]{width:100%;accent-color:#0d7475}
 .nb-form output{font:600 12px -apple-system,system-ui,sans-serif;color:#5d7380;min-width:42px;text-align:right}
 .nb-preview{display:block;width:100%;max-width:520px;height:auto;margin:10px auto 0;border-radius:8px;box-shadow:inset 0 0 0 1px #84979f38}
+.nb-layers{display:flex;flex-direction:column;gap:6px;min-width:min(420px,calc(100vw - 48px))}
+.nb-layer{display:grid;grid-template-columns:36px 1fr auto;gap:6px;align-items:center;padding:6px;border:1px solid var(--note-line,#84979f38);border-radius:8px}
+.nb-layer[aria-current=true]{border-color:#0d7475;background:var(--accent-soft,#dfeeea)}
+.nb-layer .nb-lname{min-height:36px;text-align:left;font-weight:600;background:none;border:0;color:inherit;padding:0 4px}
+.nb-layer .nb-lrow{grid-column:1/-1;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.nb-layer .nb-lrow input[type=range]{width:110px;accent-color:#0d7475}
+.nb-layer button{min-width:36px;min-height:36px}
 .nb-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .nb-actions button,.nb-pop .nb-btn{min-height:36px;padding:0 12px}
 `;
@@ -514,11 +562,11 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const zoomOut = button('Zoom out', () => setZoom(zoom / 1.25), {text: '−'}), zoomLabel = button('Zoom to page width', () => { fitWhole = false; setZoom(1); }, {text: '100%'}), zoomIn = button('Zoom in', () => setZoom(zoom * 1.25), {text: '+'});
   const rulerBtn = button('Ruler', () => toggleRuler(), {text: '📏', pressed: false});
   const pageCount = el('span', '', 'nb-count'); pageCount.setAttribute('aria-live', 'polite');
-  const addBtn = button('Add page', () => addPage(), {text: '+ Page'}), pagesBtn = button('Pages', () => pagesPanel(), {text: 'Pages'}), paperBtn = button('Paper style', () => paperPanel(), {text: 'Paper'});
+  const addBtn = button('Add page', () => addPage(), {text: '+ Page'}), pagesBtn = button('Pages', () => pagesPanel(), {text: 'Pages'}), paperBtn = button('Paper style', () => paperPanel(), {text: 'Paper'}), layersBtn = button('Layers', () => layersPanel(), {text: 'Layers'});
   const fingerBtn = button('Draw with finger', () => setFinger(!finger), {text: '☝ Finger', pressed: finger});
   const fitBtn = button('Show the whole page', () => { fitWhole = !fitWhole; fitBtn.setAttribute('aria-pressed', String(fitWhole)); setZoom(1); scrollToPage(current); }, {text: '⤢ Whole page', pressed: false});
   const group = (...xs) => { const g = el('div', null, 'nb-group'); g.append(...xs); return g; };
-  tools.append(toolGroup, colorGroup, tuneGroup, group(undoBtn, redoBtn), group(zoomOut, zoomLabel, zoomIn, rulerBtn), group(pageCount, addBtn, pagesBtn, paperBtn), group(fingerBtn, fitBtn));
+  tools.append(toolGroup, colorGroup, tuneGroup, group(undoBtn, redoBtn), group(zoomOut, zoomLabel, zoomIn, rulerBtn), group(pageCount, addBtn, pagesBtn, paperBtn, layersBtn), group(fingerBtn, fitBtn));
   toolbar.replaceChildren(tools);
   function rangeControl(label, onInput) {
     const wrap = el('label', null, 'nb-range'), text = el('span', label), input = el('input');
@@ -561,9 +609,11 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
 
   // ---- pages and their layers
   function makeView(entry) {
-    const wrap = el('div', null, 'nb-page'), paper = el('canvas'), ink = el('canvas'), svg = svgEl('svg', {'aria-hidden': 'true'}), no = el('div', '', 'nb-no');
+    const wrap = el('div', null, 'nb-page'), paper = el('canvas'), svg = svgEl('svg', {'aria-hidden': 'true'}), no = el('div', '', 'nb-no');
     wrap.setAttribute('role', 'img');
-    wrap.append(paper, ink, svg); entry.view = {wrap, paper, ink, svg, no, painted: false, rect: null};
+    wrap.append(paper, svg); entry.view = {wrap, paper, layers: new Map(), svg, no, painted: false, rect: null};
+    if (!entry.page.layers.some(l => l.id === entry.layer)) entry.layer = entry.page.layers.at(-1).id;
+    syncLayers(entry);
     attachInk(entry);
     return entry;
   }
@@ -610,23 +660,38 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     for (const e of entries) {
       const r = e.view.wrap.getBoundingClientRect(), near = r.bottom > view.top - view.height * .6 && r.top < view.bottom + view.height * .6;
       if (near && !covers(e)) paint(e);
-      else if (!near && e.view.painted) { for (const c of [e.view.paper, e.view.ink]) c.width = c.height = 0; e.view.painted = false; }
+      else if (!near && e.view.painted) { for (const c of canvasesOf(e)) c.width = c.height = 0; e.view.painted = false; }
     }
   }
   function transformFor(e, rect = e.view.rect) { const s = e.view.w / e.page.mm[0] * rect.k; return [s, 0, 0, s, -rect.x * rect.k, -rect.y * rect.k]; }
   function sizeCanvas(c, rect) { c.width = Math.max(1, Math.round(rect.w * rect.k)); c.height = Math.max(1, Math.round(rect.h * rect.k)); Object.assign(c.style, {left: rect.x + 'px', top: rect.y + 'px', width: rect.w + 'px', height: rect.h + 'px'}); }
+  // One canvas per layer, stacked above the paper with the layer's opacity and blend mode, so drawing, erasing and
+  // blending touch only the layer in use. Saved pages combine the layers the same way (renderLayers).
+  function syncLayers(e) {
+    const keep = new Set(e.page.layers.map(l => l.id));
+    for (const [id, c] of e.view.layers) if (!keep.has(id)) { c.width = c.height = 0; c.remove(); e.view.layers.delete(id); }
+    let after = e.view.paper;
+    for (const l of e.page.layers) {
+      let c = e.view.layers.get(l.id);
+      if (!c) { c = el('canvas'); e.view.layers.set(l.id, c); }
+      after.after(c); after = c;
+      c.style.opacity = String(l.opacity); c.style.mixBlendMode = l.blend; c.style.display = l.visible ? '' : 'none';
+    }
+    e.view.painted = false;
+  }
+  const canvasesOf = e => [e.view.paper, ...e.view.layers.values()];
   function paint(e, {without} = {}) {
-    const rect = e.view.rect = regionFor(e);
-    sizeCanvas(e.view.paper, rect); sizeCanvas(e.view.ink, rect);
-    const T = transformFor(e), pc = e.view.paper.getContext('2d'), ic = e.view.ink.getContext('2d');
+    const rect = e.view.rect = regionFor(e), T = transformFor(e);
+    for (const c of canvasesOf(e)) sizeCanvas(c, rect);
+    const pc = e.view.paper.getContext('2d');
     pc.setTransform(...T); drawPaper(pc, e.page); if (e.page.baseImage) pc.drawImage(e.page.baseImage, 0, 0, e.page.mm[0], e.page.mm[1]);
-    ic.setTransform(...T); for (const s of e.page.strokes) if (!without?.has(s)) drawStroke(ic, s);
+    for (const l of e.page.layers) { const lc = e.view.layers.get(l.id).getContext('2d'); lc.setTransform(...T); drawLayer(lc, e.page, l.id, {without}); }
     e.view.painted = true;
   }
-  function inkContext(e) { if (!e.view.painted) paint(e); const c = e.view.ink.getContext('2d'); c.setTransform(...transformFor(e)); return c; }
+  function inkContext(e) { if (!e.view.painted) paint(e); const c = e.view.layers.get(e.layer).getContext('2d'); c.setTransform(...transformFor(e)); return c; }
   function overlayFor(e) {
     if (!e.view.painted) paint(e);
-    if (!e.view.live) { e.view.live = el('canvas'); e.view.wrap.insertBefore(e.view.live, e.view.svg); sizeCanvas(e.view.live, e.view.rect); }
+    if (!e.view.live) { e.view.live = el('canvas'); e.view.layers.get(e.layer).after(e.view.live); sizeCanvas(e.view.live, e.view.rect); }
     const ctx = e.view.live.getContext('2d'); ctx.setTransform(...transformFor(e)); return ctx;
   }
   function clearOverlay(e) { e.view.live?.remove(); e.view.live = null; }
@@ -680,7 +745,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       const w = Math.round(baseWidth(x.page) * zoom), h = Math.round(w * x.page.mm[1] / x.page.mm[0]), f = w / (x.view.w || w);
       x.view.w = w; x.view.h = h; x.view.wrap.style.width = w + 'px'; x.view.wrap.style.height = h + 'px';
       // stretch what is already drawn for the moment; it is redrawn sharply when the fingers lift
-      if (x.view.rect) { const r = x.view.rect; Object.assign(r, {x: r.x * f, y: r.y * f, w: r.w * f, h: r.h * f, k: r.k / f}); for (const c of [x.view.paper, x.view.ink]) Object.assign(c.style, {left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px'}); }
+      if (x.view.rect) { const r = x.view.rect; Object.assign(r, {x: r.x * f, y: r.y * f, w: r.w * f, h: r.h * f, k: r.k / f}); for (const c of canvasesOf(x)) Object.assign(c.style, {left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px'}); }
       x.view.painted = x.view.painted && !!x.view.rect; x.view.stale = true;
     }
     zoomLabel.textContent = Math.round(zoom * 100) + '%';
@@ -746,7 +811,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     return {x0, y0, x1, y1};
   }
   function selectIn(e, poly) {
-    const picked = e.page.strokes.filter(s => { const st = s.stride === 4 ? 4 : 3, n = s.points.length / st; let k = 0; for (let i = 0; i < s.points.length; i += st) if (pointIn(poly, s.points[i], s.points[i + 1])) k++; return k / n >= .6; });
+    const picked = e.page.strokes.filter(s => { if (layerOf(e.page, s) !== e.layer) return false; const st = s.stride === 4 ? 4 : 3, n = s.points.length / st; let k = 0; for (let i = 0; i < s.points.length; i += st) if (pointIn(poly, s.points[i], s.points[i + 1])) k++; return k / n >= .6; });
     sel = picked.length ? {entry: e, strokes: new Set(picked), box: boxOf(picked)} : null;
     drawOverlays(); renderBar();
   }
@@ -770,7 +835,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function copySelection() { clipboard = [...sel.strokes].map(s => ({...s, points: s.points.slice()})); renderBar(); }
   function pasteClipboard() {
     const e = entries[current]; if (!e || !clipboard?.length || e.locked) return;
-    const offset = sel?.entry === e ? 4 : 0, m = new DOMMatrix().translate(offset, offset), copies = clipboard.map(s => transformStroke(s, m, 1));
+    const offset = sel?.entry === e ? 4 : 0, m = new DOMMatrix().translate(offset, offset), copies = clipboard.map(s => ({...transformStroke(s, m, 1), layer: e.layer}));
     if (e.page.strokes.length + copies.length > MAX_STROKES) { onError(Error('This page is full. Add a page to keep writing.')); return; }
     replaceStrokes(e, [...e.page.strokes, ...copies]); sel = {entry: e, strokes: new Set(copies), box: boxOf(copies)}; drawOverlays(); renderBar();
   }
@@ -830,7 +895,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const cancel = () => { if (active && !active.whole) { clearOverlay(entry); paint(entry); } active = null; pointer = null; inking = null; selDrag = null; lasso = null; drawOverlays(); };
     function wholeErase(x, y) {
       const r = set().size / 2, removed = [];
-      entry.page.strokes = entry.page.strokes.filter((s, i) => { if (s.tool !== 'erase' && s.tool !== 'blend' && strokeHits(s, x, y, r)) { removed.push({index: i, stroke: s}); return false; } return true; });
+      entry.page.strokes = entry.page.strokes.filter((s, i) => { if (layerOf(entry.page, s) === entry.layer && s.tool !== 'erase' && s.tool !== 'blend' && strokeHits(s, x, y, r)) { removed.push({index: i, stroke: s}); return false; } return true; });
       if (removed.length) { active.removed.push(removed); paint(entry); }
     }
     function addPoint(ev) {
@@ -873,6 +938,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (ev.pointerType === 'mouse' && ev.button !== 0) return;
       if (inking) { if (ev.pointerType === 'pen' && inking.touch) inking.cancel(); else return; }
       if (entry.locked) { onError(Error('This page was saved without its ink, so it can only be viewed. Add a page to keep writing.')); return; }
+      if (!entry.page.layers.find(l => l.id === entry.layer)?.visible) { onError(Error('The layer you are on is hidden. Show it in Layers, or pick another layer.')); return; }
       const [x, y] = toMm(ev);
       ev.preventDefault(); pointer = ev.pointerId; hoverDot.hidden = true; try { wrap.setPointerCapture?.(ev.pointerId); } catch {}
       inking = {cancel, touch: ev.pointerType === 'touch', pen: ev.pointerType === 'pen'};
@@ -895,7 +961,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       const s = set(), kind = tool;
       const strokeTool = {eraser: 'erase', blender: 'blend'}[kind] || kind;
       active = {kind, stride: kind === 'pencil' ? 4 : 3, state: {}, from: 0, s: {tool: strokeTool, color: kind === 'eraser' || kind === 'blender' ? '#000000' : s.color, opacity: kind === 'blender' ? 1 : s.opacity, points: []}};
-      active.s.stride = active.stride; active.points = active.s.points;
+      active.s.stride = active.stride; active.points = active.s.points; active.s.layer = entry.layer;
       if (kind === 'pencil') active.s.grain = s.grain;
       if (kind === 'blender') active.s.strength = s.strength;
       addPoint(ev); live();
@@ -972,6 +1038,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (back) for (const group of [...step.removed].reverse()) for (const r of group) e.page.strokes.splice(r.index, 0, r.stroke);
       else { const gone = new Set(step.removed.flat().map(r => r.stroke)); e.page.strokes = e.page.strokes.filter(s => !gone.has(s)); }
     } else if (step.type === 'replace') { e.page.strokes = back ? step.before : step.after; if (sel?.entry === e) sel = null; renderBar(); }
+    else if (step.type === 'page') { restorePage(e, back ? step.before : step.after); if (sel?.entry === e) sel = null; renderBar(); }
     else if (step.type === 'style') { e.page.style = back ? step.from.style : step.to.style; e.page.mm = back ? step.from.mm : step.to.mm; e.page.date = back ? step.from.date : step.to.date; layout(); }
     if (entries.includes(e)) { paint(e); changed(e); drawOverlays(); }
   }
@@ -1015,7 +1082,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const e = entries[i]; if (!e) return;
     if (e.locked) { onError(Error('This page was saved without its ink, so its paper cannot be changed.')); return; }
     const from = {style: e.page.style, mm: e.page.mm, date: e.page.date}, s = cleanStyle(style);
-    const to = {style: s, mm: [...SIZES[s.size]], date: date || e.page.date};
+    const to = {style: s, mm: sizeMm(s), date: date || e.page.date};
     e.page.style = to.style; e.page.mm = to.mm; e.page.date = to.date;
     history.push({type: 'style', entry: e, from, to}); redo.length = 0; refreshHistory();
     styles.current = s; saveStyles(styles);
@@ -1041,12 +1108,13 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const e = entries[current], p = openPanel(paperBtn, `Paper for page ${current + 1}`);
     const date = el('input'); date.type = 'date'; date.value = e.page.date || todayISO(); date.setAttribute('aria-label', 'Date printed on the page');
     const size = el('select'); size.setAttribute('aria-label', 'Page size'); for (const k of Object.keys(SIZES)) size.add(new Option(k, k)); size.value = e.page.style.size;
-    const form = el('div', null, 'nb-form'); form.append(el('label', 'Date'), date, el('label', 'Size'), size); p.append(form);
-    const choose = style => { setPageStyle(current, {...style, size: style.name ? style.size : size.value}, date.value || todayISO()); closePanels(); };
+    const orient = el('select'); orient.setAttribute('aria-label', 'Orientation'); orient.add(new Option('Portrait', 'portrait')); orient.add(new Option('Landscape', 'landscape')); orient.value = e.page.style.landscape ? 'landscape' : 'portrait';
+    const form = el('div', null, 'nb-form'); form.append(el('label', 'Date'), date, el('span'), el('label', 'Size'), size, orient); p.append(form);
+    const choose = style => { setPageStyle(current, style.name ? style : {...style, size: size.value, landscape: orient.value === 'landscape'}, date.value || todayISO()); closePanels(); };
     p.append(el('h4', 'Page types'));
     const grid = el('div', null, 'nb-thumbs');
     for (const [id, label] of TEMPLATES) {
-      const style = {...defaultStyle(id), size: size.value}, b = el('button', null, 'nb-thumb'); b.type = 'button';
+      const style = {...defaultStyle(id), size: size.value, landscape: orient.value === 'landscape'}, b = el('button', null, 'nb-thumb'); b.type = 'button';
       b.setAttribute('aria-label', label); b.setAttribute('aria-current', String(!e.page.style.name && e.page.style.template === id));
       b.append(thumb({...newPage(style, date.value || todayISO()), strokes: []}), el('span', label)); b.addEventListener('click', () => choose(style)); grid.append(b);
     }
@@ -1079,11 +1147,12 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function styleEditor(existing) {
     const base = existing || {...entries[current].page.style}, p = openPanel(paperBtn, existing ? 'Edit style' : 'New style');
     const form = el('div', null, 'nb-form');
-    const field = (label, input) => { const l = el('label', label), id = 'nb-f-' + Math.random().toString(36).slice(2); input.id = id; l.htmlFor = id; form.append(l, input); return input; };
+    const field = (label, input) => { const l = el('label', label), id = 'nb-f-' + Math.random().toString(36).slice(2); input.id = id; l.htmlFor = id; form.append(l, input, el('span')); return input; };
     const input = (type, value, extra = {}) => { const i = el('input'); i.type = type; i.value = value; Object.assign(i, extra); return i; };
     const name = field('Name', input('text', existing?.name || '', {maxLength: 60, placeholder: 'e.g. My meeting page'}));
     const tpl = field('Page type', el('select')); for (const [id, label] of TEMPLATES) tpl.add(new Option(label, id)); tpl.value = base.template;
     const size = field('Size', el('select')); for (const k of Object.keys(SIZES)) size.add(new Option(k, k)); size.value = base.size;
+    const landscape = field('Landscape', input('checkbox', '', {checked: !!base.landscape}));
     const spacing = field('Line spacing (mm)', input('number', base.spacing, {min: 3, max: 20, step: .1, inputMode: 'decimal'}));
     const margin = field('Left margin line (mm, 0 = none)', input('number', base.margin, {min: 0, max: 80, step: 1, inputMode: 'decimal'}));
     const top = field('Space at top (mm)', input('number', base.top, {min: 0, max: 80, step: 1, inputMode: 'decimal'}));
@@ -1094,7 +1163,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const paper = field('Paper', el('select')); for (const [v, l] of [['#ffffff', 'White'], ['#fbf6e9', 'Cream'], ['#f3f4f2', 'Light grey']]) paper.add(new Option(l, v)); paper.value = ['#ffffff', '#fbf6e9', '#f3f4f2'].includes(base.paper) ? base.paper : '#ffffff';
     p.append(form);
     const preview = el('div'); preview.style.cssText = 'display:flex;justify-content:center;margin-top:10px';
-    const read = () => cleanStyle({name: name.value, template: tpl.value, size: size.value, spacing: Number(spacing.value), margin: Number(margin.value), top: Number(top.value), columns: Number(columns.value), header: header.checked, line: line.value, accent: accent.value, paper: paper.value});
+    const read = () => cleanStyle({name: name.value, template: tpl.value, size: size.value, landscape: landscape.checked, spacing: Number(spacing.value), margin: Number(margin.value), top: Number(top.value), columns: Number(columns.value), header: header.checked, line: line.value, accent: accent.value, paper: paper.value});
     const show = () => { const c = thumb(newPage(read()), 120); c.style.width = '120px'; preview.replaceChildren(c); };
     form.addEventListener('input', show); form.addEventListener('change', show); show(); p.append(preview);
     const acts = el('div', null, 'nb-actions');
@@ -1123,6 +1192,85 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     qs.add(new Option('High · 300 dpi', '300')); qs.add(new Option('Ultra · 400 dpi (larger files)', '400')); qs.value = String(exportDpi());
     qs.addEventListener('change', () => { setExportDpi(Number(qs.value)); for (const e of entries) if (!e.locked) changed(e); });
     q.append(ql, qs, el('span')); q.style.marginTop = '12px'; p.append(q);
+  }
+
+  // ---- layers: every change is one undoable step
+  let layerClipboard = null;
+  const snap = e => ({layers: e.page.layers.map(l => ({...l})), strokes: e.page.strokes.slice(), images: (e.page.images || []).slice(), layer: e.layer});
+  function restorePage(e, st) { e.page.layers = st.layers.map(l => ({...l})); e.page.strokes = st.strokes.slice(); e.page.images = st.images.slice(); e.layer = st.layer; syncLayers(e); }
+  function pageOp(e, fn) {
+    const before = snap(e); if (fn() === false) return; const after = snap(e);
+    history.push({type: 'page', entry: e, before, after}); redo.length = 0; refreshHistory();
+    syncLayers(e); paint(e); changed(e); drawOverlays();
+  }
+  const nextLayerId = e => Math.max(-1, ...e.page.layers.map(l => l.id)) + 1;
+  function setLayer(e, id) { e.layer = id; if (sel?.entry === e) clearSelection(); }
+  function addLayer(e) { pageOp(e, () => { if (e.page.layers.length >= 64) { onError(Error('A page can hold up to 64 layers.')); return false; } const id = nextLayerId(e), at = e.page.layers.findIndex(l => l.id === e.layer) + 1; e.page.layers.splice(at, 0, newLayer(id, 'Layer ' + (e.page.layers.length + 1))); e.layer = id; }); }
+  function moveLayer(e, id, d) { pageOp(e, () => { const i = e.page.layers.findIndex(l => l.id === id), j = i + d; if (j < 0 || j >= e.page.layers.length) return false; const L = e.page.layers; [L[i], L[j]] = [L[j], L[i]]; }); }
+  function copyLayerContent(e, from, to) {
+    return {strokes: e.page.strokes.filter(s => layerOf(e.page, s) === from).map(s => ({...s, points: s.points.slice(), layer: to})),
+      images: (e.page.images || []).filter(i => layerOf(e.page, i) === from).map(i => ({...i, layer: to}))};
+  }
+  function duplicateLayer(e, id) { pageOp(e, () => { const l = e.page.layers.find(x => x.id === id), nid = nextLayerId(e), c = copyLayerContent(e, id, nid); e.page.layers.splice(e.page.layers.indexOf(l) + 1, 0, {...l, id: nid, name: (l.name + ' copy').slice(0, 60)}); e.page.strokes.push(...c.strokes); e.page.images.push(...c.images); e.layer = nid; }); }
+  // Merging moves the upper layer's ink into the one below; its opacity is kept by fading each stroke.
+  function mergeDown(e, id) {
+    pageOp(e, () => {
+      const i = e.page.layers.findIndex(l => l.id === id); if (i <= 0) return false;
+      const up = e.page.layers[i], down = e.page.layers[i - 1];
+      if (up.blend !== 'normal' && !confirm(`Merge “${up.name}” into “${down.name}”? Its ${up.blend} blend mode will not be kept.`)) return false;
+      e.page.strokes = e.page.strokes.map(s => layerOf(e.page, s) === up.id ? {...s, layer: down.id, opacity: Math.round(s.opacity * up.opacity * 100) / 100} : s);
+      e.page.images = e.page.images.map(im => layerOf(e.page, im) === up.id ? {...im, layer: down.id} : im);
+      e.page.layers.splice(i, 1); e.layer = down.id;
+    });
+  }
+  function deleteLayer(e, id) {
+    pageOp(e, () => {
+      if (e.page.layers.length === 1) { onError(Error('A page keeps at least one layer.')); return false; }
+      const l = e.page.layers.find(x => x.id === id), has = e.page.strokes.some(s => layerOf(e.page, s) === id) || e.page.images.some(im => layerOf(e.page, im) === id);
+      if (has && !confirm(`Delete the layer “${l.name}” and everything on it?`)) return false;
+      e.page.strokes = e.page.strokes.filter(s => layerOf(e.page, s) !== id); e.page.images = e.page.images.filter(im => layerOf(e.page, im) !== id);
+      const i = e.page.layers.indexOf(l); e.page.layers.splice(i, 1); if (e.layer === id) e.layer = e.page.layers[Math.max(0, i - 1)].id;
+    });
+  }
+  function copyLayer(e, id) { const l = e.page.layers.find(x => x.id === id); layerClipboard = {layer: {...l}, ...copyLayerContent(e, id, -1)}; }
+  function pasteLayer(e) {
+    if (!layerClipboard) return;
+    pageOp(e, () => { const nid = nextLayerId(e), at = e.page.layers.findIndex(l => l.id === e.layer) + 1; e.page.layers.splice(at, 0, {...layerClipboard.layer, id: nid, name: (layerClipboard.layer.name + ' (pasted)').slice(0, 60)}); e.page.strokes.push(...layerClipboard.strokes.map(s => ({...s, points: s.points.slice(), layer: nid}))); e.page.images.push(...layerClipboard.images.map(im => ({...im, layer: nid}))); e.layer = nid; });
+  }
+  function setLayerProp(e, id, key, value, {live} = {}) {
+    const l = e.page.layers.find(x => x.id === id); if (!l) return;
+    if (live) { l[key] = value; syncLayers(e); paint(e); return; } // while a slider moves; the step is recorded on release
+    pageOp(e, () => { l[key] = value; });
+  }
+  function layersPanel() {
+    const e = entries[current]; if (!e) return;
+    const p = openPanel(layersBtn, `Layers on page ${current + 1}`), list = el('div', null, 'nb-layers');
+    for (const l of [...e.page.layers].reverse()) {
+      const row = el('div', null, 'nb-layer'); row.setAttribute('aria-current', String(l.id === e.layer));
+      const eye = button((l.visible ? 'Hide ' : 'Show ') + l.name, () => { setLayerProp(e, l.id, 'visible', !l.visible); layersPanel(); }, {text: l.visible ? '👁' : '◌', pressed: l.visible});
+      const name = button('Draw on ' + l.name, () => { setLayer(e, l.id); layersPanel(); }, {text: l.name, cls: 'nb-lname'});
+      const ren = button('Rename ' + l.name, () => { const v = prompt('Layer name', l.name); if (v != null && v.trim()) { setLayerProp(e, l.id, 'name', v.trim().slice(0, 60)); layersPanel(); } }, {text: '✎'});
+      const op = el('input'); op.type = 'range'; op.min = '0'; op.max = '1'; op.step = '.05'; op.value = String(l.opacity); op.setAttribute('aria-label', l.name + ' opacity');
+      const before = {v: l.opacity};
+      op.addEventListener('input', () => setLayerProp(e, l.id, 'opacity', Number(op.value), {live: true}));
+      op.addEventListener('change', () => { const v = Number(op.value); l.opacity = before.v; setLayerProp(e, l.id, 'opacity', v); before.v = v; });
+      const blend = el('select'); blend.setAttribute('aria-label', l.name + ' blend mode'); for (const [v, t] of BLENDS) blend.add(new Option(t, v)); blend.value = l.blend;
+      blend.addEventListener('change', () => setLayerProp(e, l.id, 'blend', blend.value));
+      const idx = e.page.layers.indexOf(l);
+      const up = button('Move ' + l.name + ' up', () => { moveLayer(e, l.id, 1); layersPanel(); }, {text: '↑'}); up.disabled = idx === e.page.layers.length - 1;
+      const down = button('Move ' + l.name + ' down', () => { moveLayer(e, l.id, -1); layersPanel(); }, {text: '↓'}); down.disabled = idx === 0;
+      const dup = button('Duplicate ' + l.name, () => { duplicateLayer(e, l.id); layersPanel(); }, {text: '⧉'});
+      const merge = button('Merge ' + l.name + ' down', () => { mergeDown(e, l.id); layersPanel(); }, {text: '⤓'}); merge.disabled = idx === 0;
+      const copy = button('Copy ' + l.name, () => { copyLayer(e, l.id); layersPanel(); }, {text: 'Copy'});
+      const del = button('Delete ' + l.name, () => { deleteLayer(e, l.id); layersPanel(); }, {text: '🗑'}); del.disabled = e.page.layers.length === 1;
+      const tools = el('div', null, 'nb-lrow'); tools.append(op, blend, up, down, dup, merge, copy, del);
+      row.append(eye, name, ren, tools); list.append(row);
+    }
+    p.append(list);
+    const acts = el('div', null, 'nb-actions');
+    acts.append(button('Add a layer', () => { addLayer(e); layersPanel(); }, {text: '+ Layer', cls: 'nb-btn'}));
+    if (layerClipboard) acts.append(button('Paste layer', () => { pasteLayer(e); layersPanel(); }, {text: 'Paste layer', cls: 'nb-btn'}));
+    p.append(acts);
   }
 
   // ---- fine tuning for the tool in use, with a live sample stroke
@@ -1199,6 +1347,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
         if (asset?.blob) try { page.baseImage = await createImageBitmap(asset.blob); page.mm = [148, Math.round(148 * page.baseImage.height / page.baseImage.width * 100) / 100]; } catch {}
       }
       if (!asset) continue;
+      await decodeImages(page);
       entries.push(makeView({page, asset, dirty: false, locked}));
     }
     if (!entries.length) entries.push(makeView({page: newPage(styles.current), asset: null, dirty: true}));
@@ -1218,7 +1367,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     destroy() {
       destroyed = true; clearTimeout(timer); closePanels(); resize.disconnect(); bar.remove();
       scroller.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); document.removeEventListener('visibilitychange', onHide); removeEventListener('pagehide', onHide);
-      for (const e of entries) for (const c of [e.view.paper, e.view.ink]) c.width = c.height = 0;
+      for (const e of entries) for (const c of canvasesOf(e)) c.width = c.height = 0;
       element.replaceChildren(); toolbar.replaceChildren();
     },
   };

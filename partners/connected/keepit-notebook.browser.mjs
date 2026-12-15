@@ -168,7 +168,7 @@ try {
         assert.deepEqual(await page.evaluate(n => window.editor.pages()[n].strokes.map(s => s.points[1].toFixed(1)), last), ids, 'same order after undo');
         await page.evaluate(() => { window.editor.state().settings.eraser.mode = 'partial'; });
         // Partial eraser: removes only the ink it passes over, as an eraser stroke kept with the page
-        const inked = n => page.evaluate(n => { const c = document.querySelectorAll('.nb-page')[n].querySelectorAll('canvas')[1], d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let k = 0, h = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] > 20) k++; h = (h * 31 + d[i]) | 0; } return {k, h}; }, n);
+        const inked = n => page.evaluate(n => { let k = 0, h = 0; for (const c of [...document.querySelectorAll('.nb-page')[n].querySelectorAll('canvas')].slice(1)) { if (!c.width) continue; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) { if (d[i] > 20) k++; h = (h * 31 + d[i]) | 0; } } return {k, h}; }, n);
         await page.getByRole('button', {name: 'Marker', exact: true}).click();
         await stroke(page, last, [.15, .7], [.85, .7]);
         const unerased = await inked(last);
@@ -244,6 +244,48 @@ try {
         assert.equal(failed[0], before[0], 'the last good picture is kept when making the new one fails');
         const retried = await page.evaluate(async () => { const r = await window.editor.read(); const p = await window.nb.readNotebookPage(r.assets[0].blob); return {id: r.assets[0].id, strokes: p.strokes.length}; });
         assert.notEqual(retried.id, before[0]); assert.equal(retried.strokes, count0, 'the next save has all the ink');
+        // Layers: a new page has Sketch below and Writing above; drawing goes on the layer in use; erasing on one layer
+        // never touches another; hide, blend, merge down and undo
+        await page.getByRole('button', {name: 'Add page', exact: true}).click();
+        const lp = await page.evaluate(() => window.editor.pages().findIndex(p => !p.strokes.length));
+        assert.deepEqual(await page.evaluate(n => window.editor.pages()[n].layers.map(l => l.name), lp), ['Sketch', 'Writing']);
+        await page.getByRole('button', {name: 'Marker', exact: true}).click();
+        await stroke(page, lp, [.15, .3], [.85, .3]); // on Writing
+        await page.getByRole('button', {name: 'Layers', exact: true}).click();
+        await page.getByRole('button', {name: 'Draw on Sketch'}).click();
+        await page.evaluate(() => window.editor.closePanels());
+        await stroke(page, lp, [.15, .4], [.85, .4]); // on Sketch
+        assert.deepEqual(await page.evaluate(n => window.editor.pages()[n].strokes.map(s => s.layer || 0), lp), [1, 0]);
+        const layerInk = n => page.evaluate(n => [...document.querySelectorAll('.nb-page')[n].querySelectorAll('canvas')].slice(1, 3).map(c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let k = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) k++; return k; }), n);
+        const [sketch0, writing0] = await layerInk(lp);
+        await page.getByRole('button', {name: 'Eraser', exact: true}).click();
+        await stroke(page, lp, [.5, .25], [.51, .45]); // across both strokes, erasing on Sketch only
+        const [sketch1, writing1] = await layerInk(lp);
+        assert.ok(sketch1 < sketch0 && writing1 === writing0, 'erasing on Sketch leaves Writing untouched');
+        await page.getByRole('button', {name: 'Layers', exact: true}).click();
+        await page.getByRole('button', {name: 'Hide Sketch'}).click();
+        assert.equal(await page.evaluate(n => document.querySelectorAll('.nb-page')[n].querySelectorAll('canvas')[1].style.display, lp), 'none');
+        await page.getByRole('button', {name: 'Show Sketch'}).click();
+        await page.getByLabel('Writing blend mode').selectOption('multiply');
+        assert.equal(await page.evaluate(n => document.querySelectorAll('.nb-page')[n].querySelectorAll('canvas')[2].style.mixBlendMode, lp), 'multiply');
+        if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-layers-panel.png`});
+        await page.getByRole('button', {name: 'Add a layer'}).click();
+        assert.equal(await page.evaluate(n => window.editor.pages()[n].layers.length, lp), 3);
+        // a new layer goes just above the one in use (Sketch); merging a Multiply layer asks first, because the blend is not kept
+        assert.deepEqual(await page.evaluate(n => window.editor.pages()[n].layers.map(l => l.name), lp), ['Sketch', 'Layer 3', 'Writing']);
+        page.once('dialog', d => d.accept());
+        await page.getByRole('button', {name: 'Merge Writing down'}).click();
+        assert.deepEqual(await page.evaluate(n => [window.editor.pages()[n].layers.map(l => l.name), window.editor.pages()[n].strokes.map(s => s.layer || 0)], lp), [['Sketch', 'Layer 3'], [2, 0, 0]]); // writing, sketch, and the eraser stroke on Sketch
+        await page.evaluate(() => window.editor.closePanels());
+        await page.getByRole('button', {name: 'Undo', exact: true}).click();
+        assert.deepEqual(await page.evaluate(n => window.editor.pages()[n].layers.map(l => l.name), lp), ['Sketch', 'Layer 3', 'Writing'], 'undo brings the layer back');
+        // Landscape paper
+        await page.getByRole('button', {name: 'Paper style', exact: true}).click();
+        await page.getByLabel('Orientation').selectOption('landscape');
+        await page.getByRole('dialog', {name: /Paper for page/}).getByRole('button', {name: 'Grid', exact: true}).click();
+        assert.deepEqual(await page.evaluate(n => window.editor.pages()[n].mm, lp), [210, 148]);
+        if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-layers.png`});
+        await page.getByRole('button', {name: 'Pencil', exact: true}).click();
         // Autosave: shortly after writing stops, the pages reach the note's draft
         await page.waitForFunction(() => window.changes > 0, null, {timeout: 8000});
         // Saving: every page becomes a PNG picture with its ink inside; reopening restores it exactly
@@ -258,7 +300,7 @@ try {
           const bmp = await createImageBitmap(assets[0].blob); const width = bmp.width;
           return {width, figures: doc.content.length, notebook: window.nb.isNotebook(doc), alt: doc.content.every(n => n.attrs.alt === window.nb.PAGE_ALT), png: pngs.every(b => b[1] === 80 && b[2] === 78 && b[3] === 71), same: JSON.stringify(before) === JSON.stringify(after), names: assets.map(a => a.name)};
         });
-        assert.equal(result.figures, 3); assert.equal(result.width, Math.round(148 * 300 / 25.4), 'pages are saved at 300 dpi'); assert.ok(result.notebook && result.alt && result.png, 'pages are PNG figures'); assert.ok(result.same, 'reopened pages are identical');
+        assert.equal(result.figures, 4); assert.equal(result.width, Math.round(148 * 300 / 25.4), 'pages are saved at 300 dpi'); assert.ok(result.notebook && result.alt && result.png, 'pages are PNG figures'); assert.ok(result.same, 'reopened pages are identical');
         // A page saved without its ink record is kept exactly as it was: shown, never re-saved, not writable
         const locked = await page.evaluate(async () => {
           const c = document.createElement('canvas'); c.width = 296; c.height = 420; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 296, 420); x.fillStyle = '#c00'; x.fillRect(40, 40, 100, 20);

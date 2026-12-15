@@ -403,3 +403,12 @@ The owner found handwritten pages pixelated and asked for the sketchbook's kind 
 - **Fine tuning:** size and opacity (or strength) in the toolbar; Tune per tool: smoothing, pressure response, pressure curve, taper, tilt shading, grain, nib angle, contrast, eraser and select modes, with a live sample stroke and reset. Settings are kept on the device.
 - Ink and paper are separate layers, so erasing and blending never touch the paper. Strokes from the first notebook version still open and draw.
 - Tests: page format with the new tools; browser test at iPad and iPhone sizes for each tool (pressure, tilt, nib roll, partial and whole erasing, blending, ruler straightness, select and move, zoom sharpness, settings kept, 300 dpi pages).
+
+## 2026-12-16 · Journal phase 1: layers, landscape and more page sizes (KI-079)
+
+Plan approved by the owner: the sketchbook and Write by hand become one "Journal" on the notebook engine (pages, paper per page, layers, one set of tools, a PDF from the library beside the page). Phase 1:
+- **Layers on every page:** a new page has Sketch (below) and Writing (above); add, rename, hide, opacity, the twelve blend modes, reorder, duplicate, merge down (asks first when a blend mode would be lost), copy and paste a layer, delete; every change is one undo step. Drawing, erasing, blending, the whole-stroke eraser and select act on the layer in use only. Each layer is its own canvas on screen (opacity and blend as CSS) and is combined the same way when the page is saved. Drawing on a hidden layer is refused with a message.
+- **Pictures on layers:** pages can hold pictures in millimetres on a layer (for PDF captures and old sketchbook layers that were pixels), drawn under that layer's strokes.
+- **Paper:** A3 and Legal added to A4, A5, A6, B5, Letter; portrait or landscape per page and in named styles.
+- Pages saved before layers open with one layer holding all their strokes.
+- Tests: layer order and the layer in use, erasing on one layer leaving another untouched, hide, blend, add, merge with its confirmation, undo, landscape.
