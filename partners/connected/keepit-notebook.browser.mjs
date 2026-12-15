@@ -364,13 +364,18 @@ try {
         const win = page.getByRole('dialog', {name: 'Note drawing'});
         await win.locator('.nb-page').first().waitFor();
         assert.equal(await win.getByRole('button', {name: 'Add page', exact: true}).isVisible(), false, 'a drawing is one page');
+        // Changing the paper of a drawing with its own size keeps the size, and does not change the Journal's default paper.
+        const defaultBefore = await page.evaluate(() => localStorage.getItem('keepit-notebook-styles'));
+        await win.getByRole('button', {name: 'Paper style', exact: true}).click();
+        await win.getByRole('button', {name: 'Grid', exact: true}).click();
+        assert.equal(await page.evaluate(() => localStorage.getItem('keepit-notebook-styles')), defaultBefore);
         await win.getByRole('button', {name: 'Layers', exact: true}).click();
         assert.equal(await win.getByRole('button', {name: 'Show Shading'}).count(), 1, 'the hidden layer is still there, still hidden');
         assert.equal(await win.getByRole('button', {name: 'Hide Base'}).count(), 1);
         if (shots && size === 'IPAD') await page.screenshot({path: `/tmp/sk/journal-old-sketch-${name}.png`});
         await win.getByRole('button', {name: 'Save drawing'}).click();
-        const reopened = await page.evaluate(async () => { const f = await window.converted; const p = await window.nb.readNotebookPage(f); return {name: f.name, strokes: p.strokes.map(s => [s.tool, s.layer || 0]), layers: p.layers.map(l => l.name), dots: p.style.template}; });
-        assert.deepEqual(reopened, {name: 'KeepIt drawing.png', strokes: [['pen', 0], ['pencil', 1]], layers: ['Base', 'Shading'], dots: 'dots'});
+        const reopened = await page.evaluate(async () => { const f = await window.converted; const p = await window.nb.readNotebookPage(f); return {name: f.name, mm: p.mm, strokes: p.strokes.map(s => [s.tool, s.layer || 0]), layers: p.layers.map(l => l.name), paper: p.style.template}; });
+        assert.deepEqual(reopened, {name: 'KeepIt drawing.png', mm: [148, 105], strokes: [['pen', 0], ['pencil', 1]], layers: ['Base', 'Shading'], paper: 'grid'});
         await win.waitFor({state: 'detached'});
         // Phone and iPad: nothing scrolls sideways
         assert.ok(await page.evaluate(() => document.querySelector('.note-canvas').scrollWidth <= innerWidth + 1), 'no sideways scrolling');

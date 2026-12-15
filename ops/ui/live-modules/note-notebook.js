@@ -1117,7 +1117,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function movePage(i, d) { const j = i + d; if (j < 0 || j >= entries.length) return; [entries[i], entries[j]] = [entries[j], entries[i]]; current = j; rebuild(); changed(); }
   function deletePage(i) {
     if (entries.length === 1) { alert('A notebook keeps at least one page. Delete the note itself to remove it.'); return false; }
-    if ((entries[i].page.strokes.length || entries[i].page.baseImage) && !confirm(`Delete page ${i + 1}? Its writing will be removed from this note.`)) return false;
+    if ((entries[i].page.strokes.length || entries[i].page.images?.length || entries[i].page.baseImage) && !confirm(`Delete page ${i + 1}? Its writing will be removed from this note.`)) return false;
     entries.splice(i, 1); current = Math.min(i, entries.length - 1);
     for (let k = history.length - 1; k >= 0; k--) if (!entries.includes(history[k].entry)) history.splice(k, 1);
     redo.length = 0; refreshHistory(); rebuild(); changed(); return true;
@@ -1126,10 +1126,12 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const e = entries[i]; if (!e) return;
     if (e.locked) { onError(Error('This page was saved without its ink, so its paper cannot be changed.')); return; }
     const from = {style: e.page.style, mm: e.page.mm, date: e.page.date}, s = cleanStyle(style);
-    const to = {style: s, mm: sizeMm(s), date: date || e.page.date};
+    // A page of its own size (a converted sketch or photo) keeps that size when only its paper changes.
+    const custom = String(e.page.mm) !== String(sizeMm(e.page.style)), resized = s.size !== e.page.style.size || s.landscape !== e.page.style.landscape;
+    const to = {style: s, mm: custom && !resized ? [...e.page.mm] : sizeMm(s), date: date || e.page.date};
     e.page.style = to.style; e.page.mm = to.mm; e.page.date = to.date;
     history.push({type: 'style', entry: e, from, to}); redo.length = 0; refreshHistory();
-    styles.current = s; saveStyles(styles);
+    if (!single) { styles.current = s; saveStyles(styles); } // a drawing's paper is not the Journal's default
     layout(); paint(e); changed(e); numberPages();
   }
 
@@ -1613,16 +1615,29 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
 // ---- Sketches made before the Journal --------------------------------------------------------
 // A sketchbook page (strokes in pixels at its own resolution, layers, pictures on layers, paper guides) becomes a
 // Journal page in millimetres with the same layers, so it opens with every stroke still editable.
+function fitScale([w, h]) {
+  let f = Math.min(1, 600 / Math.max(w, h));
+  if (Math.min(w, h) * f < 20) f = Math.min(600 / Math.max(w, h), 20 / Math.min(w, h));
+  return f;
+}
 const OLD_TOOLS = {Pen: 'pen', Pencil: 'pencil', Marker: 'marker', Highlighter: 'highlighter', 'Straight line': 'line', Eraser: 'erase'};
 const OLD_ALPHA = {Highlighter: .22, Pencil: .7};
 const OLD_GUIDES = {Ruled: ['ruled', {Narrow: 6, Medium: 7.1, Wide: 8.7}], Grid: ['grid', {Narrow: 4, Medium: 5, Wide: 7}], Dots: ['dots', {Narrow: 4, Medium: 5, Wide: 7}]};
 export function fromSketch(old) {
-  const mm = Array.isArray(old?.mm) && old.mm.length === 2 ? old.mm.map(Number) : [148, 210], k = (Number(old.dpi) || 300) / 25.4;
+  const given = Array.isArray(old?.mm) && old.mm.length === 2 && old.mm.every(v => Number.isFinite(+v) && v > 0) ? old.mm.map(Number) : [148, 210];
+  // The resolution the strokes were recorded at; older sketches without it used the sketchbook's own rule.
+  const dpi = Number.isFinite(old.dpi) && old.dpi > 0 ? old.dpi : Math.min(6, 3072 / Math.max(...given)) * 25.4;
+  // Pages are kept between 20 and 600 mm on each side, so very large or tiny papers are scaled as a whole.
+  const fit = fitScale(given), mm = given.map(v => Math.round(v * fit * 100) / 100), k = dpi / 25.4 / fit;
   const guide = old.guidePrint === false ? null : OLD_GUIDES[old.guide];
   const style = cleanStyle({template: guide ? guide[0] : 'blank', spacing: guide ? guide[1][old.guideSpacing] || guide[1].Medium : undefined, size: Object.hasOwn(SIZES, old.size) ? old.size : 'A5', landscape: mm[0] > mm[1]});
   const layers = cleanLayers((old.layers || [{id: 0, name: 'Layer 1'}]).map(l => ({id: l.id, name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend === 'source-over' ? 'normal' : l.blend})));
   const images = [];
-  if (old.basePNG) images.push({layer: layers[0].id, x: 0, y: 0, w: mm[0], h: mm[1], src: old.basePNG});
+  // A photo drawn on sat under every layer, out of reach of the eraser: it gets a layer of its own at the bottom.
+  if (typeof old.basePNG === 'string' && old.basePNG.startsWith('data:image/')) {
+    const id = Math.max(-1, ...layers.map(l => l.id)) + 1;
+    layers.unshift(newLayer(id, 'Photo')); images.push({layer: id, x: 0, y: 0, w: mm[0], h: mm[1], src: old.basePNG});
+  }
   for (const l of old.layers || []) if (typeof l.raster === 'string' && l.raster.startsWith('data:image/')) images.push({layer: l.id, x: 0, y: 0, w: mm[0], h: mm[1], src: l.raster});
   const strokes = [];
   for (const s of old.strokes || []) {
@@ -1638,29 +1653,31 @@ export function fromSketch(old) {
 // ---- A drawing inside a typed note: the Journal's tools on one page, in a window over the note --------
 // Done puts the page into the note as a picture (with its ink, layers and paper inside, so it opens again here).
 export async function journalDrawing({page = null, base = null, pdf = null, commit}) {
-  const dialog = el('dialog', null, 'nb-draw'); dialog.setAttribute('aria-label', 'Note drawing');
-  dialog.style.cssText = 'inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;display:flex;flex-direction:column;background:var(--surface,#fff)';
-  const head = el('div'); head.style.cssText = 'display:flex;align-items:center;gap:8px;padding:max(6px,env(safe-area-inset-top)) 10px 6px;border-bottom:1px solid #84979f38';
-  const title = el('strong', page ? 'Edit drawing' : 'Drawing'); title.style.flex = '1';
-  const status = el('span', '', 'nb-count'); status.setAttribute('role', 'status');
-  const cancel = button('Cancel', () => close(false), {text: 'Cancel'}), done = button(page ? 'Save drawing' : 'Insert drawing', () => finish());
-  done.classList.add('primary');
-  const toolbar = el('div', null, 'note-toolbar'); toolbar.style.cssText = 'padding:4px 8px;border-bottom:1px solid #84979f38';
-  const canvas = el('div', null, 'note-canvas'); canvas.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden';
-  const area = el('div', null, 'note-editor'); canvas.append(area);
-  head.append(title, status, cancel, done); dialog.append(head, toolbar, canvas);
-  document.body.append(dialog); dialog.showModal();
+  // The page is ready before the window opens, so its buttons always have an editor behind them.
   let start = page;
   if (!start) {
     start = newPage({...defaultStyle('blank'), landscape: true});
     // A plain picture being drawn on becomes the lowest layer's picture, sized to its proportions, so it is kept.
     if (base) try {
-      const bmp = await createImageBitmap(base), h = Math.round(start.mm[0] * bmp.height / bmp.width * 100) / 100; bmp.close?.();
+      const bmp = await createImageBitmap(base), ratio = bmp.height / bmp.width; bmp.close?.();
       const src = await new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(base); });
-      start.mm = [start.mm[0], h]; start.style.landscape = start.mm[0] > h; start.images.push({layer: 0, x: 0, y: 0, w: start.mm[0], h, src});
+      const given = [start.mm[0], start.mm[0] * ratio], f = fitScale(given), mm = given.map(v => Math.round(v * f * 100) / 100);
+      start.mm = mm; start.style.landscape = mm[0] > mm[1]; start.images.push({layer: 0, x: 0, y: 0, w: mm[0], h: mm[1], src});
       await decodeImages(start);
     } catch {}
   }
+  const dialog = el('dialog', null, 'nb-draw'); dialog.setAttribute('aria-label', 'Note drawing');
+  dialog.style.cssText = 'inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);box-sizing:border-box;border:0;display:flex;flex-direction:column;background:var(--surface,#fff)';
+  const head = el('div'); head.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:max(6px,env(safe-area-inset-top)) 10px 6px;border-bottom:1px solid #84979f38';
+  const title = el('strong', page ? 'Edit drawing' : 'Drawing'); title.style.flex = '1';
+  const status = el('span'); status.setAttribute('role', 'status'); status.style.cssText = 'order:9;flex-basis:100%;font-size:13px;color:#5b6b73';
+  const cancel = button('Cancel', () => close(false), {text: 'Cancel'}), done = button(page ? 'Save drawing' : 'Insert drawing', () => finish());
+  done.classList.add('primary');
+  const toolbar = el('div', null, 'note-toolbar'); toolbar.style.cssText = 'padding:4px 8px;border-bottom:1px solid #84979f38';
+  const canvas = el('div', null, 'note-canvas'); canvas.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden';
+  const area = el('div', null, 'note-editor'); canvas.append(area);
+  head.append(title, cancel, done, status); dialog.append(head, toolbar, canvas);
+  document.body.append(dialog); dialog.showModal();
   const editor = mountNotebook({element: area, toolbar, pages: [start], single: true, pdf: pdf || start.reference || null, onError: e => { status.textContent = e.message; }});
   dialog.addEventListener('cancel', ev => { ev.preventDefault(); if (!editor.closePanels()) close(false); });
   let busy = false;

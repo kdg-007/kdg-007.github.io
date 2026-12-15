@@ -2233,7 +2233,7 @@ export async function editDrawing({editor,assets,selection,insertPosition,makeAs
   const replace = previous?.name === 'KeepIt drawing.png';
   const pos = replace ? selection.pos : insertPosition();
   // KI-079: drawings use the Journal's tools. A drawing saved by the Journal opens as it was; one saved by the earlier
-  // sketchbook is converted (strokes, layers, pictures and paper kept); any other picture becomes the paper to draw on.
+  // sketchbook is converted (strokes, layers, pictures and paper kept). Draw on any other picture starts a new drawing and leaves the picture as it is.
   const journal = await import('./NOTEBOOK_MODULE.js');
   let page = null, base = null;
   if (replace && previous.blob) {

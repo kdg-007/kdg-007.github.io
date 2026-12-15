@@ -142,6 +142,12 @@ try{
    await page.evaluate(()=>window.qaNote.ui.editor.draw());
    await drawing.locator('.nb-page').first().waitFor({timeout:20000});
    await page.waitForFunction(()=>document.querySelector('.nb-draw')?.textContent.includes('Edit drawing'));
+   await drawing.getByRole('button',{name:'Layers',exact:true}).click();
+   assert.equal(await drawing.getByRole('button',{name:'Hide Sketch'}).count(),1);
+   assert.equal(await drawing.getByRole('button',{name:'Hide Writing'}).count(),1);
+   await page.waitForTimeout(300);
+   // the stroke drawn earlier is back on a layer canvas (the paper canvas is the first one)
+   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('.nb-draw .nb-page canvas')].slice(1).some(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;for(let i=3;i<d.length;i+=16)if(d[i])return true;return false;})),'the stroke is back');
    await drawing.getByRole('button',{name:'Cancel',exact:true}).click();
    await drawing.waitFor({state:'detached',timeout:10000});
    assert.deepEqual(errors,[]);

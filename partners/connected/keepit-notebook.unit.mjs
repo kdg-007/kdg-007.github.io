@@ -70,3 +70,27 @@ test('a sketch made before the Journal converts with its layers, tools and paper
   assert.ok(back, 'the converted page saves and reads back');
   assert.equal(back.strokes.length, 4); assert.equal(back.layers.length, 2);
 });
+
+test('an old drawing on a photo, with no saved resolution, converts at its real size and keeps the photo out of the eraser', () => {
+  // No dpi: the sketchbook used min(6, 3072 / longest side) px per mm.
+  const k = Math.min(6, 3072 / 210), px = mm => mm * k;
+  const old = {version: 1, mm: [148, 210], size: 'A5', guide: 'Plain', basePNG: 'data:image/png;base64,AAAA',
+    layers: [{id: 0, name: 'Layer 1', visible: true, opacity: 1, blend: 'source-over'}],
+    strokes: [{id: 1, layer: 0, opacity: 1, tool: 'Eraser', color: '#ffffff', soft: 1, points: [{x: px(74), y: px(105), width: px(4)}]},
+      {id: 2, layer: 0, tool: 'Highlighter', color: '#ffee00', soft: 1, points: [{x: px(10), y: px(10), width: px(5)}]}]};
+  const page = nb.fromSketch(old);
+  assert.deepEqual(page.strokes[0].points.slice(0, 2), [74, 105], 'strokes land where they were drawn');
+  assert.deepEqual(page.layers.map(l => l.name), ['Photo', 'Layer 1'], 'the photo has its own lowest layer');
+  assert.equal(page.images[0].layer, page.layers[0].id);
+  assert.ok(page.strokes.every(s => (s.layer || 0) !== page.layers[0].id), 'no stroke is on the photo layer, so erasing cannot cut it');
+});
+
+test('a very long old drawing is scaled to fit, so it stays editable after saving', async () => {
+  const old = {version: 1, mm: [148, 1200], dpi: 300, layers: [{id: 0, name: 'L', visible: true, opacity: 1, blend: 'source-over'}],
+    strokes: [{id: 1, layer: 0, opacity: 1, tool: 'Pen', color: '#000000', soft: 1, points: [{x: 148 * 300 / 25.4, y: 1200 * 300 / 25.4, width: 10}]}]};
+  const page = nb.fromSketch(old);
+  assert.deepEqual(page.mm, [74, 600]);
+  assert.deepEqual(page.strokes[0].points.slice(0, 2), [74, 600], 'strokes scale with the page');
+  const back = await nb.readNotebookPage(new Blob([await nb.packNotebookPage(new Blob([PNG], {type: 'image/png'}), page)]));
+  assert.ok(back, 'it reads back as a Journal page');
+});

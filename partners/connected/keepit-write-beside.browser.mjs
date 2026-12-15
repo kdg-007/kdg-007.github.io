@@ -80,7 +80,16 @@ try{
    await page.locator('main').getByText('Notes on Course reader').filter({visible:true}).first().waitFor({timeout:40000});
    // A PDF opened from the device can join the library, so it can be chosen again from any Journal.
    if(await page.locator('dialog.note-dialog[open]').count())await page.locator('dialog.note-dialog[open]').getByRole('button',{name:'Close',exact:true}).click().catch(()=>{});
-   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000}).catch(()=>{});
+   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000});
+   // Reopened, the saved Journal shows the stroke written beside the PDF.
+   await page.evaluate(()=>{window.__blobs=new Map();const make=URL.createObjectURL;URL.createObjectURL=b=>{const u=make(b);window.__blobs.set(u,b);return u;};});
+   await page.locator('main').getByText('Notes on Course reader').filter({visible:true}).first().click();
+   const reopened=page.locator('dialog.note-dialog[open]');
+   const pageImg=reopened.locator('img[alt="KeepIt notebook page.png"]').first();await pageImg.waitFor({state:'attached',timeout:30000});
+   const strokes=await pageImg.evaluate(async(img,path)=>{const nb=await import(path);const p=await nb.readNotebookPage(window.__blobs.get(img.src));return p?p.strokes.length:-1;},modulePath('keepit-note-notebook'));
+   assert.equal(strokes,1,'the saved Journal page holds the stroke written beside the PDF');
+   if(await reopened.getByRole('button',{name:'Close',exact:true}).count())await reopened.getByRole('button',{name:'Close',exact:true}).click();
+   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000});
    await page.locator('#add-files').click();await page.locator('#journal').click();
    const book=page.locator('dialog.note-dialog[open]');await book.locator('.nb-page').first().waitFor({timeout:30000});
    await book.getByRole('button',{name:'PDF beside the page',exact:true}).click();
@@ -93,8 +102,8 @@ try{
    await pane.getByRole('button',{name:'Add this PDF to your library'}).waitFor({state:'hidden',timeout:30000});
    assert.ok((await page.evaluate(()=>globalThis.keepitPdfLibrary.list())).some(item=>item.name==='Handout'),'the device PDF is now in the library');
    page.on('dialog',d=>d.accept());
-   await book.getByRole('button',{name:'Close',exact:true}).click().catch(()=>{});
-   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000}).catch(()=>{});
+   await book.getByRole('button',{name:'Close',exact:true}).click();
+   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000});
    // Add > Scan document: a photo of a page becomes a PDF in the library.
    await page.locator('#add-files').click();await page.locator('#scan-document').click();
    const scan=page.getByRole('dialog',{name:'Scan document'});await scan.waitFor();
