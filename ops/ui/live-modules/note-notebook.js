@@ -539,14 +539,17 @@ function loadTools() {
 export function inkPoint(id, set, ev, dir) {
   const pen = ev.pointerType === 'pen', raw = pen ? (ev.pressure || .5) : .5, pc = Math.pow(Math.max(.01, raw), set.curve ?? 1);
   const pf = Math.max(.15, 1 + (set.pressure || 0) * (pc - .5) * 1.6);
-  const tilt = pen ? Math.min(1, Math.hypot(ev.tiltX || 0, ev.tiltY || 0) / 60) : 0;
+  // How far the pen leans (0 upright, 1 at 60° or more), from tiltX/tiltY or, where only that is given, the altitude angle.
+  const lean = Math.max(Math.hypot(ev.tiltX || 0, ev.tiltY || 0), Number.isFinite(ev.altitudeAngle) ? 90 - ev.altitudeAngle * 180 / Math.PI : 0);
+  const tilt = pen ? Math.min(1, Math.max(0, lean) / 60) : 0;
+  const azimuth = ev.tiltX || ev.tiltY ? Math.atan2(ev.tiltY, ev.tiltX) : Number.isFinite(ev.azimuthAngle) && tilt > 0 ? ev.azimuthAngle : null;
   let w = set.size * pf, a = 1;
   if (id === 'pencil') {
     w *= 1 + 2.2 * (set.tilt || 0) * tilt * tilt;
     a = Math.max(.12, Math.min(1, 1 - (set.pressure || 0) * .7 + (set.pressure || 0) * .7 * pc * 1.4)) * (1 - .55 * (set.tilt || 0) * tilt);
   }
   if (id === 'fountain') {
-    const nib = set.nib >= 0 ? set.nib * Math.PI / 180 : pen && ev.twist ? ev.twist * Math.PI / 180 : pen && (ev.tiltX || ev.tiltY) ? Math.atan2(ev.tiltY, ev.tiltX) + Math.PI / 2 : Math.PI / 4;
+    const nib = set.nib >= 0 ? set.nib * Math.PI / 180 : pen && ev.twist ? ev.twist * Math.PI / 180 : pen && azimuth !== null ? azimuth + Math.PI / 2 : Math.PI / 4;
     const d = dir ?? nib + Math.PI / 2;
     w *= (1 - set.contrast) + set.contrast * Math.abs(Math.sin(d - nib));
   }

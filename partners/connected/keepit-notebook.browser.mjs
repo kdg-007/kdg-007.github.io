@@ -131,7 +131,7 @@ try {
           draw([[.2, .85], [.3, .85], [.4, .85]], {pressure: .2}); const light = Math.max(...widths());
           draw([[.2, .88], [.3, .88], [.4, .88]], {pressure: .9}); const heavy = Math.max(...widths());
           const shade = window.editor.pages()[0].strokes.at(-1).points[3];
-          draw([[.2, .8], [.3, .8], [.4, .8]], {pressure: .9, tiltX: 55, tiltY: 20}); const tilted = window.editor.pages()[0].strokes.at(-1);
+          draw([[.2, .8], [.3, .8], [.4, .8]], {pressure: .9, tiltX: 55, tiltY: 20, altitudeAngle: (90 - 58) * Math.PI / 180, azimuthAngle: Math.atan2(20, 55)}); const tilted = window.editor.pages()[0].strokes.at(-1);
           document.querySelector('[aria-label="Fountain pen"]').click();
           // Nib rolled to 180° (flat, like 0°): a horizontal stroke runs along the nib (thin), a vertical one across it (wide)
           draw([[.2, .9], [.3, .9], [.4, .9]], {pressure: .5, twist: 180}); const along = Math.max(...widths().slice(1));
