@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import * as F from '../app/engine.mjs?v=10';
+import * as F from '../app/engine.mjs?v=11';
 import {readXlsx, sheetObjects} from '../app/xlsx-read.mjs';
 import {analyseProfile, importProfile, normaliseHeader, dateOf} from '../app/profile-import.mjs';
 

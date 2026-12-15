@@ -161,3 +161,22 @@ dialog.sheet::backdrop{background:#0006}dialog.sheet form{padding:20px;display:g
 .row.ends{align-items:center;flex-wrap:nowrap}.row.ends input[type=date]{flex:1}.row.ends input[name=paymentsLeft]{width:9em}
 .more-opts>summary{cursor:pointer;font-weight:650;color:var(--muted);padding:4px 0}
 .item>a.main{min-width:0}
+/* Monthly plan */
+.mp-eq{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 14px}
+.mp-eq .label{font-size:13px;font-weight:650;color:var(--muted)}.mp-eq .v{font-size:22px;font-weight:750;letter-spacing:-.02em}
+.mp-eq .op{font-size:22px;color:var(--muted);padding-bottom:2px}.mp-eq .res .v{color:var(--green-strong)}.mp-eq .res.neg .v{color:var(--bad)}
+.mp-bar{display:flex;height:16px;border-radius:8px;overflow:hidden;background:var(--track);margin:14px 0 8px;gap:2px}
+.mp-bar span{display:block;height:100%}.mp-bar .left{background:var(--track-strong)}
+.mp-group{margin-top:6px}.mp-ghead{display:flex;justify-content:space-between;font-weight:700;font-size:14px;padding:8px 2px 4px;border-bottom:1px solid var(--line)}
+.mp-row{display:grid;grid-template-columns:56px minmax(0,1fr) auto auto auto;gap:8px;align-items:center;padding:7px 2px;border-bottom:1px solid var(--line);font-size:14.5px}
+.mp-row .d{font-size:12.5px;color:var(--muted);font-weight:650}.mp-row .n{color:inherit;text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-row .a{font-weight:650}.mp-row .btn.sm{min-height:28px;padding:0 10px;font-size:13px}
+.mp-flex{display:grid;grid-template-columns:minmax(0,1.4fr) 130px 90px minmax(110px,1fr);gap:10px;align-items:center;padding:8px 2px;border-bottom:1px solid var(--line)}
+.mp-flex .n{display:flex;flex-direction:column;min-width:0}.mp-flex .n strong{font-size:14.5px}.mp-flex .sp{display:flex;flex-direction:column;align-items:flex-end}
+.mp-flex .in input{width:100%;text-align:right}.mp-flex:not(.has) .n strong{font-weight:600}
+.mp-more>summary{cursor:pointer;color:var(--muted);font-weight:650;padding:10px 2px}
+@media (max-width:700px){
+  .mp-eq{gap:6px 10px}.mp-eq .v{font-size:18px}.mp-eq .op{font-size:18px}
+  .mp-row{grid-template-columns:46px minmax(0,1fr) auto auto;font-size:14px}.mp-row .chip.quiet{display:none}
+  .mp-flex{grid-template-columns:minmax(0,1fr) 110px;grid-template-areas:"n in" "sp pr"}.mp-flex .n{grid-area:n}.mp-flex .in{grid-area:in}.mp-flex .sp{grid-area:sp;flex-direction:row;gap:6px;align-items:baseline;justify-content:flex-start}.mp-flex .pr{grid-area:pr}
+}

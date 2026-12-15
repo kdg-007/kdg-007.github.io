@@ -3,7 +3,7 @@
 // Every row is checked first; nothing is added until apply is true. Re-importing the same
 // workbook adds nothing: each record keeps its workbook ID (externalId). Unknown values stay
 // unknown — no due dates, balances or amounts are invented. Values are only ever used as data.
-import * as F from './engine.mjs?v=10';
+import * as F from './engine.mjs?v=11';
 
 export const FORMAT = 'fundit-import', VERSION = 1;
 export const SHEETS = {

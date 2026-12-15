@@ -793,37 +793,54 @@ test('an account whose balance was never given is left out of net worth until it
   assert.equal(card.balanceUnknown, undefined); assert.equal(nw.oweMinor, P(20500));
 });
 
-test('a budget is the category total, bills included: only the part bills leave is set aside, from every payday', () => {
-  const {ws, bank} = setup(0);
+test('flexible amounts sit beside bills, never on top of the same money: bill payments count against the bill', () => {
+  const {ws, bank} = setup(100000);
   F.addIncomeSource(ws, {name: 'Salary', accountId: bank.id, expectedMinor: P(50000), schedule: {freq: 'semimonthly', days: [15, 30], anchor: '2027-01-15'}});
   const housing = F.addCategory(ws, {name: 'Housing', kind: 'expense'});
   F.addObligation(ws, {name: 'Mortgage', amountMinor: P(19000), categoryId: housing.id, schedule: monthly('2027-01-19')});
-  F.addObligation(ws, {name: 'Groceries', amountMinor: P(10000), categoryId: 'cat-food', schedule: monthly('2027-01-15')});
+  const groc = F.addObligation(ws, {name: 'Groceries sent', amountMinor: P(10000), categoryId: 'cat-food', schedule: monthly('2027-01-15')});
+  F.addObligation(ws, {name: 'Life insurance', amountMinor: P(6000), schedule: {freq: 'quarterly', anchor: '2027-03-10'}});
+  F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(6000), month: '2027-01'}); // groceries bought yourself
+  F.ensureOccurrences(ws, '2027-02-28');
+  const flexOcc = ws.occurrences.find(o => o.periodStart === '2027-01-01');
+  assert.equal(flexOcc.amountMinor, P(6000)); assert.equal(flexOcc.billsMinor, P(10000), 'shown beside it, not subtracted');
+  assert.deepEqual(F.currentVersion(F.categoryBudget(ws, 'cat-food')).funding, {mode: 'split', parts: F.MONTH_PAYDAYS}, 'spread over the month');
+  // Paying the grocery bill does not use the flexible amount; buying groceries yourself does
+  const billOcc = ws.occurrences.find(o => o.obligationId === groc.id && o.dueDate === '2027-01-15');
+  F.payOccurrence(ws, billOcc.id, {date: '2027-01-15', accountId: bank.id, amountMinor: P(10000)});
+  F.recordExpense(ws, {date: '2027-01-16', accountId: bank.id, amountMinor: P(1200), categoryId: 'cat-food'});
+  const row = F.budgetVsActual(ws, '2027-01').rows.find(r => r.categoryId === 'cat-food');
+  assert.deepEqual([row.budgetMinor, row.spentMinor, row.leftMinor], [P(6000), P(1200), P(4800)]);
+  // The monthly plan: income − bills − non-monthly set-aside − flexible = left
+  const plan = F.monthPlan(ws, '2027-01');
+  assert.equal(plan.totals.incomeMinor, P(100000));
+  assert.equal(plan.totals.billsMinor, P(29000));
+  assert.equal(plan.totals.nonMonthlyMinor, P(2000), 'quarterly 6,000 = 2,000 a month');
+  assert.equal(plan.totals.flexibleMinor, P(6000));
+  assert.equal(plan.totals.leftMinor, P(100000 - 29000 - 2000 - 6000));
+  assert.equal(plan.totals.billsPaidMinor, P(10000)); assert.equal(plan.totals.flexibleSpentMinor, P(1200));
+  assert.equal(plan.nonMonthly[0].nextDue, '2027-03-10');
+  // Home's month overview agrees
+  assert.equal(F.monthlyOverview(ws).totalMinor, P(19000 + 10000 + 2000 + 6000));
+});
+
+test('budgets typed as category totals become just the flexible part, once, and the change is recorded', () => {
+  const {ws} = setup(0);
+  const housing = F.addCategory(ws, {name: 'Housing', kind: 'expense'});
+  F.addObligation(ws, {name: 'Mortgage', amountMinor: P(21720), categoryId: housing.id, schedule: monthly('2027-01-19')});
+  F.addObligation(ws, {name: 'Groceries sent', amountMinor: P(10000), categoryId: 'cat-food', schedule: monthly('2027-01-15')});
   F.setCategoryBudget(ws, {categoryId: housing.id, amountMinor: P(19000), month: '2027-01'});
   F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(16000), month: '2027-01'});
+  F.setCategoryBudget(ws, {categoryId: 'cat-transport', amountMinor: P(8000), month: '2027-01'}); // no bills: unchanged
   F.ensureOccurrences(ws, '2027-02-28');
-  const occ = name => ws.occurrences.find(o => o.periodStart === '2027-01-01' && F.byId(ws.obligations, o.obligationId).name === name);
-  assert.equal(occ('Housing budget').amountMinor, 0, 'the mortgage already covers housing');
-  assert.equal(occ('Food budget').amountMinor, P(6000), '16,000 less 10,000 of grocery bills');
-  assert.equal(occ('Food budget').budgetMinor, P(16000));
-  assert.deepEqual(F.currentVersion(F.categoryBudget(ws, 'cat-food')).funding, {mode: 'split', parts: F.MONTH_PAYDAYS}, 'spread over the month');
-  // Month total = pay less max(budget, bills) per category, not budget + bills
-  const mo = F.monthlyOverview(ws);
-  assert.equal(mo.totalMinor, P(19000 + 16000));
-  // The two paydays share the food top-up; the mortgage is on the 15th payday
-  const loads = F.paydayLoads(ws, {from: '2027-01-15', count: 2});
-  assert.equal(loads[0].totalMinor + loads[1].totalMinor, P(19000 + 10000 + 6000));
-  assert.ok(Math.abs(loads[0].totalMinor - P(19000 + 10000 + 3000)) <= 1 && Math.abs(loads[1].totalMinor - P(3000)) <= 1);
-  // Budget page figures: full budget, bills in it, extra
-  const row = F.budgetVsActual(ws, '2027-01').rows.find(r => r.categoryId === 'cat-food');
-  assert.deepEqual([row.budgetMinor, row.billsMinor, row.extraMinor], [P(16000), P(10000), P(6000)]);
-  // A bill that changes updates the top-up
-  F.reviseObligation(ws, ws.obligations.find(o => o.name === 'Groceries').id, {amountMinor: P(12000), from: '2027-01-01'});
-  F.ensureOccurrences(ws, '2027-02-28');
-  assert.equal(occ('Food budget').amountMinor, P(4000));
-  // Spending (not bill payments) uses up the top-up
-  F.recordExpense(ws, {date: '2027-01-20', accountId: bank.id, amountMinor: P(1000), categoryId: 'cat-food'});
-  assert.equal(F.settledAmount(occ('Food budget')), P(1000));
+  delete ws.settings.flexibleBudgets; F.validateWorkspace(ws);
+  assert.equal(F.categoryBudget(ws, housing.id), null, 'covered by the bills: no flexible amount left');
+  assert.equal(F.currentVersion(F.categoryBudget(ws, 'cat-food')).amountMinor, P(6000));
+  assert.equal(F.currentVersion(F.categoryBudget(ws, 'cat-transport')).amountMinor, P(8000));
+  assert.deepEqual(ws.settings.flexibleConverted.map(c => [c.name, c.fromMinor / 100, c.toMinor / 100]), [['Housing', 19000, 0], ['Food', 16000, 6000]]);
+  F.validateWorkspace(ws);
+  assert.equal(F.currentVersion(F.categoryBudget(ws, 'cat-food')).amountMinor, P(6000), 'only once');
+  assert.equal(F.monthlyOverview(ws).totalMinor, P(21720 + 10000 + 6000 + 8000));
 });
 
 test('budgets saved before were set aside all at once: opening the workspace spreads them over the month, once', () => {

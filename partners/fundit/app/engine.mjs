@@ -95,7 +95,7 @@ export function scheduleDates(schedule, from, to, holidays = []) {
 // ---------- workspace ----------
 export function createWorkspace({currency = 'PHP', timeZone = 'Asia/Manila', now = new Date().toISOString()} = {}) {
   return {schema: SCHEMA, id: uid(), createdAt: now, revision: 0,
-    settings: {currency, timeZone, hide: false, rates: {}, holidays: [], roundTo: 0},
+    settings: {currency, timeZone, hide: false, rates: {}, holidays: [], roundTo: 0, budgetsSpread: true, occurrencesHealed: true, flexibleBudgets: true},
     people: [], accounts: [], categories: defaultCategories(), journals: [], incomeSources: [], incomeOccurrences: [],
     obligations: [], occurrences: [], cycles: [], statements: [], imports: [], audit: []};
 }
@@ -125,6 +125,24 @@ export function validateWorkspace(ws) {
       const v = versionFor(o, occ.nominal);
       if (occ.versionId !== v.id && !settled(occ) && !occ.settlements?.length && !reservedFor(ws, occ.id)) ws.occurrences.splice(ws.occurrences.indexOf(occ), 1); }
     ws.settings.occurrencesHealed = true;
+  }
+  // Once: budgets typed as a category's total (bills included) become just the flexible part, the spending that is not
+  // a bill. Housing 19,000 with a 21,720 mortgage and dues becomes no flexible amount; Debt payments 49,000 with 34,000
+  // of loan bills becomes 15,000. What changed is kept in settings.flexibleConverted so the app can show it.
+  if (!ws.settings.flexibleBudgets) {
+    const bills = {}, changed = [];
+    for (const o of ws.obligations) if (o.status === 'active' && o.kind !== 'card' && currentVersion(o).schedule?.freq !== 'budget') { const m = monthlyEquivalent(currentVersion(o)); if (m) bills[o.categoryId] = (bills[o.categoryId] || 0) + m; }
+    for (const o of ws.obligations) {
+      const cur = currentVersion(o), b = bills[o.categoryId] || 0;
+      if (o.status !== 'active' || cur.schedule?.freq !== 'budget' || !b || cur.amountMinor == null) continue;
+      const to = Math.max(0, cur.amountMinor - b);
+      changed.push({categoryId: o.categoryId, name: byId(ws.categories, o.categoryId)?.name || o.name, fromMinor: cur.amountMinor, billsMinor: b, toMinor: to});
+      for (const v of o.versions) if (v.schedule?.freq === 'budget' && v.amountMinor != null) v.amountMinor = Math.max(0, v.amountMinor - b);
+      for (const occ of ws.occurrences) if (occ.obligationId === o.id && occ.status !== 'cancelled') { occ.budgetMinor = occ.amountMinor = Math.max(0, (occ.budgetMinor ?? occ.amountMinor ?? 0) - b); if (!occ.amountMinor && !occ.settlements?.length) occ.status = 'cancelled'; }
+      if (!to) o.status = 'retired';
+    }
+    if (changed.length) { ws.settings.flexibleConverted = changed; audit(ws, 'budgets.flexible', '', changed.map(c => `${c.name} ${c.fromMinor / 100} → ${c.toMinor / 100}`).join('; ')); }
+    ws.settings.flexibleBudgets = true;
   }
   if (!ws.settings.budgetsSpread) {
     for (const o of ws.obligations) if (o.versions.some(v => v.schedule?.freq === 'budget')) for (const v of o.versions) if (v.schedule?.freq === 'budget' && (!v.funding || v.funding.mode === 'due')) v.funding = {mode: 'split', parts: MONTH_PAYDAYS};
@@ -385,6 +403,14 @@ export function incomeTotal(ws, {from = '0000-01-01', to = '9999-12-31', currenc
   return v;
 }
 export const expenseTotal = (ws, opts) => sum(Object.values(expensesByCategory(ws, opts)));
+// Journals that paid a bill (not budget draw-downs). Their spending counts against the bill, not a flexible amount.
+export function billPaymentJournals(ws) { const ids = new Set(); for (const o of ws.occurrences) for (const st of o.settlements || []) if (!st.auto && st.journalId) ids.add(st.journalId); return ids; }
+// Spending that is not a bill payment, by category: what flexible amounts are compared with.
+export function flexibleSpending(ws, {from = '0000-01-01', to = '9999-12-31', currency = ws.settings.currency} = {}) {
+  const out = {}, paid = billPaymentJournals(ws);
+  for (const j of ws.journals) if (j.date >= from && j.date <= to && !paid.has(j.id) && !(j.reversalOf && paid.has(j.reversalOf))) for (const p of j.postings) if (p.l.startsWith('exp:') && (p.cur || j.currency) === currency) out[p.l.slice(4)] = (out[p.l.slice(4)] || 0) + p.d - p.c;
+  return out;
+}
 
 // ---------- income sources ----------
 export function addIncomeSource(ws, {name, payer = '', accountId, expectedMinor, schedule, categoryId = 'cat-salary'}) {
@@ -528,9 +554,10 @@ export function ensureOccurrences(ws, until) {
   }
   refreshBudgetTopUps(ws);
 }
-// A category's budget is its total for the month, bills in that category included. What a budget still needs set aside
-// (its occurrence amount) is the budget less that month's bills in the same category: Housing 19,000 with a 19,000
-// mortgage needs nothing extra; Food 16,000 with 10,000 of grocery bills needs 6,000 for other food spending.
+// A category's flexible amount ("budget") covers spending that is not a bill: groceries you buy yourself, fuel, eating
+// out. Bills are planned and paid on their own, so the two add up and nothing is counted twice: a bill payment counts
+// against its bill, never against the flexible amount (as in Quicken Simplifi's Spending Plan). billsMinor is kept on
+// each month's occurrence only to show the category's bills beside it.
 export function budgetBills(ws, categoryId, from, to) {
   return sum(ws.occurrences.filter(x => !x.periodStart && x.status !== 'cancelled' && x.amountMinor != null && x.dueDate >= from && x.dueDate <= to && (() => { const b = byId(ws.obligations, x.obligationId); return b && b.kind !== 'card' && b.categoryId === categoryId; })()).map(x => x.amountMinor));
 }
@@ -540,7 +567,7 @@ export function refreshBudgetTopUps(ws) {
     const ob = byId(ws.obligations, occ.obligationId); if (!ob) continue;
     if (occ.budgetMinor === undefined) occ.budgetMinor = occ.amountMinor; // workspaces saved before budgets counted bills
     occ.billsMinor = budgetBills(ws, ob.categoryId, occ.periodStart, occ.dueDate);
-    occ.amountMinor = Math.max(0, (occ.budgetMinor ?? 0) - occ.billsMinor);
+    occ.amountMinor = occ.budgetMinor ?? 0;
   }
 }
 export const settledAmount = occ => sum((occ.settlements || []).map(s => s.amountMinor));
@@ -1035,17 +1062,71 @@ export function monthlyEquivalent(v) {
 // The month at a glance: expected income, commitments by group and by the account that pays them.
 export function monthlyOverview(ws) {
   const inc = sum(ws.incomeSources.filter(x => !x.archived).map(x => { const v = x.versions.at(-1); return v.expectedMinor == null ? 0 : Math.round(v.expectedMinor * (PER_MONTH[v.schedule?.freq] ?? 0)); }));
-  const groups = {need: 0, want: 0, save: 0, none: 0}, accounts = {}, mains = {}, unknown = [], bills = {};
-  // A budget is the category's total, bills included: only what the category's bills leave counts on top of them.
-  for (const o of ws.obligations) if (o.status === 'active' && o.kind !== 'card' && currentVersion(o).schedule?.freq !== 'budget') { const m = monthlyEquivalent(currentVersion(o)); if (m != null) bills[o.categoryId] = (bills[o.categoryId] || 0) + m; }
+  const groups = {need: 0, want: 0, save: 0, none: 0}, accounts = {}, mains = {}, unknown = [];
   for (const o of ws.obligations) if (o.status === 'active' && o.kind !== 'card') {
-    const v = currentVersion(o), full = monthlyEquivalent(v), m = full != null && v.schedule?.freq === 'budget' ? Math.max(0, full - (bills[o.categoryId] || 0)) : full;
+    const v = currentVersion(o), m = monthlyEquivalent(v);
     if (m == null) { if (v.schedule?.freq !== 'once') unknown.push(o.name); continue; }
     groups[categoryGroup(ws, o.categoryId) || 'none'] += m;
     const acct = o.fundingAccountId || ''; accounts[acct] = (accounts[acct] || 0) + m;
     const main = o.categoryId ? mainCategory(ws, o.categoryId) : ''; mains[main] = (mains[main] || 0) + m;
   }
   return {incomeMinor: inc, groups, accounts, mains, totalMinor: sum(Object.values(groups)), unknown};
+}
+// The monthly plan, laid out the way Quicken Simplifi and Monarch do it, on cash-flow lines:
+//   Income − Bills − Non-monthly set-asides − Flexible spending = Left this month.
+// Bills are due this month and paid as such. Non-monthly bills (quarterly, yearly, every few months, set dates) count as
+// their monthly set-aside, so a quarterly premium does not land on one month. Flexible amounts cover spending that is
+// not a bill. Actuals follow the same lines: a bill payment counts against its bill, other spending against its
+// category's flexible amount (or as "other spending"). Loan and card payments move money to a liability: they are cash
+// out in the plan but not expenses (only loan interest is, recorded as such when the payment is split).
+export const NON_MONTHLY = new Set(['quarterly', 'annual', 'dates']);
+export const isNonMonthly = v => NON_MONTHLY.has(v.schedule?.freq) || (v.schedule?.freq === 'months' && (v.schedule.interval || 1) > 1);
+export function monthPlan(ws, month) {
+  const from = month + '-01', to = monthEnd(from);
+  ensureIncome(ws, to); ensureOccurrences(ws, to);
+  const inc = ws.incomeOccurrences.filter(o => o.date >= from && o.date <= to && !byId(ws.incomeSources, o.sourceId)?.archived);
+  const income = {expectedMinor: sum(inc.map(o => o.expectedMinor ?? 0)), receivedMinor: sum(inc.filter(o => o.journalId).map(o => o.receivedMinor ?? o.expectedMinor ?? 0)),
+    items: inc.map(o => ({id: o.id, date: o.date, name: byId(ws.incomeSources, o.sourceId)?.name || 'Income', expectedMinor: o.expectedMinor, received: !!o.journalId}))};
+  // Debt payments: paid into a loan or card account, or (until that account is set up) filed under a debt category.
+  const kindOf = ob => { const to2 = ob.payToAccountId && byId(ws.accounts, ob.payToAccountId); return ob.kind === 'card' ? 'card' : to2 ? (isLiability(to2) ? 'debt' : 'saving') : /\b(debt|loan)/i.test(categoryLabel(ws, ob.categoryId)) ? 'debt' : 'spend'; };
+  const bills = [], nonMonthly = [];
+  for (const occ of ws.occurrences) {
+    if (occ.periodStart || occ.status === 'cancelled' || occ.dueDate < from || occ.dueDate > to) continue;
+    const ob = byId(ws.obligations, occ.obligationId); if (!ob || ob.status === 'retired') continue;
+    const v = versionFor(ob, occ.nominal); if (ob.kind !== 'card' && isNonMonthly(v)) continue;
+    bills.push({occurrenceId: occ.id, obligationId: ob.id, name: ob.name, categoryId: ob.categoryId, dueDate: occ.dueDate, plannedMinor: occ.amountMinor, paidMinor: settledAmount(occ), state: occurrenceState(ws, occ), kind: kindOf(ob)});
+  }
+  for (const ob of ws.obligations) {
+    if (ob.status !== 'active' || ob.kind === 'card') continue;
+    const v = currentVersion(ob); if (!isNonMonthly(v) || v.amountMinor == null) continue;
+    const done = new Set(ws.occurrences.filter(x => x.obligationId === ob.id && (settled(x) || x.status === 'cancelled')).map(x => x.nominal));
+    const next = scheduleDates(v.schedule, v.from > from ? v.from : from, v.endDate || addDays(from, 800), ws.settings.holidays).find(d => !done.has(d.nominal));
+    const dueHere = ws.occurrences.filter(x => x.obligationId === ob.id && x.status !== 'cancelled' && x.dueDate >= from && x.dueDate <= to);
+    nonMonthly.push({obligationId: ob.id, name: ob.name, categoryId: ob.categoryId, monthlyMinor: monthlyEquivalent(v) ?? 0, amountMinor: v.amountMinor, nextDue: next?.due || null,
+      dueThisMonth: dueHere.map(x => ({occurrenceId: x.id, dueDate: x.dueDate, plannedMinor: x.amountMinor, paidMinor: settledAmount(x)})), kind: kindOf(ob)});
+  }
+  // Listed so nothing is forgotten, without amounts in the totals: bills whose schedule is not known yet, and cards
+  // whose payment this month waits for a statement.
+  const unscheduled = ws.obligations.filter(ob => ob.status === 'active' && ob.kind !== 'card' && !currentVersion(ob).schedule?.freq).map(ob => ({obligationId: ob.id, name: ob.name, amountMinor: currentVersion(ob).amountMinor}));
+  const cardsWaiting = ws.obligations.filter(ob => ob.status === 'active' && ob.kind === 'card' && !bills.some(b => b.obligationId === ob.id)).map(ob => ({obligationId: ob.id, name: ob.name, accountId: ob.linkedAccountId}));
+  // FundIt's records may start part-way through the month: bills due before that are not in it.
+  const starts = ws.obligations.filter(ob => ob.kind !== 'card' && ob.versions?.length && ob.versions[0].schedule?.freq && ob.versions[0].schedule.freq !== 'budget').map(ob => ob.versions[0].from).sort()[0] || null;
+  const recordsStart = starts && starts > from && starts <= to ? starts : null;
+  const spent = flexibleSpending(ws, {from, to}), flexible = [];
+  for (const occ of ws.occurrences) {
+    if (!occ.periodStart || occ.periodStart !== from || occ.status === 'cancelled') continue;
+    const ob = byId(ws.obligations, occ.obligationId); if (!ob || ob.status === 'retired') continue;
+    const amount = occ.budgetMinor ?? occ.amountMinor ?? 0; if (!amount) continue;
+    flexible.push({obligationId: ob.id, categoryId: ob.categoryId, name: byId(ws.categories, ob.categoryId)?.name || ob.name, plannedMinor: amount, spentMinor: spent[ob.categoryId] || 0});
+  }
+  const flexCats = new Set(flexible.map(f => f.categoryId));
+  const other = Object.entries(spent).filter(([c, v]) => v && !flexCats.has(c)).map(([categoryId, spentMinor]) => ({categoryId, name: byId(ws.categories, categoryId)?.name || 'Other', spentMinor})).sort((a, b) => b.spentMinor - a.spentMinor);
+  const billsPlanned = sum(bills.map(b => b.plannedMinor ?? 0)), nonMonthlyPlanned = sum(nonMonthly.map(n => n.monthlyMinor)), flexiblePlanned = sum(flexible.map(f => f.plannedMinor));
+  return {month, income, bills, nonMonthly, flexible, other, unscheduled, cardsWaiting, recordsStart,
+    totals: {incomeMinor: income.expectedMinor, billsMinor: billsPlanned, nonMonthlyMinor: nonMonthlyPlanned, flexibleMinor: flexiblePlanned, leftMinor: income.expectedMinor - billsPlanned - nonMonthlyPlanned - flexiblePlanned,
+      debtMinor: sum(bills.filter(b => b.kind === 'debt' || b.kind === 'card').map(b => b.plannedMinor ?? 0)) + sum(nonMonthly.filter(n => n.kind === 'debt').map(n => n.monthlyMinor)),
+      savingMinor: sum(bills.filter(b => b.kind === 'saving').map(b => b.plannedMinor ?? 0)) + sum(nonMonthly.filter(n => n.kind === 'saving').map(n => n.monthlyMinor)),
+      billsPaidMinor: sum(bills.map(b => b.paidMinor)), flexibleSpentMinor: sum(flexible.map(f => f.spentMinor)), otherSpentMinor: sum(other.map(o => o.spentMinor)), unknown: bills.filter(b => b.plannedMinor == null).map(b => b.name)}};
 }
 // What each coming payday has to cover (bills and budgets set aside from it, by group) next to the pay expected that day.
 // A bill not split over paydays is covered by the last payday on or before its due date.
@@ -1087,7 +1168,7 @@ export function setCategoryBudget(ws, {categoryId, amountMinor, month, funding, 
 export function versionFor(o, date) { return [...o.versions].reverse().find(v => v.from <= date) || o.versions[0]; }
 // Budget against actual for one month: every spending category with a budget or with spending.
 export function budgetVsActual(ws, month) {
-  const from = month + '-01', to = monthEnd(from), spent = expensesByCategory(ws, {from, to}), rows = [];
+  const from = month + '-01', to = monthEnd(from), spent = flexibleSpending(ws, {from, to}), rows = [];
   for (const c of ws.categories.filter(c => c.kind === 'expense')) {
     const ob = ws.obligations.find(o => o.categoryId === c.id && o.versions.some(v => v.schedule?.freq === 'budget') && o.status !== 'suspended' && versionFor(o, to).schedule?.freq === 'budget' && versionFor(o, to).from <= to && (!versionFor(o, to).endDate || versionFor(o, to).endDate >= from));
     const occB = ob && ws.occurrences.find(x => x.obligationId === ob.id && x.periodStart === from && x.status !== 'cancelled');
