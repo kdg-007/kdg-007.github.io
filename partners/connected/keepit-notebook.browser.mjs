@@ -12,13 +12,13 @@ const root = resolve('.');
 const modules = JSON.parse(readFileSync(resolve(root, 'ops/ui/LIVE_STABILITY_MODULES.json')));
 const notebookPath = modules.paths.notebook;
 const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0">'
-  + '<div id="tools" class="note-toolbar"></div><div class="note-canvas" style="height:calc(100vh - 60px);overflow:auto"><div class="note-editor" id="ed"></div></div></body>';
+  + '<div id="tools" class="note-toolbar"></div><div class="note-canvas" style="height:calc(100vh - 60px);overflow:auto;display:flex;flex-direction:column"><div class="note-editor" id="ed"></div></div></body>';
 const server = createServer((req, res) => {
   const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
   if (pathname === '/notebook.html') { res.writeHead(200, {'Content-Type': 'text/html'}).end(html); return; }
   const path = resolve(root, '.' + pathname);
   if (!path.startsWith(root + sep)) { res.writeHead(403).end(); return; }
-  try { res.writeHead(200, {'Content-Type': {'.js': 'text/javascript', '.png': 'image/png'}[extname(path)] || 'application/octet-stream'}).end(readFileSync(path)); }
+  try { res.writeHead(200, {'Content-Type': {'.js': 'text/javascript', '.mjs': 'text/javascript', '.png': 'image/png', '.pdf': 'application/pdf'}[extname(path)] || 'application/octet-stream'}).end(readFileSync(path)); }
   catch { res.writeHead(404).end(); }
 });
 await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -27,7 +27,7 @@ const shots = process.env.SHOTS; if (shots) mkdirSync('/tmp/sk', {recursive: tru
 
 async function stroke(page, n, from, to) {
   // bring the part of the page being written on to the middle of the screen
-  await page.evaluate(([n, fy]) => { const w = document.querySelectorAll('.nb-page')[n], r = w.getBoundingClientRect(), sc = document.querySelector('.note-canvas'), v = sc.getBoundingClientRect(), y = r.top + r.height * fy; if (y < v.top + 60 || y > v.bottom - 60) sc.scrollTop += y - (v.top + v.height / 2); }, [n, (from[1] + to[1]) / 2]);
+  await page.evaluate(([n, fy]) => { const w = document.querySelectorAll('.nb-page')[n], r = w.getBoundingClientRect(), sc = document.querySelector('.nb-scroll'), v = sc.getBoundingClientRect(), y = r.top + r.height * fy; if (y < v.top + 60 || y > v.bottom - 60) sc.scrollTop += y - (v.top + v.height / 2); }, [n, (from[1] + to[1]) / 2]);
   await page.waitForTimeout(50);
   const box = await page.locator('.nb-page').nth(n).boundingBox();
   await page.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]);
@@ -106,7 +106,7 @@ try {
         assert.equal(saved.custom[0].name, 'Wide margin meeting'); assert.equal(saved.custom[0].template, 'meeting'); assert.equal(saved.current.name, 'Wide margin meeting');
         await page.getByRole('button', {name: 'Paper style', exact: true}).click();
         await page.getByRole('dialog', {name: /Paper for page/}).getByRole('button', {name: 'Style Wide margin meeting'}).waitFor();
-        await page.keyboard.press('Escape'); await page.mouse.click(5, 5);
+        await page.keyboard.press('Escape'); await page.evaluate(() => window.editor.closePanels());
         // Every planner page type draws without errors
         const kinds = await page.evaluate(async () => {
           const out = [];
@@ -118,7 +118,7 @@ try {
         await page.getByRole('button', {name: 'Pages', exact: true}).click();
         await page.getByRole('button', {name: 'Move page 2 earlier'}).click();
         assert.deepEqual(await page.evaluate(() => window.editor.pages().map(p => p.style.template)), ['meeting', 'ruled']);
-        await page.mouse.click(5, 5);
+        await page.evaluate(() => window.editor.closePanels());
         // Apple Pencil: hover shows the nib; pressure and tilt shape the pen; the fountain nib follows the barrel roll
         const pencil = await page.evaluate(async () => {
           const wrap = document.querySelectorAll('.nb-page')[0], r = wrap.getBoundingClientRect();
@@ -286,6 +286,35 @@ try {
         assert.deepEqual(await page.evaluate(n => window.editor.pages()[n].mm, lp), [210, 148]);
         if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-layers.png`});
         await page.getByRole('button', {name: 'Pencil', exact: true}).click();
+        // PDF beside the page: any PDF from the library, switched freely; page jumps are remembered; a region can be
+        // captured onto the page as a picture on the layer in use
+        await page.evaluate(() => { const pdf = fetch('/fixtures/synthetic-text-5-pages.pdf').then(r => r.blob()); globalThis.keepitPdfLibrary = {list: async () => [{id: 'pdf-a', name: 'Study A'}, {id: 'pdf-b', name: 'Study B'}], read: async () => pdf}; });
+        await page.getByRole('button', {name: 'PDF beside the page', exact: true}).click();
+        await page.getByRole('button', {name: 'Open Study A'}).click();
+        const pane = page.getByRole('region', {name: 'PDF beside the page'});
+        await pane.getByText('/ 5').waitFor();
+        await page.waitForFunction(() => document.querySelector('.nb-ref-page canvas')?.width > 0, null, {timeout: 15000});
+        assert.equal(await page.evaluate(() => document.querySelector('.nb-shell').classList.contains('nb-stack')), size === 'IPHONE', 'side by side on iPad, stacked on iPhone');
+        await page.getByRole('button', {name: 'Choose another PDF'}).click();
+        await page.getByRole('button', {name: 'Open Study B'}).click();
+        await page.waitForFunction(() => document.querySelector('.nb-ref-name').textContent === 'Study B');
+        await page.getByLabel('PDF page', {exact: true}).fill('3'); await page.getByLabel('PDF page', {exact: true}).press('Enter');
+        await page.waitForFunction(() => JSON.parse(localStorage.getItem('keepit-journal-pdf-pages') || '{}')['pdf-b'] === 3, null, {timeout: 5000});
+        await page.getByRole('button', {name: 'PDF beside the page', exact: true}).click();
+        assert.match(await page.getByRole('dialog', {name: 'PDF beside the page'}).textContent(), /Recent[\s\S]*Study B[\s\S]*Study A[\s\S]*Your library/);
+        await page.evaluate(() => window.editor.closePanels());
+        const imagesBefore = await page.evaluate(() => window.editor.pages().reduce((n, p) => n + p.images.length, 0));
+        await page.getByRole('button', {name: 'Capture a region onto the page'}).click();
+        await page.waitForFunction(() => [...document.querySelectorAll('.nb-ref-page')].some(p => p.querySelector('canvas')));
+        const slot = await page.evaluate(() => { const sc = document.querySelector('.nb-ref-scroll').getBoundingClientRect(); const p = [...document.querySelectorAll('.nb-ref-page')].find(x => { const r = x.getBoundingClientRect(); return r.top < sc.bottom - 40 && r.bottom > sc.top + 40; }); const r = p.getBoundingClientRect(); return {x: r.left, y: Math.max(r.top, sc.top), w: r.width, h: Math.min(r.bottom, sc.bottom) - Math.max(r.top, sc.top)}; });
+        await page.mouse.move(slot.x + slot.w * .2, slot.y + slot.h * .2); await page.mouse.down();
+        await page.mouse.move(slot.x + slot.w * .6, slot.y + slot.h * .5, {steps: 5}); await page.mouse.up();
+        await page.waitForFunction(n => window.editor.pages().reduce((k, p) => k + p.images.length, 0) === n + 1, imagesBefore, {timeout: 10000});
+        const pic = await page.evaluate(() => { const p = window.editor.pages().find(p => p.images.length); const im = p.images.at(-1); return {layer: im.layer, w: im.w, src: im.src.slice(0, 22), current: p.layers.at(-1).id}; });
+        assert.equal(pic.src, 'data:image/png;base64,'); assert.ok(pic.w > 5, 'captured at its real size');
+        if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-pdf.png`});
+        await page.getByRole('button', {name: 'Close the PDF', exact: true}).first().click();
+        assert.equal(await page.evaluate(() => document.querySelector('.nb-ref').hidden), true);
         // Autosave: shortly after writing stops, the pages reach the note's draft
         await page.waitForFunction(() => window.changes > 0, null, {timeout: 8000});
         // Saving: every page becomes a PNG picture with its ink inside; reopening restores it exactly
