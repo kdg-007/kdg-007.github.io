@@ -1072,6 +1072,126 @@ export function monthlyOverview(ws) {
   }
   return {incomeMinor: inc, groups, accounts, mains, totalMinor: sum(Object.values(groups)), unknown};
 }
+// ---------- the plan, by pay period ----------
+// A month is planned in pay periods, each running from one payday to the day before the next. Paydays come from the
+// user's own income schedules (twice a month on any days, monthly, every two weeks, weekly, several incomes), so the
+// app follows how each person is paid. With no scheduled income (irregular earnings, a business), or when the user
+// chooses it in Settings, the period is simply the calendar month. Every bill, saving-up share and spending-money
+// share falls in exactly one period, and a month is the sum of its periods: one set of totals, never two.
+const IRREGULAR = new Set(['unknown', 'irregular', 'once', '']);
+export function hasScheduledIncome(ws) { return ws.incomeSources.some(s => !s.archived && s.versions?.length && !IRREGULAR.has(s.versions.at(-1).schedule?.freq || '')); }
+export function planMode(ws) { return ws.settings.planBy === 'month' || !hasScheduledIncome(ws) ? 'month' : 'payday'; }
+// When a share of a bill falls due for planning: the payday (or month) it is assigned to.
+// Default: a bill is paid from the last payday on or before its due date; "split" funding spreads it over earlier
+// paydays (or months); a share moved by the user (occ.planDate) stays where it was put.
+export function planSlots(ws, occ) {
+  if (occ.amountMinor == null || occ.status === 'cancelled') return [];
+  if (occ.planDate) return [{date: occ.planDate, amountMinor: occ.amountMinor}];
+  const ob = byId(ws.obligations, occ.obligationId), v = ob && (byId(ob.versions, occ.versionId) || currentVersion(ob));
+  if (planMode(ws) === 'month') {
+    // By month: irregular bills are saved up over the months before they are due; everything else is due in its month.
+    const months = occ.periodStart ? 1 : v && isNonMonthly(v) ? Math.max(1, Math.min(24, {quarterly: 3, annual: 12, months: v.schedule.interval || 1}[v.schedule.freq] || 1)) : 1;
+    const due = monthStart(occ.periodStart || occ.dueDate), parts = Array.from({length: months}, (_, i) => addMonthsClamped(due, i - months + 1, 1));
+    const each = Math.floor(occ.amountMinor / months);
+    return parts.map((date, i) => ({date, amountMinor: i === months - 1 ? occ.amountMinor - each * (months - 1) : each}));
+  }
+  const all = paydays(ws, addDays(occ.dueDate, 400));
+  const lastBefore = d => { let pick = null; for (const p of all) if (p <= d) pick = p; return pick; };
+  if (occ.periodStart) { const own = fundingSlots(ws, occ); return own.map(sl => ({date: sl.date || lastBefore(occ.dueDate) || all.find(p => p >= occ.periodStart) || occ.periodStart, amountMinor: sl.amountMinor})); }
+  const home = lastBefore(occ.dueDate);
+  if (!home) return []; // due before the first known payday: not in any period (shown as unpaid from earlier when it is in the records)
+  const slots = fundingSlots(ws, occ);
+  if (slots.length === 1 && !slots[0].date && v && isNonMonthly(v) && v.schedule.freq !== 'dates') {
+    // A quarterly, yearly or every-few-months bill is saved up by default: an equal share from each payday since the last due date.
+    const months = {quarterly: 3, annual: 12}[v.schedule.freq] || v.schedule.interval || 1;
+    const since = addDays(occ.dueDate, -Math.round(months * 30.44)), days = all.filter(p => p > since && p <= home);
+    if (days.length > 1) { const each = Math.floor(occ.amountMinor / days.length); return days.map((date, i) => ({date, amountMinor: i === days.length - 1 ? occ.amountMinor - each * (days.length - 1) : each})); }
+  }
+  return slots.map(sl => ({date: sl.date || home, amountMinor: sl.amountMinor}));
+}
+// Where the records start: the earliest opening balance. Bills due before it are not treated as unpaid.
+export function recordsStart(ws) { const d = ws.accounts.map(a => a.openingDate).filter(Boolean).sort()[0]; return d || (ws.createdAt || '').slice(0, 10) || '0000-01-01'; }
+// The month whose pay periods include a day: a period belongs to the month its payday is in, so from the 1st to the
+// day before the month's first payday it is still last month's period.
+export function planMonthOf(ws, on = today(ws.settings.timeZone)) {
+  const m = monthKey(on); if (payPeriods(ws, m).some(p => p.start <= on && on <= p.end)) return m;
+  return monthKey(addMonthsClamped(m + '-01', -1, 1));
+}
+// The pay periods that start in a month.
+export function payPeriods(ws, month) {
+  const from = month + '-01', to = monthEnd(from);
+  if (planMode(ws) === 'month') return [{start: from, end: to, payday: from, byMonth: true}];
+  const days = paydays(ws, addDays(to, 62)), mine = days.filter(d => d >= from && d <= to);
+  if (!mine.length) return [{start: from, end: to, payday: from, byMonth: true}];
+  return mine.map(d => { const next = days.find(x => x > d); return {start: d, end: next ? addDays(next, -1) : to, payday: d, byMonth: false}; });
+}
+// The whole plan for a month: its periods, each with its pay, what it covers and what is left.
+export function planMonth(ws, month, {on = today(ws.settings.timeZone)} = {}) {
+  const periods = payPeriods(ws, month), last = periods.at(-1).end;
+  ensureIncome(ws, addDays(last, 1)); ensureOccurrences(ws, addDays(last, 400));
+  const spentAll = flexibleSpending(ws, {from: month + '-01', to: monthEnd(month + '-01')});
+  const kindOf = ob => { const to2 = ob.payToAccountId && byId(ws.accounts, ob.payToAccountId); return ob.kind === 'card' ? 'card' : to2 ? (isLiability(to2) ? 'debt' : 'saving') : /\b(debt|loan)/i.test(categoryLabel(ws, ob.categoryId)) ? 'debt' : 'spend'; };
+  const live = ws.occurrences.filter(o => o.status !== 'cancelled' && byId(ws.obligations, o.obligationId)?.status !== 'retired');
+  const slotsOf = new Map(live.map(o => [o.id, planSlots(ws, o)]));
+  const out = periods.map(p => {
+    const income = ws.incomeOccurrences.filter(o => o.date >= p.start && o.date <= p.end && !byId(ws.incomeSources, o.sourceId)?.archived)
+      .map(o => ({id: o.id, date: o.date, name: byId(ws.incomeSources, o.sourceId)?.name || 'Income', expectedMinor: o.expectedMinor, receivedMinor: o.journalId ? o.receivedMinor ?? o.expectedMinor : null}));
+    const lines = [];
+    for (const occ of live) for (const sl of slotsOf.get(occ.id)) {
+      if (sl.date < p.start || sl.date > p.end) continue;
+      const ob = byId(ws.obligations, occ.obligationId), spending = !!occ.periodStart, dueHere = !spending && occ.dueDate <= p.end;
+      const before = sum(slotsOf.get(occ.id).filter(x => x.date < p.start).map(x => x.amountMinor));
+      lines.push({occurrenceId: occ.id, obligationId: ob.id, name: spending ? (byId(ws.categories, ob.categoryId)?.name || ob.name) : ob.name, categoryId: ob.categoryId,
+        type: spending ? 'spending' : dueHere ? 'bill' : 'saving', kind: kindOf(ob), dueDate: occ.dueDate, amountMinor: sl.amountMinor, billMinor: occ.amountMinor, savedBeforeMinor: before,
+        paidMinor: settledAmount(occ), paid: settled(occ), spentMinor: spending ? spentAll[ob.categoryId] || 0 : null, recipientId: ob.recipientId || null, moved: !!occ.planDate, late: !spending && !!occ.planDate && occ.dueDate < sl.date, state: spending ? null : occurrenceState(ws, occ, on)});
+    }
+    lines.sort((a, b) => ({bill: 0, saving: 1, spending: 2})[a.type] - ({bill: 0, saving: 1, spending: 2})[b.type] || a.dueDate.localeCompare(b.dueDate) || a.name.localeCompare(b.name));
+    // Bills due in earlier periods and still unpaid are shown in the current period, without counting them again.
+    const current = p.start <= on && on <= p.end;
+    const start = recordsStart(ws), earlier = current ? live.filter(o => !o.periodStart && !settled(o) && o.amountMinor != null && o.dueDate >= start && slotsOf.get(o.id).every(x => x.date < p.start) && o.dueDate < p.start)
+      .map(o => ({occurrenceId: o.id, obligationId: o.obligationId, name: byId(ws.obligations, o.obligationId)?.name, dueDate: o.dueDate, leftMinor: o.amountMinor - settledAmount(o), recipientId: byId(ws.obligations, o.obligationId)?.recipientId || null})) : [];
+    const people = {}; for (const l of lines) if (l.type === 'bill' && l.recipientId) (people[l.recipientId] ||= []).push(l);
+    const incomeMinor = sum(income.map(x => x.receivedMinor ?? x.expectedMinor ?? 0)), coversMinor = sum(lines.map(l => l.amountMinor));
+    return {...p, current, income, incomeMinor, receivedMinor: sum(income.map(x => x.receivedMinor ?? 0)), lines, earlier, coversMinor, leftMinor: incomeMinor - coversMinor,
+      billsMinor: sum(lines.filter(l => l.type === 'bill').map(l => l.amountMinor)), savingMinor: sum(lines.filter(l => l.type === 'saving').map(l => l.amountMinor)), spendingMinor: sum(lines.filter(l => l.type === 'spending').map(l => l.amountMinor)),
+      people: Object.entries(people).map(([personId, list]) => ({personId, name: byId(ws.people, personId)?.name || 'Someone', lines: list, totalMinor: sum(list.map(l => l.amountMinor)), unpaidMinor: sum(list.filter(l => !l.paid).map(l => l.billMinor - l.paidMinor)), sent: list.every(l => l.paid)}))};
+  });
+  const tot = k => sum(out.map(p => p[k]));
+  const unscheduled = ws.obligations.filter(ob => ob.status === 'active' && ob.kind !== 'card' && !currentVersion(ob).schedule?.freq).map(ob => ({obligationId: ob.id, name: ob.name, amountMinor: currentVersion(ob).amountMinor}));
+  const cardsWaiting = ws.obligations.filter(ob => ob.status === 'active' && ob.kind === 'card' && !live.some(o => o.obligationId === ob.id && !settled(o) && o.dueDate <= addDays(last, 31))).map(ob => ({obligationId: ob.id, name: ob.name}));
+  return {month, mode: planMode(ws), periods: out, unscheduled, cardsWaiting,
+    totals: {incomeMinor: tot('incomeMinor'), receivedMinor: tot('receivedMinor'), coversMinor: tot('coversMinor'), billsMinor: tot('billsMinor'), savingMinor: tot('savingMinor'), spendingMinor: tot('spendingMinor'), leftMinor: tot('leftMinor')}};
+}
+// Money that the plan has already claimed from pay that has come in: for each unpaid bill, its shares up to today
+// less what is paid; for spending money, its shares up to today less what is spent. Worked out, never stored.
+export function setAsideNow(ws, {on = today(ws.settings.timeZone)} = {}) {
+  let total = 0; const start = recordsStart(ws);
+  for (const occ of ws.occurrences) {
+    if (occ.status === 'cancelled' || occ.amountMinor == null || byId(ws.obligations, occ.obligationId)?.status === 'retired') continue;
+    if (!occ.periodStart && occ.dueDate < start) continue; // before the records start: not counted as unpaid
+    if (occ.periodStart && monthEnd(occ.periodStart) < on) continue; // last month's spending money is over
+    const due = sum(planSlots(ws, occ).filter(x => x.date <= on).map(x => x.amountMinor));
+    total += Math.max(0, due - settledAmount(occ));
+  }
+  return total;
+}
+// Push one bill (or its share) to the next pay period, or back to where the plan puts it by default (to = null).
+export function moveToNextPeriod(ws, occurrenceId, {on = today(ws.settings.timeZone)} = {}) {
+  const occ = byId(ws.occurrences, occurrenceId); req(occ && occ.status !== 'cancelled', 'Not found.'); req(!settled(occ), 'This is already paid.');
+  const at = planSlots(ws, occ).map(x => x.date).sort().at(-1) || on;
+  let next;
+  if (planMode(ws) === 'month') next = addMonthsClamped(monthStart(at), 1, 1);
+  else { const days = paydays(ws, addDays(at, 100)); next = days.find(d => d > at); req(next, 'No later payday is known yet.'); }
+  occ.planDate = next; audit(ws, 'plan.move', occurrenceId, next); return next;
+}
+export function resetPlanDate(ws, occurrenceId) { const occ = byId(ws.occurrences, occurrenceId); req(occ, 'Not found.'); delete occ.planDate; audit(ws, 'plan.move', occurrenceId, 'default'); }
+// Send someone the money for several bills at once (one transfer): each bill is paid in full from one account.
+export function payTogether(ws, occurrenceIds, {date, accountId}) {
+  req(occurrenceIds.length, 'Nothing to send.'); let total = 0;
+  for (const id of occurrenceIds) { const occ = byId(ws.occurrences, id); if (!occ || settled(occ) || occ.amountMinor == null) continue; const left = occ.amountMinor - settledAmount(occ); payOccurrence(ws, id, {date, accountId, amountMinor: left}); total += left; }
+  return total;
+}
+
 // The monthly plan, laid out the way Quicken Simplifi and Monarch do it, on cash-flow lines:
 //   Income − Bills − Non-monthly set-asides − Flexible spending = Left this month.
 // Bills are due this month and paid as such. Non-monthly bills (quarterly, yearly, every few months, set dates) count as
@@ -1316,7 +1436,7 @@ export function monthlyFlows(ws, {months = 6, on = today(ws.settings.timeZone)} 
 export function overview(ws, {on = today(ws.settings.timeZone), horizon = 30} = {}) {
   const until = addDays(on, horizon);
   ensureOccurrences(ws, until); ensureIncome(ws, until);
-  const cash = liquidCash(ws, {asOf: on}), reserved = reservedTotal(ws);
+  const cash = liquidCash(ws, {asOf: on}), reserved = setAsideNow(ws, {on});
   const upcoming = ws.occurrences.filter(o => o.status !== 'cancelled' && !o.periodStart && o.dueDate <= until && (o.amountMinor == null || settledAmount(o) < o.amountMinor))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map(o => ({...o, name: byId(ws.obligations, o.obligationId)?.name, state: occurrenceState(ws, o, on), leftMinor: o.amountMinor == null ? null : o.amountMinor - settledAmount(o)}))
     .filter(o => byId(ws.obligations, o.obligationId)?.status !== 'retired');

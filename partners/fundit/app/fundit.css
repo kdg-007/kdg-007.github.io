@@ -180,3 +180,24 @@ dialog.sheet::backdrop{background:#0006}dialog.sheet form{padding:20px;display:g
   .mp-row{grid-template-columns:46px minmax(0,1fr) auto auto;font-size:14px}.mp-row .chip.quiet{display:none}
   .mp-flex{grid-template-columns:minmax(0,1fr) 110px;grid-template-areas:"n in" "sp pr"}.mp-flex .n{grid-area:n}.mp-flex .in{grid-area:in}.mp-flex .sp{grid-area:sp;flex-direction:row;gap:6px;align-items:baseline;justify-content:flex-start}.mp-flex .pr{grid-area:pr}
 }
+/* Plan by pay period */
+.pp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;margin-top:12px;align-items:start}
+.pp{padding:14px 16px}.pp.now{border-color:var(--c1);box-shadow:0 0 0 1px var(--c1) inset}
+.pp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:4px}.pp-head h2{margin:0;font-size:18px}
+.pp-sec{font-size:12.5px;font-weight:700;letter-spacing:.02em;text-transform:uppercase;color:var(--muted);margin:12px 0 2px}.pp-sec.bad{color:var(--bad)}
+.pp .mp-row{grid-template-columns:48px minmax(0,1fr) auto auto auto}.mp-row.done .n,.mp-row.done .a{color:var(--muted)}
+.pp-person{background:var(--green-soft);border-radius:8px;padding:8px 6px;border-bottom:0}
+.pp-items>summary{cursor:pointer;padding:4px 2px}.pp-items .mp-row{padding-left:8px}
+.pp-foot{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding-top:10px;border-top:2px solid var(--line);font-weight:650}.pp-foot strong{font-size:20px;color:var(--green-strong)}
+.pp-foot.neg span,.pp-foot.neg strong{color:var(--bad)}
+.btn.ghost{background:transparent;border-color:transparent;padding:0 8px}
+.menu-list .btn{width:100%;justify-content:flex-start;min-height:46px}
+@media (max-width:700px){.pp-grid{grid-template-columns:1fr}.pp .mp-row{grid-template-columns:44px minmax(0,1fr) auto auto}.pp .mp-row>.chip.quiet{display:none}}
+/* Plan rows have a varying number of parts (date, name, tag, amount, buttons): a flexible row never wraps one onto the next line. */
+.pp .mp-row,.mp-row.flex{display:flex;align-items:center;gap:8px}
+.pp .mp-row>.d{flex:0 0 48px}.pp .mp-row>.n{flex:1 1 auto;min-width:0}.pp .mp-row>span:empty:not(.d){display:none}
+.pp .mp-row>*:not(.n){flex-shrink:0}
+@media (max-width:700px){.mp-row{display:flex;align-items:center;gap:8px}.mp-row>.d{flex:0 0 42px}.mp-row>.n{flex:1 1 auto;min-width:0}.mp-row>span:empty:not(.d){display:none}.mp-row>*:not(.n){flex-shrink:0}.pp .mp-row>.d{flex-basis:42px}.mp-row .btn.sm{padding:0 8px}}
+.mp-row .d{white-space:nowrap}
+@media (max-width:700px){.mp-row .wait-note{display:none}}
+@media (max-width:700px){.pp .mp-row>.n{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.25}}
