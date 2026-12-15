@@ -100,6 +100,15 @@ async function check(browser,name){
    const r=await importFile(extra);
    console.log('WORKBOOK preview:',r.table,'problems:',r.problems.join(' | ')||'none');
    console.log('WORKBOOK imported:',JSON.stringify(await ws()));
+   if(process.env.SET_BUDGETS){ // private replay: "Category=amount;…" typed into the Budgets page
+    await nav('budgets','Monthly plan');
+    await app.locator('details.mp-more').evaluate(d=>{d.open=true;}).catch(()=>{});
+    for(const pair of process.env.SET_BUDGETS.split(';').filter(Boolean)){const [n,a]=pair.split('=');const row=app.locator('.mp-flex',{has:app.locator('.n strong',{hasText:new RegExp('(^|› )'+n+'$')})});await row.locator('input[data-budget]').fill(a);}
+    if(process.env.SET_BUDGETS.length>1)await app.getByRole('button',{name:'Save flexible amounts'}).click();await page.waitForTimeout(600);
+    await app.locator('details.mp-more').evaluate(d=>{d.open=false;}).catch(()=>{});
+    if(process.env.SHOTS){await page.setViewportSize({width:+(process.env.VW||1180),height:2600});await page.waitForTimeout(300);await page.screenshot({path:'/tmp/sk/startover-workbook-budgets.png'});await page.setViewportSize({width:+(process.env.VW||1180),height:+(process.env.VH||860)});}
+    console.log('WORKBOOK monthly plan:',(await app.locator('main').textContent()).replace(/\s+/g,' ').slice(0,1500));
+   }
    await nav('home');if(process.env.SHOTS){await page.setViewportSize({width:+(process.env.VW||1180),height:+(process.env.VH||2400)});await page.waitForTimeout(500);await page.screenshot({path:'/tmp/sk/startover-workbook-home.png'});await page.setViewportSize(phone?{width:393,height:852}:{width:1180,height:860});}
    if(phone){await page.screenshot({path:'/tmp/sk/phone-home.png'});await app.locator('main, #view').first().evaluate(()=>0);
     await app.getByRole('button',{name:'Quick add'}).click();await sheet.waitFor();await page.waitForTimeout(400);await page.screenshot({path:'/tmp/sk/phone-expense.png'});

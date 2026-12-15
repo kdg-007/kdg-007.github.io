@@ -34,7 +34,7 @@ const day=n=>{const t=new Date(manilaToday()+'T00:00:00Z');t.setUTCDate(t.getUTC
 // by payments left, quarterly and set-date bills (quarterly set aside every payday), Pay from Home, and correcting an entry.
 const sample=new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname;
 async function check(browser,name){
- const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila'});
+ const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
  try{
   await context.route('https://api.frankfurter.dev/**',route=>route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:'[]'}));
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
@@ -103,6 +103,25 @@ async function check(browser,name){
   assert.equal(food.length,2);assert.ok(food.find(j=>j.postings[0].d===45000).reversedBy,'original reversed');assert.ok(food.find(j=>j.postings[0].d===54000&&!j.reversedBy));
   const pay=s.journals.find(j=>j.memo==='Water bill');assert.ok(pay);
   assert.equal(await app.locator('.item',{hasText:'Water bill'}).getByRole('button',{name:/^Edit/}).count(),0,'a bill payment keeps Reverse only, so the bill stays right');
+  // 6. Monthly plan: Income − Bills − Non-monthly − Flexible = Left; a quarterly bill counts as its monthly set-aside
+  await frame().evaluate(()=>{sessionStorage.setItem('fundit.month','2027-01');});await go('budgets');await app.getByRole('heading',{name:'Monthly plan'}).waitFor();await app.getByText('January 2027').waitFor(); // the sample's bills start in January 2027
+  const nmText=await app.locator('section',{has:app.getByRole('heading',{name:'Non-monthly bills'})}).textContent();
+  assert.match(nmText,/Life plan[\s\S]*₱3,000\.00\/mo/,'quarterly 9,000 = 3,000 a month');
+  assert.match(nmText,/Life insurance[\s\S]*₱2,000\.00\/mo/);
+  const billsText=await app.locator('section',{has:app.getByRole('heading',{name:'Bills this month'})}).textContent();
+  assert.match(billsText,/Food[\s\S]*Market money/,'bills grouped by category');assert.doesNotMatch(billsText,/Life plan/,'non-monthly bills are not counted again');
+  await app.locator('details.mp-more').evaluate(d=>{d.open=true;});
+  const foodRow=app.locator('.mp-flex',{has:app.locator('[data-budget="cat-food"]')});
+  assert.match(await foodRow.textContent(),/bills ₱[\d.,]+K? planned separately/);
+  await foodRow.locator('input[data-budget]').fill('2500');await app.getByRole('button',{name:'Save flexible amounts'}).click();
+  await app.locator('#toast',{hasText:'Flexible amounts saved'}).waitFor();
+  s=await ws();const fb=s.obligations.find(o=>o.name==='Food budget');assert.deepEqual(fb.versions.at(-1).funding,{mode:'split',parts:26},'spread over the month');
+  await app.locator('details.mp-more').evaluate(d=>{d.open=true;}).catch(()=>{});assert.equal(await app.locator('[data-budget="cat-food"]').inputValue(),'2500.00');
+  assert.match(await app.locator('.mp-sum').textContent(),/Non-monthly₱[\d,]+\.\d\d−Flexible₱[\d,]+\.\d\d=(Left this month|Short)/);
+  // 7. Export data as readable JSON
+  await go('settings');await app.getByRole('button',{name:'Export data (JSON)'}).click();
+  const [dl]=await Promise.all([page.waitForEvent('download'),sheet.locator('[data-submit]').click()]);
+  const exported=JSON.parse(readFileSync(await dl.path(),'utf8'));assert.equal(exported.schema,s.schema);assert.ok(exported.obligations.some(o=>o.name==='Food budget'));
   assert.deepEqual(errors,[],errors.join('\n'));
  }finally{await context.close();}
  console.log('FUNDIT_EDIT_BILLS_ENDS_SCHEDULES_PAY_AND_CORRECT_'+name+'_PASS');

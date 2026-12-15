@@ -1,14 +1,14 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=9';
+import * as F from './engine.mjs?v=11';
 import {readXlsx, sheetObjects} from './xlsx-read.mjs?v=1';
-import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=3';
+import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=5';
 import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const SECTIONS = [['home', 'Home'], ['plan', 'Pay plans'], ['budgets', 'Budgets'], ['bills', 'Bills'], ['activity', 'Activity'], ['accounts', 'Accounts'], ['forecast', 'Forecast'], ['debt', 'Cards and loans'], ['reports', 'Reports'], ['settings', 'Settings']];
+const SECTIONS = [['home', 'Home'], ['plan', 'Pay plans'], ['budgets', 'Monthly plan'], ['bills', 'Bills'], ['activity', 'Activity'], ['accounts', 'Accounts'], ['forecast', 'Forecast'], ['debt', 'Cards and loans'], ['reports', 'Reports'], ['settings', 'Settings']];
 const TYPE_LABEL = {cash: 'Cash', bank: 'Bank account', wallet: 'E-wallet', credit: 'Credit card', loan: 'Loan', receivable: 'Money owed to me', asset: 'Property, vehicle or other asset', custody: 'Money I hold for someone'};
 const typeLabel = a => a.type === 'bank' ? (F.BANK_KINDS[a.subtype] || 'Savings') + ' account' : a.type === 'asset' ? F.ASSET_KINDS[a.subtype] || 'Asset' : TYPE_LABEL[a.type];
 // What each account type's balance means, so the form never asks the wrong question.
@@ -182,9 +182,9 @@ function dashboard(ov) {
   const left = nextPay ? nextPay.payMinor - nextPay.totalMinor : null;
   const tile = (label, value, sub, cls = '') => `<div class="g-tile ${cls}"><div class="label">${label}</div><div class="value amt">${value}</div><div class="sub">${sub}</div></div>`;
   const card = (cls, title, body, link = '') => `<section class="card g-card ${cls}"><div class="g-head"><h2>${title}</h2>${link}</div>${body}</section>`;
-  const side = bva.budgetMinor ? card('g-side', 'Budgets', budgetRings(bva), '<a class="btn sm" href="#budgets">Budgets</a>')
+  const side = bva.budgetMinor ? card('g-side', 'Flexible spending', budgetRings(bva), '<a class="btn sm" href="#budgets">Monthly plan</a>')
     : ov.owed.length ? card('g-side', 'Owed', owedBars(ov.owed), '<a class="btn sm" href="#debt">Details</a>')
-    : card('g-side', 'Budgets', '<p class="muted small">Set monthly budgets for food, transport and other day-to-day spending to see how much is left as you spend.</p><a class="btn sm" href="#budgets">Set budgets</a>');
+    : card('g-side', 'Flexible spending', '<p class="muted small">Set an amount for spending that isn\'t a bill (groceries you buy yourself, fuel, eating out) to see how much is left as you spend.</p><a class="btn sm" href="#budgets">Monthly plan</a>');
   return `<div class="glance">
     <div class="card g-tiles">
       ${tile('Free to spend', whole(ov.freeMinor), `Cash ${whole(ov.cashMinor)} · set aside ${whole(ov.reservedMinor)}`, ov.freeMinor < 0 ? 'neg' : 'hero')}
@@ -304,23 +304,57 @@ function owedBars(owed) {
 }
 
 // ---------- budgets ----------
+// The monthly plan: Income − Bills − Non-monthly set-asides − Flexible spending = Left this month (cash-flow lines).
+// Flexible amounts are the only thing typed per category; bills and non-monthly bills come from Bills.
 function budgetsView() {
-  const ws = W(), m = sessionStorage.getItem('fundit.month') || F.monthKey(today()), bva = F.budgetVsActual(structuredClone(ws), m);
-  const shift = n => F.monthKey(F.addMonthsClamped(m + '-01', n, 1)), isPast = m < F.monthKey(today());
-  const shown = new Set(bva.rows.map(r => r.categoryId)), rest = ws.categories.filter(c => c.kind === 'expense' && !c.archived && !shown.has(c.id));
-  const row = r => `<tr><td><strong>${esc(r.name)}</strong></td>
-    <td class="num">${isPast ? (r.budgetMinor == null ? '—' : money(r.budgetMinor)) : moneyInput('budget-' + r.categoryId, r.budgetMinor ?? '', `data-budget="${r.categoryId}" aria-label="Monthly budget for ${esc(r.name)}" placeholder="No budget"`)}</td>
-    <td class="num">${money(r.spentMinor)}</td><td class="num">${r.leftMinor == null ? '—' : money(r.leftMinor)}</td>
-    <td style="min-width:140px">${r.budgetMinor == null ? (r.spentMinor ? chip('no budget', 'quiet') : '') : `<div class="btrack" aria-hidden="true"><div class="bfill ${r.state === 'over' ? 'over' : r.state === 'near' ? 'near' : ''}" style="width:${Math.min(100, r.spentMinor / r.budgetMinor * 100).toFixed(1)}%"></div></div><span class="small ${r.state === 'over' ? 'overtext' : 'muted'}">${r.state === 'over' ? '▲ over' : r.state === 'near' ? 'almost used' : Math.round(r.spentMinor / r.budgetMinor * 100) + '% used'}</span>`}</td></tr>`;
-  return `<div class="row between"><h1>Budgets</h1><div class="row"><button class="btn sm" data-act="month" data-id="${shift(-1)}" aria-label="Previous month">‹</button><strong style="min-width:9em;text-align:center">${esc(monthName(m, true))}</strong><button class="btn sm" data-act="month" data-id="${shift(1)}" aria-label="Next month">›</button>${m !== F.monthKey(today()) ? `<button class="btn sm" data-act="month" data-id="${F.monthKey(today())}">This month</button>` : ''}</div></div>
-  <p class="muted">A monthly budget for a spending category. Every expense you record in that category counts against it automatically, and pay plans set money aside for it.${isPast ? ' Past months are shown as they were.' : ' A change applies from this month on; earlier months keep their budgets.'}</p>
-  <div class="grid"><div class="card stat"><div class="label">Budgeted</div><div class="value">${money(bva.budgetMinor)}</div></div><div class="card stat"><div class="label">Spent in budgets</div><div class="value">${money(bva.spentInBudgetsMinor)}</div></div>
-  <div class="card stat ${bva.budgetMinor - bva.spentInBudgetsMinor < 0 ? 'neg' : 'free'}"><div class="label">${bva.budgetMinor - bva.spentInBudgetsMinor < 0 ? 'Over budget' : 'Left in budgets'}</div><div class="value">${money(Math.abs(bva.budgetMinor - bva.spentInBudgetsMinor))}</div></div>
-  <div class="card stat"><div class="label">Spent without a budget</div><div class="value">${money(bva.unbudgetedMinor)}</div></div></div>
-  <section class="card" style="margin-top:14px;overflow-x:auto"><table><thead><tr><th>Category</th><th class="num">Monthly budget</th><th class="num">Spent</th><th class="num">Left</th><th></th></tr></thead><tbody>
-    ${bva.rows.map(row).join('') || `<tr><td colspan="5" class="muted">No budgets or spending in ${esc(monthName(m, true))} yet.</td></tr>`}
-    ${!isPast && rest.length ? `<tr class="plan-group"><td colspan="5">Other categories</td></tr>` + rest.map(c => row({categoryId: c.id, name: c.name, budgetMinor: null, spentMinor: 0, leftMinor: null})).join('') : ''}
-  </tbody></table>${isPast ? '' : `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="save-budgets" data-id="${m}">Save budgets</button><span class="small muted">Leave a budget empty to have none.</span></div>`}</section>`;
+  const ws = W(), m = sessionStorage.getItem('fundit.month') || F.monthKey(today()), clone = structuredClone(ws), plan = F.monthPlan(clone, m), t = plan.totals;
+  const shift = n => F.monthKey(F.addMonthsClamped(m + '-01', n, 1)), isPast = m < F.monthKey(today()), catName = id => F.byId(ws.categories, id)?.name || 'No category';
+  const tag = k => k === 'debt' ? chip('loan payment', 'quiet') : k === 'card' ? chip('card payment', 'quiet') : k === 'saving' ? chip('savings', 'quiet') : '';
+  // Summary bar: how the month's pay is planned
+  const parts = [['Bills', t.billsMinor, '--c1'], ['Non-monthly', t.nonMonthlyMinor, '--c2'], ['Flexible', t.flexibleMinor, '--c5']], base = Math.max(t.incomeMinor, t.billsMinor + t.nonMonthlyMinor + t.flexibleMinor, 1);
+  const bar = `<div class="mp-bar" role="img" aria-label="How the month's pay is planned">${parts.filter(([, v]) => v > 0).map(([l, v, c]) => `<span style="width:${(v / base * 100).toFixed(2)}%;background:var(${c})" data-tip="${esc(`${l}: ${plain(v)}`)}"></span>`).join('')}${t.leftMinor > 0 ? `<span class="left" style="width:${(t.leftMinor / base * 100).toFixed(2)}%" data-tip="${esc(`Left: ${plain(t.leftMinor)}`)}"></span>` : ''}</div>
+    <div class="legend small">${parts.map(([l, v, c]) => `<span><i style="background:var(${c})"></i>${l} <b class="amt">${esc(short(v))}</b></span>`).join('')}<span><i style="background:var(--track-strong)"></i>Left <b class="amt">${esc(short(Math.max(0, t.leftMinor)))}</b></span></div>`;
+  const conv = ws.settings.flexibleConverted && !ws.settings.flexibleNoticeSeen ? `<div class="notice" style="margin-top:12px"><strong>Budgets now cover only spending that isn't a bill.</strong> Your bills are planned on their own, so the amounts you had typed as totals were reduced by the bills already in each category:
+    <ul class="small" style="margin:6px 0">${ws.settings.flexibleConverted.map(c => `<li>${esc(c.name)}: ${money(c.fromMinor)} → ${c.toMinor ? money(c.toMinor) : 'none'} <span class="muted">(bills ${money(c.billsMinor)} a month)</span></li>`).join('')}</ul>
+    <button class="btn sm" data-act="flex-notice-ok">Got it</button></div>` : '';
+  // Bills grouped by category
+  const byCat = {}; for (const b of plan.bills) (byCat[b.categoryId] ||= []).push(b);
+  const billGroups = Object.entries(byCat).sort((a, b) => F.sum(b[1].map(x => x.plannedMinor ?? 0)) - F.sum(a[1].map(x => x.plannedMinor ?? 0))).map(([cid, list]) => `<div class="mp-group"><div class="mp-ghead"><span>${esc(catName(cid))}</span><span class="num amt">${money(F.sum(list.map(x => x.plannedMinor ?? 0)))}</span></div>
+    ${list.sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map(b => { const left = b.plannedMinor == null ? null : b.plannedMinor - b.paidMinor; return `<div class="mp-row"><span class="d">${esc(dateLabel(b.dueDate).replace(/,? \d{4}$/, ''))}</span><a class="n" href="#bills/${b.obligationId}">${esc(b.name)}</a>${tag(b.kind)}<span class="a num amt">${b.plannedMinor == null ? chip('unknown', 'warn') : money(b.plannedMinor)}</span>
+      ${left === 0 ? chip('paid', 'good') : b.kind === 'card' && b.plannedMinor == null ? '<a class="btn sm" href="#debt">Statement</a>' : isPast ? stateChip(b.state) : `<button class="btn sm" data-act="pay-bill" data-id="${b.occurrenceId}" aria-label="Pay ${esc(b.name)}">Pay</button>`}</div>`; }).join('')}</div>`).join('');
+  const nm = plan.nonMonthly.sort((a, b) => (a.nextDue || '9').localeCompare(b.nextDue || '9')).map(n => `<div class="mp-row"><span class="d">${n.nextDue ? esc(dateLabel(n.nextDue).replace(/,? \d{4}$/, '')) : '—'}</span><a class="n" href="#bills/${n.obligationId}">${esc(n.name)} <span class="small muted">${money(n.amountMinor)} ${esc((F.FREQ_LABEL[F.currentVersion(F.byId(ws.obligations, n.obligationId)).schedule?.freq] || '').toLowerCase())}</span></a>${tag(n.kind)}<span class="a num amt">${money(n.monthlyMinor)}<span class="small muted">/mo</span></span>${n.dueThisMonth.length ? chip('due this month', 'warn') : '<span></span>'}</div>`).join('');
+  // Flexible spending: one amount per category, everything else is a bill
+  const flex = new Map(plan.flexible.map(f => [f.categoryId, f])), billsIn = {}; for (const b of plan.bills) billsIn[b.categoryId] = (billsIn[b.categoryId] || 0) + (b.plannedMinor ?? 0);
+  const cats = ws.categories.filter(c => c.kind === 'expense' && !c.archived).sort((a, b) => (flex.get(b.id)?.plannedMinor || 0) - (flex.get(a.id)?.plannedMinor || 0) || F.categoryLabel(ws, a.id).localeCompare(F.categoryLabel(ws, b.id)));
+  const spentAll = F.flexibleSpending(clone, {from: m + '-01', to: F.monthEnd(m + '-01')});
+  const flexRow = c => { const f = flex.get(c.id), spent = spentAll[c.id] || 0, amt = f?.plannedMinor, over = amt != null && spent > amt;
+    return `<div class="mp-flex ${amt ? 'has' : ''}"><div class="n"><strong>${esc(F.categoryLabel(ws, c.id))}</strong>${billsIn[c.id] ? `<span class="small muted">bills ${esc(short(billsIn[c.id]))} planned separately</span>` : ''}</div>
+      <div class="in">${isPast ? (amt ? money(amt) : '—') : moneyInput('budget-' + c.id, amt ?? '', `data-budget="${c.id}" aria-label="Flexible spending for ${esc(c.name)}" placeholder="none"`)}</div>
+      <div class="sp num"><span class="amt">${money(spent)}</span><span class="small muted">spent</span></div>
+      <div class="pr">${amt ? `<div class="btrack" aria-hidden="true"><div class="bfill ${over ? 'over' : spent >= amt * 0.9 ? 'near' : ''}" style="width:${Math.min(100, spent / amt * 100).toFixed(1)}%"></div></div><span class="small ${over ? 'overtext' : 'muted'}">${over ? esc(short(spent - amt)) + ' over' : esc(short(amt - spent)) + ' left'}</span>` : spent ? chip('no amount set', 'quiet') : ''}</div></div>`; };
+  const shownFlex = cats.filter(c => flex.has(c.id) || spentAll[c.id]), restFlex = cats.filter(c => !flex.has(c.id) && !spentAll[c.id]);
+  return `<div class="row between"><h1>Monthly plan</h1><div class="row"><button class="btn sm" data-act="month" data-id="${shift(-1)}" aria-label="Previous month">‹</button><strong style="min-width:9em;text-align:center">${esc(monthName(m, true))}</strong><button class="btn sm" data-act="month" data-id="${shift(1)}" aria-label="Next month">›</button>${m !== F.monthKey(today()) ? `<button class="btn sm" data-act="month" data-id="${F.monthKey(today())}">This month</button>` : ''}</div></div>
+  ${conv}
+  ${plan.recordsStart ? `<p class="notice small" style="margin-top:12px">FundIt's records start on ${esc(dateLabel(plan.recordsStart))}. Bills due earlier in ${esc(monthName(m, true))} aren't included, so this month leaves more than a full month would.</p>` : ''}
+  <section class="card mp-sum" style="margin-top:12px">
+    <div class="mp-eq"><div><div class="label">Income</div><div class="v amt">${money(t.incomeMinor)}</div></div><span class="op">−</span><div><div class="label">Bills</div><div class="v amt">${money(t.billsMinor)}</div></div><span class="op">−</span><div><div class="label">Non-monthly</div><div class="v amt">${money(t.nonMonthlyMinor)}</div></div><span class="op">−</span><div><div class="label">Flexible</div><div class="v amt">${money(t.flexibleMinor)}</div></div><span class="op">=</span><div class="res ${t.leftMinor < 0 ? 'neg' : ''}"><div class="label">${t.leftMinor < 0 ? 'Short' : 'Left this month'}</div><div class="v amt">${money(Math.abs(t.leftMinor))}</div></div></div>
+    ${bar}
+    <p class="small muted" style="margin:8px 0 0">So far: <span class="amt">${money(plan.income.receivedMinor)}</span> received · <span class="amt">${money(t.billsPaidMinor)}</span> of bills paid · <span class="amt">${money(t.flexibleSpentMinor)}</span> flexible spending${t.otherSpentMinor ? ` · <span class="amt">${money(t.otherSpentMinor)}</span> other spending` : ''}.${t.debtMinor || t.savingMinor ? ` Of the bills, <span class="amt">${money(t.debtMinor)}</span> pays down loans and cards and <span class="amt">${money(t.savingMinor)}</span> goes to savings: cash out, but not expenses.` : ''}</p>
+  </section>
+  <section class="card" style="margin-top:12px"><div class="section-title" style="margin-top:0"><h2>Income</h2><span class="num amt">${money(t.incomeMinor)}</span></div>
+    ${plan.income.items.length ? plan.income.items.sort((a, b) => a.date.localeCompare(b.date)).map(x => `<div class="mp-row"><span class="d">${esc(dateLabel(x.date).replace(/,? \d{4}$/, ''))}</span><span class="n">${esc(x.name)}</span><span class="a num amt">${money(x.expectedMinor ?? 0)}</span>${x.received ? chip('received', 'good') : '<span></span>'}</div>`).join('') : '<p class="muted small">No income expected this month. <a href="#accounts">Set up income</a>.</p>'}</section>
+  <section class="card" style="margin-top:12px"><div class="section-title" style="margin-top:0"><h2>Bills this month</h2><span class="row"><span class="num amt">${money(t.billsMinor)}</span><a class="btn sm" href="#bills">Manage bills</a></span></div>
+    ${billGroups || '<p class="muted small">No bills due this month.</p>'}
+    ${plan.cardsWaiting.length ? `<div class="mp-group"><div class="mp-ghead"><span>Card payments</span><span class="small muted">amount from the statement</span></div>${plan.cardsWaiting.map(c => `<div class="mp-row"><span class="d">—</span><span class="n">${esc(c.name)}</span><span class="a small muted">no statement yet</span><a class="btn sm" href="#debt">Add statement</a></div>`).join('')}</div>` : ''}</section>
+  <section class="card" style="margin-top:12px"><div class="section-title" style="margin-top:0"><h2>Non-monthly bills</h2><span class="num amt">${money(t.nonMonthlyMinor)}<span class="small muted">/mo</span></span></div>
+    <p class="small muted" style="margin:-4px 0 8px">Quarterly, yearly and other irregular bills, counted as what to set aside each month so they never land on one cutoff.</p>
+    ${nm || (plan.unscheduled.length ? '' : '<p class="muted small">None.</p>')}
+    ${plan.unscheduled.length ? `<div class="mp-group"><div class="mp-ghead"><span>When due not known</span><span class="small muted">not in the totals yet</span></div>${plan.unscheduled.map(u => `<div class="mp-row"><span class="d">—</span><a class="n" href="#bills/${u.obligationId}">${esc(u.name)}</a><span class="a num amt">${u.amountMinor == null ? '' : money(u.amountMinor)}</span><button class="btn sm" data-act="edit-bill" data-id="${u.obligationId}">Set schedule</button></div>`).join('')}</div>` : ''}</section>
+  <section class="card" style="margin-top:12px"><div class="section-title" style="margin-top:0"><h2>Flexible spending</h2><span class="num amt">${money(t.flexibleMinor)}</span></div>
+    <p class="small muted" style="margin:-4px 0 8px">For spending that isn't a bill: groceries you buy yourself, fuel, eating out, shopping. Set an amount per category; what you record with Add expense counts against it. Bill payments never do, they count against their bill. Set aside a little from every payday.${isPast ? '' : ' A change applies from this month on.'}</p>
+    ${shownFlex.map(flexRow).join('')}
+    ${!isPast && restFlex.length ? `<details class="mp-more"><summary>Other categories (${restFlex.length})</summary>${restFlex.map(flexRow).join('')}</details>` : ''}
+    ${isPast ? '' : `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="save-budgets" data-id="${m}">Save flexible amounts</button><span class="small muted">Leave empty for none.</span></div>`}</section>`;
 }
 // ---------- pay plans ----------
 function planView() {
@@ -989,7 +1023,7 @@ function settingsView() {
   </section>
   <section class="card stack" style="margin-top:14px"><h2>Backup and recovery</h2>
     <p class="small muted">FundIt saves on this device and, when KeepIt is connected, in your KeepIt folder on OneDrive with earlier versions kept. A backup file is an extra copy you control, locked with a passphrase.</p>
-    <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
+    <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="export-json">Export data (JSON)</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
   <section class="card stack" style="margin-top:14px"><h2>Start over</h2><p class="small muted">Empties FundIt — accounts, income, bills, budgets, plans, people and all entries — on this device and in your KeepIt copy. Your settings stay. The current data stays in Earlier versions on this device and in any backup you download.</p><div><button class="btn danger" data-act="start-over">Start over…</button></div></section>
   <section class="card stack" style="margin-top:14px"><h2>Remove from this device</h2><p class="small muted">Deletes FundIt’s copy on this device only. Your KeepIt copy and backups stay.</p><div><button class="btn danger" data-act="wipe">Remove FundIt from this device</button></div></section>`;
 }
@@ -1036,6 +1070,7 @@ document.addEventListener('click', async ev => {
       case 'add-person': sheet({title: 'Add a person', body: field('Name', '<input name="name" required>'), onSubmit: async f => { await act(d => F.addPerson(d, {name: val(f, 'name')}), 'Added.'); }}); break;
       case 'add-entry': quickAddSheet(b.dataset.kind === 'transfer' ? 'transfer' : b.dataset.kind); break;
       case 'quick-add': quickAddSheet(); break;
+      case 'flex-notice-ok': await act(d => { d.settings.flexibleNoticeSeen = true; }); break;
       case 'edit-entry': quickAddSheet(null, F.byId(ws.journals, id)); break;
       case 'more-sections': sheet({title: 'FundIt', submit: '', body: `<nav class="more-list">${SECTIONS.map(([id, label]) => `<a href="#${id}" onclick="this.closest('dialog').close()">${esc(label)}</a>`).join('')}</nav>`}); break;
       case 'import': importSheet(); break;
@@ -1129,7 +1164,7 @@ document.addEventListener('click', async ev => {
         if (changes.some(c => c.v == null || c.v < 0)) { toast('Check the budget amounts.'); break; }
         const diff = changes.filter(c => (cur0[c.categoryId] ?? 0) !== c.v);
         if (!diff.length) { toast('No changes.'); break; }
-        await act(d => { F.ensureOccurrences(d, F.addDays(today(), 400)); for (const c of diff) F.setCategoryBudget(d, {categoryId: c.categoryId, amountMinor: c.v, month: id}); F.ensureOccurrences(d, F.addDays(today(), 400)); }, `Budgets saved from ${monthName(id, true)}.`); break; }
+        await act(d => { F.ensureOccurrences(d, F.addDays(today(), 400)); for (const c of diff) F.setCategoryBudget(d, {categoryId: c.categoryId, amountMinor: c.v, month: id}); F.ensureOccurrences(d, F.addDays(today(), 400)); }, `Flexible amounts saved from ${monthName(id, true)}.`); break; }
       case 'period': sessionStorage.setItem('fundit.period', id); render(); break;
       case 'export-csv': { const rows = [['Date', 'Type', 'Description', 'Account', 'Category', 'Amount', 'Currency']];
         for (const j of ws.journals.filter(j => j.date >= b.dataset.from && j.date <= b.dataset.to).sort((x, y) => x.date.localeCompare(y.date))) for (const p of j.postings) if (p.l.startsWith('acct:')) rows.push([j.date, JOURNAL_LABEL[j.type] || j.type, j.memo, F.byId(ws.accounts, p.l.slice(5))?.name || '', j.categoryId ? F.byId(ws.categories, j.categoryId)?.name || '' : '', ((p.d - p.c) / 10 ** F.minorDigits(p.cur || j.currency)).toFixed(F.minorDigits(p.cur || j.currency)), p.cur || j.currency]);
@@ -1146,7 +1181,12 @@ document.addEventListener('click', async ev => {
       case 'save-settings': { const tz = $('#tz').value.trim(); try { new Intl.DateTimeFormat('en', {timeZone: tz}); } catch { toast('Unknown time zone.'); break; } await act(d => { d.settings.timeZone = tz; d.settings.calendar = $('#calendar').checked; }, 'Settings saved.'); break; }
       case 'backup': sheet({title: 'Download a locked backup', submit: 'Download', body: `<p class="muted">Choose a passphrase. Without it the backup cannot be opened, by you or anyone else.</p><div class="form">${field('Passphrase', '<input type="password" name="p1" autocomplete="new-password" minlength="8">')}${field('Again', '<input type="password" name="p2" autocomplete="new-password">')}</div>`,
         onSubmit: async f => { if (val(f, 'p1') !== val(f, 'p2')) throw Error('The passphrases do not match.'); download(`FundIt_backup_${today()}.fundit`, await encryptBackup(JSON.stringify(W()), val(f, 'p1'))); toast('Backup downloaded.'); }}); break;
-      case 'restore': pickFile('.fundit,application/json', async file => { const text = await file.text();
+      case 'export-json': sheet({title: 'Export data (JSON)', submit: 'Download', body: `<p>A plain, readable copy of everything in FundIt: accounts, bills, budgets, entries and plans. Useful to check figures or to share for troubleshooting.</p><p class="small overtext">It is not locked: anyone with the file can read all your figures and names. Keep it private, and use the locked backup for safekeeping.</p>`,
+        onSubmit: async () => { download(`FundIt_data_${today()}.json`, JSON.stringify(W(), null, 2)); toast('Data exported.'); }}); break;
+      case 'restore': pickFile('.fundit,.json,application/json', async file => { const text = await file.text();
+        let plainWs = null; try { const j = JSON.parse(text); if (j?.schema && !j.cipher && !j.ct) plainWs = j; } catch {}
+        if (plainWs) { sheet({title: 'Restore ' + file.name, submit: 'Restore', body: '<p class="muted">This exported data replaces FundIt on this device. Your current workspace is kept in “Earlier versions on this device”.</p>',
+          onSubmit: async () => { const next = F.validateWorkspace(plainWs); if (W()) next.revision = W().revision + 1; await store.replace(next, 'restore'); toast('Data restored.'); go('home'); }}); return; }
         sheet({title: 'Restore ' + file.name, submit: 'Restore', body: `<p class="muted">The backup replaces FundIt on this device. Your current workspace is kept in “Earlier versions on this device”.</p>${field('Passphrase', '<input type="password" name="p" autocomplete="current-password">')}`,
           onSubmit: async f => { const next = F.validateWorkspace(JSON.parse(await decryptBackup(text, val(f, 'p')))); if (W()) next.revision = W().revision + 1; await store.replace(next, 'restore'); toast('Backup restored.'); go('home'); }}); }); break;
       case 'history': { const list = await store.history(); sheet({title: 'Earlier versions on this device', submit: '', body: `<p class="small muted">The last 30 saves on this device. Restoring one makes it the newest version; nothing is deleted.</p><div class="list">${list.map((h, i) => `<div class="item"><div class="main">${esc(new Date(h.at).toLocaleString())}<div class="sub">${esc(h.reason)} · version ${h.revision}</div></div><button class="btn sm" data-act="restore-history" data-id="${i}">Restore</button></div>`).join('')}</div>`}); restoreHistory.list = list; break; }

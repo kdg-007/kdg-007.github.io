@@ -103,18 +103,19 @@ async function check(browser,name){
   await fill('closingMinor','1000');await fill('minimumMinor','500');await save();await app.getByText('₱500.00').first().waitFor();
   await shot('debt');
   assert.match(await main(),/Minimum due\s*₱500\.00/);
-  // Budgets: spending in a budgeted category counts against it automatically
-  await app.locator('#nav a[href="#budgets"]').click();await app.getByRole('heading',{name:'Budgets'}).waitFor();
-  await app.locator('[data-budget="cat-food"]').fill('6000');await app.getByRole('button',{name:'Save budgets'}).click();
-  const foodRow=app.locator('tbody tr',{hasText:'Food'}).first();
-  await foodRow.getByText('₱5,000.00').waitFor();assert.match(await foodRow.textContent(),/₱1,000\.00/);
+  // Monthly plan: a flexible amount for Food; spending you record counts against it automatically
+  await app.locator('#nav a[href="#budgets"]').click();await app.getByRole('heading',{name:'Monthly plan'}).waitFor();
+  await app.locator('details.mp-more').evaluate(d=>{d.open=true;}).catch(()=>{});
+  await app.locator('[data-budget="cat-food"]').fill('6000');await app.getByRole('button',{name:'Save flexible amounts'}).click();
+  const foodRow=app.locator('.mp-flex',{has:app.locator('[data-budget="cat-food"]')});
+  await foodRow.getByText('₱5K left').waitFor();assert.match(await foodRow.textContent(),/₱1,000\.00/);
   await app.locator('#nav a[href="#home"]').click();await quick('5500','Groceries','Payroll','Food');
-  await app.locator('#nav a[href="#budgets"]').click();await app.locator('tbody tr',{hasText:'Food'}).first().getByText('▲ over').waitFor();
-  assert.match(await main(),/Over budget\s*₱500\.00/);
+  await app.locator('#nav a[href="#budgets"]').click();await app.locator('.mp-flex',{has:app.locator('[data-budget="cat-food"]')}).getByText('₱500 over').waitFor();
+  assert.match(await main(),/Income[\s\S]*Bills[\s\S]*Non-monthly[\s\S]*Flexible[\s\S]*(Left this month|Short)/);
   // Bills list leaves budgets to the Budgets screen
   await app.locator('#nav a[href="#bills"]').click();assert.doesNotMatch(await main(),/Food budget/);
   // Dashboard: net worth, budget bars, charts with hover values and a table view
-  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budgets',exact:true}).waitFor();
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Flexible spending',exact:true}).waitFor();
   assert.match(await main(),/Net worth\s*₱/);assert.match(await main(),/Food\s*₱500 over/);
   for(const l of ['Where a month of pay goes','What each coming payday covers','Projected cash, next 60 days'])assert.ok(await app.locator(`svg[aria-label="${l}"]`).count(),l);
   await app.locator('svg[aria-label="What each coming payday covers"] .hit').first().hover();await app.locator('.tip',{hasText:/pay ₱[\d,]+\.\d\d · to cover/}).waitFor();
@@ -145,7 +146,7 @@ async function check(browser,name){
   await app.getByRole('heading',{name:'Documents and key terms'}).scrollIntoViewIfNeeded();await shot('docs');
   const cal=await fr().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')).items);
   assert.ok(cal.some(i=>i.title==='Insurance renewal: Condo'),'key dates go to the LiveIt calendar');
-  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Budgets',exact:true}).waitFor();
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Flexible spending',exact:true}).waitFor();
   assert.match(await main(),/property and vehicles ₱5,200,000\b/);
   await shot('dashboard');
   // Accounts stay editable: details any time, a corrected starting balance keeps later entries
