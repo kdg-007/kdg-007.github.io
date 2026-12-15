@@ -54,7 +54,7 @@ try {
         assert.ok(Math.abs(ratio - 210 / 148) < .02, 'A5 page');
         assert.match(await page.locator('.nb-no').first().textContent(), /Page 1 of 1/);
         // Every control is a labelled touch-size button
-        for (const label of ['Pen', 'Highlighter', 'Eraser', 'Straight line', 'Undo', 'Redo', 'Add page', 'Pages', 'Paper style', 'Draw with finger']) {
+        for (const label of ['Pen', 'Fountain pen', 'Highlighter', 'Eraser', 'Straight line', 'Undo', 'Redo', 'Add page', 'Pages', 'Paper style', 'Draw with finger']) {
           const b = page.getByRole('button', {name: label, exact: true}); const box = await b.boundingBox();
           assert.ok(box && box.width >= 36 && box.height >= 36, label + ' is a touch target');
         }
@@ -113,6 +113,32 @@ try {
         await page.getByRole('button', {name: 'Move page 2 earlier'}).click();
         assert.deepEqual(await page.evaluate(() => window.editor.pages().map(p => p.style.template)), ['meeting', 'ruled']);
         await page.mouse.click(5, 5);
+        // Apple Pencil: hover shows the nib; pressure and tilt shape the pen; the fountain nib follows the barrel roll
+        const pencil = await page.evaluate(async () => {
+          const wrap = document.querySelectorAll('.nb-page')[0], r = wrap.getBoundingClientRect();
+          const fire = (type, x, y, extra = {}) => wrap.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 77, pointerType: 'pen', clientX: r.left + r.width * x, clientY: r.top + r.height * y, ...extra}));
+          fire('pointermove', .5, .8, {buttons: 0});
+          const dot = document.querySelector('.nb-hover'), hover = {shown: !dot.hidden, width: parseFloat(dot.style.width)};
+          const draw = (pts, extra) => { fire('pointerdown', ...pts[0], {buttons: 1, ...extra}); for (const p of pts.slice(1)) fire('pointermove', ...p, {buttons: 1, ...extra}); fire('pointerup', ...pts.at(-1), {buttons: 0, ...extra}); };
+          const widths = () => { const s = window.editor.pages()[0].strokes.at(-1); return s.points.filter((_, i) => i % 3 === 2); };
+          draw([[.2, .85], [.3, .85], [.4, .85]], {pressure: .2}); const light = Math.max(...widths());
+          draw([[.2, .88], [.3, .88], [.4, .88]], {pressure: .9}); const heavy = Math.max(...widths());
+          document.querySelector('[aria-label="Fountain pen"]').click();
+          // Nib rolled to 180° (flat, like 0°): a horizontal stroke runs along the nib (thin), a vertical one across it (wide)
+          draw([[.2, .9], [.3, .9], [.4, .9]], {pressure: .5, twist: 180}); const along = Math.max(...widths().slice(1));
+          draw([[.5, .6], [.5, .65], [.5, .7]], {pressure: .5, twist: 180}); const across = Math.max(...widths().slice(1));
+          const tool = window.editor.pages()[0].strokes.at(-1).tool;
+          return {hover, light, heavy, along, across, tool};
+        });
+        assert.ok(pencil.hover.shown && pencil.hover.width >= 4, 'hover shows where the nib will land');
+        assert.ok(pencil.heavy > pencil.light * 1.5, 'pressure makes the line heavier');
+        assert.equal(pencil.tool, 'fountain'); assert.ok(pencil.across > pencil.along * 2, 'the broad nib is wide across, thin along');
+        // Tapping the tool in use goes back to the previous tool (one-tap pen/eraser switch)
+        await page.getByRole('button', {name: 'Fountain pen', exact: true}).click();
+        assert.equal(await page.getByRole('button', {name: 'Pen', exact: true}).getAttribute('aria-pressed'), 'true');
+        await page.getByRole('button', {name: 'Eraser', exact: true}).click();
+        await page.getByRole('button', {name: 'Eraser', exact: true}).click();
+        assert.equal(await page.getByRole('button', {name: 'Pen', exact: true}).getAttribute('aria-pressed'), 'true', 'eraser ⇄ pen in one tap');
         // Escape closes only the pop-up (the note editor checks closePanels() before closing the note)
         await page.getByRole('button', {name: 'Paper style', exact: true}).click();
         assert.equal(await page.evaluate(() => window.editor.closePanels()), true);

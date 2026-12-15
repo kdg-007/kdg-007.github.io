@@ -56,7 +56,7 @@ export async function packNotebookPage(png, page) {
 }
 export function validPage(p) {
   return !!p && p.version === 1 && p.kind === 'keepit-notebook-page' && Array.isArray(p.mm) && p.mm.length === 2 && p.mm.every(v => Number.isFinite(v) && v >= 20 && v <= 600)
-    && Array.isArray(p.strokes) && p.strokes.length <= 20000 && p.strokes.every(s => ['pen', 'highlighter', 'line'].includes(s.tool) && isColor(s.color) && Number.isFinite(s.opacity)
+    && Array.isArray(p.strokes) && p.strokes.length <= 20000 && p.strokes.every(s => ['pen', 'fountain', 'highlighter', 'line'].includes(s.tool) && isColor(s.color) && Number.isFinite(s.opacity)
       && Array.isArray(s.points) && s.points.length >= 3 && s.points.length % 3 === 0 && s.points.every(Number.isFinite));
 }
 export async function readNotebookPage(png) {
@@ -267,6 +267,9 @@ const STYLE = `
 .nb-page{position:relative;background:#fff;box-shadow:0 1px 3px #0003,0 6px 18px #00000014;flex:none;touch-action:pan-x pan-y pinch-zoom;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .nb.nb-finger .nb-page{touch-action:none}
 .nb-page canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.nb-hover{position:fixed;z-index:25;pointer-events:none;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #fff9,0 0 0 2px #0004;opacity:.85}
+.nb-hover[hidden]{display:none}
+.nb-hover.nb-erase{background:none!important;border:1.5px solid #173449}
 .nb-page.nb-current{outline:2px solid #0d747566;outline-offset:3px}
 .nb-no{font:12px/1.2 -apple-system,system-ui,sans-serif;color:#5d7380;margin:2px 0 10px}
 .nb-tools{display:flex;align-items:center;gap:6px;width:100%;overflow-x:auto;scrollbar-width:thin;padding:2px 0}
@@ -301,7 +304,7 @@ function button(label, onClick, {text = label, cls = '', pressed} = {}) {
 }
 const PENS = ['#1b2a38', '#1f5fbf', '#c0392b', '#1e8449', '#8e44ad'];
 const HIGHLIGHTS = ['#ffe14d', '#9be37a', '#ff9ad5', '#8fd3ff'];
-const SIZES_MM = {pen: [.3, .5, .9], highlighter: [3, 5, 8], line: [.3, .5, .9], eraser: [1.5, 3, 6]};
+const SIZES_MM = {pen: [.3, .5, .9], fountain: [.6, 1, 1.6], highlighter: [3, 5, 8], line: [.3, .5, .9], eraser: [1.5, 3, 6]};
 const FINGER_KEY = 'keepit-notebook-finger';
 
 export function mountNotebook({element, toolbar, document: doc, assets = [], onChange, onError = () => {}}) {
@@ -313,18 +316,21 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const entries = []; // {page, asset, dirty, view}
   const styles = loadStyles();
   let tool = 'pen', sizeIndex = 1, editable = true, destroyed = false, current = 0, fit = 'width';
-  const colorFor = {pen: PENS[0], line: PENS[0], highlighter: HIGHLIGHTS[0]};
+  const colorFor = {pen: PENS[0], fountain: PENS[0], line: PENS[0], highlighter: HIGHLIGHTS[0]};
+  let previousTool = 'eraser';
   let finger = (() => { try { const v = localStorage.getItem(FINGER_KEY); return v == null ? matchMedia('(max-width: 700px)').matches : v === '1'; } catch { return false; } })();
   let penSeen = false, inking = null; // inking: {cancel} while a stroke is being drawn anywhere in the notebook
   const MAX_STROKES = 20000;
   const history = [], redo = [];
 
   // ---- toolbar
+  const hoverDot = el('div', null, 'nb-hover'); hoverDot.hidden = true; root.append(hoverDot);
   const tools = el('div', null, 'nb-tools'); tools.setAttribute('role', 'group'); tools.setAttribute('aria-label', 'Writing tools');
   const toolButtons = {};
   const toolGroup = el('div', null, 'nb-group');
-  for (const [id, label] of [['pen', 'Pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'], ['line', 'Straight line']]) {
-    toolButtons[id] = button(label, () => setTool(id), {text: {pen: '✎ Pen', highlighter: '▍ Highlight', eraser: '⌫ Erase', line: '╱ Line'}[id], pressed: id === tool});
+  for (const [id, label] of [['pen', 'Pen'], ['fountain', 'Fountain pen'], ['highlighter', 'Highlighter'], ['eraser', 'Eraser'], ['line', 'Straight line']]) {
+    // Tapping the tool already in use goes back to the previous one: a one-tap pen ⇄ eraser switch.
+    toolButtons[id] = button(label, () => setTool(id === tool && previousTool !== id ? previousTool : id), {text: {pen: '✎ Pen', fountain: '✒ Fountain', highlighter: '▍ Highlight', eraser: '⌫ Erase', line: '╱ Line'}[id], pressed: id === tool});
     toolGroup.append(toolButtons[id]);
   }
   const colorGroup = el('div', null, 'nb-group'), sizeGroup = el('div', null, 'nb-group');
@@ -341,6 +347,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   tools.append(toolGroup, colorGroup, sizeGroup, histGroup, pageGroup, viewGroup);
   toolbar.replaceChildren(tools);
   function setTool(id) {
+    if (id !== tool) previousTool = tool;
     tool = id; for (const [k, b] of Object.entries(toolButtons)) b.setAttribute('aria-pressed', String(k === id));
     renderColors(); renderSizes();
   }
@@ -350,12 +357,12 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     colorGroup.hidden = false;
     const list = tool === 'highlighter' ? HIGHLIGHTS : PENS;
     for (const c of list) {
-      const b = button('Colour ' + c, () => { colorFor[tool] = c; if (tool !== 'highlighter') colorFor.pen = colorFor.line = c; renderColors(); }, {text: '', cls: 'nb-swatch', pressed: colorFor[tool] === c});
+      const b = button('Colour ' + c, () => { colorFor[tool] = c; if (tool !== 'highlighter') colorFor.pen = colorFor.fountain = colorFor.line = c; renderColors(); }, {text: '', cls: 'nb-swatch', pressed: colorFor[tool] === c});
       const dot = el('i'); dot.style.setProperty('--c', c); b.append(dot); colorGroup.append(b);
     }
     const pick = el('input'); pick.type = 'color'; pick.value = colorFor[tool]; pick.setAttribute('aria-label', 'Other colour'); pick.title = 'Other colour';
     pick.style.cssText = 'width:36px;height:36px;padding:2px;border:0;background:none';
-    pick.addEventListener('change', () => { colorFor[tool] = pick.value; if (tool !== 'highlighter') colorFor.pen = colorFor.line = pick.value; renderColors(); });
+    pick.addEventListener('change', () => { colorFor[tool] = pick.value; if (tool !== 'highlighter') colorFor.pen = colorFor.fountain = colorFor.line = pick.value; renderColors(); });
     colorGroup.append(pick);
   }
   function renderSizes() {
@@ -394,7 +401,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     pageCount.textContent = `${Math.min(current + 1, entries.length)} / ${entries.length}`;
   }
   function rebuild() {
-    root.replaceChildren(...entries.flatMap(e => [e.view.wrap, e.view.no]));
+    root.replaceChildren(...entries.flatMap(e => [e.view.wrap, e.view.no]), hoverDot);
     numberPages(); layout();
   }
   const dpr = () => Math.min(2, devicePixelRatio || 1);
@@ -453,12 +460,33 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     // Apple Pencil never scrolls; a palm anywhere in the notebook does not scroll while a stroke is being drawn.
     wrap.addEventListener('touchstart', ev => { if ([...ev.changedTouches].some(t => t.touchType === 'stylus') || inking || finger && ev.touches.length < 2) ev.preventDefault(); }, {passive: false});
     const toMm = ev => { const r = wrap.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * entry.page.mm[0], (ev.clientY - r.top) / r.height * entry.page.mm[1]]; };
-    const width = ev => {
+    // Pressure always shapes the pen. Apple Pencil tilt widens the line a little when the pencil is laid low, as a real
+    // nib does. The fountain pen has a broad nib: the line is wide across the nib and thin along it. The nib turns with
+    // the barrel (Apple Pencil Pro roll, reported as "twist" where Safari supports it), otherwise with the pencil's tilt
+    // direction, otherwise it stays at a 45° calligraphy angle.
+    const width = (ev, from) => {
       const base = SIZES_MM[tool][sizeIndex];
-      if (tool !== 'pen') return base;
-      const p = ev.pointerType === 'pen' ? (ev.pressure || .5) : .5;
-      return Math.round(base * (.55 + .9 * p) * 100) / 100;
+      if (tool !== 'pen' && tool !== 'fountain') return base;
+      const pen = ev.pointerType === 'pen', p = pen ? (ev.pressure || .5) : .5;
+      const tilt = pen ? Math.min(1, Math.hypot(ev.tiltX || 0, ev.tiltY || 0) / 60) : 0;
+      let w = base * (.55 + .9 * p) * (1 + .35 * tilt * tilt);
+      if (tool === 'fountain') {
+        const nib = pen && ev.twist ? ev.twist * Math.PI / 180 : pen && (ev.tiltX || ev.tiltY) ? Math.atan2(ev.tiltY, ev.tiltX) + Math.PI / 2 : Math.PI / 4;
+        const [x, y] = toMm(ev), dir = from ? Math.atan2(y - from[1], x - from[0]) : nib + Math.PI / 2;
+        w *= .25 + .75 * Math.abs(Math.sin(dir - nib));
+      }
+      return Math.round(Math.max(.08, w) * 100) / 100;
     };
+    // Hover: a dot the size and colour of the nib shows where the pencil will land (Apple Pencil hover, or a mouse).
+    const hover = ev => {
+      if (ev.buttons || pointer != null || !editable || entry.locked || (ev.pointerType !== 'pen' && ev.pointerType !== 'mouse')) { hoverDot.hidden = true; return; }
+      const mm = tool === 'eraser' ? SIZES_MM.eraser[sizeIndex] : tool === 'pen' || tool === 'fountain' ? SIZES_MM[tool][sizeIndex] : SIZES_MM[tool][sizeIndex];
+      const px = Math.max(4, mm * wrap.clientWidth / entry.page.mm[0]);
+      hoverDot.hidden = false; hoverDot.classList.toggle('nb-erase', tool === 'eraser');
+      Object.assign(hoverDot.style, {left: ev.clientX + 'px', top: ev.clientY + 'px', width: px + 'px', height: px + 'px', background: tool === 'eraser' ? 'none' : colorFor[tool], opacity: tool === 'highlighter' ? '.5' : '.85'});
+    };
+    wrap.addEventListener('pointermove', hover);
+    wrap.addEventListener('pointerleave', () => { hoverDot.hidden = true; });
     const overlay = () => {
       if (live) return live;
       live = el('canvas'); live.width = entry.view.canvas.width; live.height = entry.view.canvas.height; wrap.append(live);
@@ -489,28 +517,28 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (inking) { if (ev.pointerType === 'pen' && inking.touch) inking.cancel(); else return; } // the Pencil takes over from a palm
       if (entry.locked) { onError(Error('This page was saved without its ink, so it can only be viewed. Add a page to keep writing.')); return; }
       if (entry.page.strokes.length >= MAX_STROKES && tool !== 'eraser') { onError(Error('This page is full. Add a page to keep writing.')); return; }
-      ev.preventDefault(); pointer = ev.pointerId; wrap.setPointerCapture?.(ev.pointerId);
+      ev.preventDefault(); pointer = ev.pointerId; hoverDot.hidden = true; try { wrap.setPointerCapture?.(ev.pointerId); } catch {}
       inking = {cancel, touch: ev.pointerType === 'touch'};
       if (entries.indexOf(entry) !== current) { current = entries.indexOf(entry); numberPages(); }
       const [x, y] = toMm(ev);
       if (tool === 'eraser') { active = {erase: true, removed: []}; erase(x, y); return; }
-      active = {tool: tool === 'line' ? 'line' : tool, color: colorFor[tool], opacity: tool === 'highlighter' ? .35 : 1, points: [x, y, width(ev)]};
+      active = {tool, color: colorFor[tool], opacity: tool === 'highlighter' ? .35 : 1, points: [x, y, width(ev)]};
       last = [x, y];
-      if (tool === 'pen') drawStroke(pageContext(entry), active); else drawOverlay();
+      if (tool === 'pen' || tool === 'fountain') drawStroke(pageContext(entry), active); else drawOverlay();
     });
     wrap.addEventListener('pointermove', ev => {
       if (ev.pointerId !== pointer || !active) return;
       ev.preventDefault();
-      const events = ev.getCoalescedEvents?.() || [ev];
+      const merged = ev.getCoalescedEvents?.(), events = merged?.length ? merged : [ev];
       if (active.erase) { for (const e of events) erase(...toMm(e)); return; }
       if (active.tool === 'line') { const [x, y] = toMm(ev); active.points = [...active.points.slice(0, 3), x, y, active.points[2]]; drawOverlay(); return; }
       const before = active.points.length / 3;
       for (const e of events) {
         const [x, y] = toMm(e);
         if (Math.hypot(x - last[0], y - last[1]) < .15) continue;
-        active.points.push(Math.round(x * 100) / 100, Math.round(y * 100) / 100, width(e)); last = [x, y];
+        active.points.push(Math.round(x * 100) / 100, Math.round(y * 100) / 100, width(e, last)); last = [x, y];
       }
-      if (active.tool === 'pen') drawStroke(pageContext(entry), active, Math.max(1, before - 1)); else drawOverlay();
+      if (active.tool === 'pen' || active.tool === 'fountain') drawStroke(pageContext(entry), active, Math.max(1, before - 1)); else drawOverlay();
     });
     const end = ev => {
       if (ev.pointerId !== pointer) return;
@@ -520,7 +548,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (done.erase) { if (done.removed.length) commit({type: 'erase', entry, removed: done.removed}); return; }
       if (done.points.length < 6) done.points.push(done.points[0] + .01, done.points[1], done.points[2]); // a dot
       entry.page.strokes.push(done);
-      if (done.tool !== 'pen') drawStroke(pageContext(entry), done);
+      if (done.tool !== 'pen' && done.tool !== 'fountain') drawStroke(pageContext(entry), done);
       commit({type: 'add', entry, stroke: done});
     };
     wrap.addEventListener('pointerup', end); wrap.addEventListener('pointercancel', end);
@@ -602,7 +630,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const h = el('h3', title); pop.append(h);
     (element.closest('dialog') || document.body).append(pop);
     const r = anchor.getBoundingClientRect();
-    requestAnimationFrame(() => { const w = pop.offsetWidth; pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px'; pop.style.top = (r.bottom + 6) + 'px'; });
+    const panel = pop; requestAnimationFrame(() => { if (!panel.isConnected) return; const w = panel.offsetWidth; panel.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px'; panel.style.top = Math.min(r.bottom + 6, Math.max(8, innerHeight - panel.offsetHeight - 8)) + 'px'; });
     setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
     return pop;
   }

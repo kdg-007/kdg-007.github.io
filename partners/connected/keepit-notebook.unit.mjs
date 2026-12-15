@@ -26,6 +26,7 @@ test('damaged or foreign pages are refused', async () => {
   assert.equal(await nb.readNotebookPage(new Blob([bytes])), null, 'checksum failure');
   assert.equal(nb.validPage({...nb.pageRecord(page), strokes: [{tool: 'spray', color: '#000000', opacity: 1, points: [1, 2, 3]}]}), false);
   assert.equal(nb.validPage({...nb.pageRecord(page), mm: [1, 1]}), false);
+  assert.equal(nb.validPage({...nb.pageRecord(page), strokes: [{tool: 'fountain', color: '#000000', opacity: 1, points: [1, 2, .3, 2, 3, .9]}]}), true, 'fountain-pen strokes are kept');
 });
 test('styles are cleaned and A5 ruled is the starting style', () => {
   assert.deepEqual(nb.newPage().mm, [148, 210]); assert.equal(nb.newPage().style.template, 'ruled');
