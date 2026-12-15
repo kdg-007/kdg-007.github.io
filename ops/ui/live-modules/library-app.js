@@ -1585,7 +1585,7 @@ function j(e) {
   return e.name === "AbortError" ? "Operation cancelled. Existing library files were retained." : Be && ["NotAllowedError", "SecurityError"].includes(e.name) ? "Folder permission is unavailable. Reconnect the folder or choose another one. Files are not saved into browser storage as a fallback." : /quota/i.test(`${e.name} ${e.message}`) ? "Device storage is full. Existing items were retained. Export a backup before making space." : e.name === "OpenFailedError" || e.name === "SecurityError" ? "Browser storage is unavailable. Open in a normal browser tab and allow site storage." : e.message || "The operation stopped. Your existing library is retained.";
 }
 function sn(e) {
-  for (let t of ["add-files", "add-upload", "scan-document", "scan-toolbar", "sketch-note", "write-note", "note-drafts", "take-photo", "empty-add", "capture-close"]) a(t).disabled = !e;
+  for (let t of ["add-files", "add-upload", "scan-document", "scan-toolbar", "sketch-note", "write-note", "write-hand", "note-drafts", "take-photo", "empty-add", "capture-close"]) a(t).disabled = !e;
   a("capture-form").querySelectorAll("button").forEach((t) => t.disabled = !e);
 }
 async function ci() {
@@ -2033,6 +2033,10 @@ a("sketch-note").onclick = async () => {
 };
 a("write-note").onclick = () => {
   a("add-menu").hidden = true, ce().then((e) => e.newNote()).catch((e) => E(j(e), true));
+};
+// KI-077: a handwritten notebook note, straight from the Add menu.
+a("write-hand").onclick = () => {
+  a("add-menu").hidden = true, ce().then((e) => e.newNote({ handwritten: true })).catch((e) => E(j(e), true));
 };
 a("note-drafts").onclick = () => {
   a("add-menu").hidden = true, ce().then((e) => e.menu()).catch((e) => E(j(e), true));
