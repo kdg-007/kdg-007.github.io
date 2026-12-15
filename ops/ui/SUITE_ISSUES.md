@@ -374,3 +374,21 @@ The owner found two plans for one month (Pay plans by cutoff, Monthly plan by ca
   - Home's "This pay" and "Left this month" come from the Plan, so both pages show the same figures.
   - Wording follows the planning mode ("next month" when planning by calendar month); a bill moved past its due date says "paid late"; leftover "budgets" wording replaced; buttons say whom or which pay they are for; plan names wrap to two lines on phones.
   - New engine tests for each of these.
+
+## 2026-12-15 · LiveIt: handwritten notebook notes; status-bar blur over the note bar (KI-077)
+
+The owner asked for a handwritten mode for meetings: a traditional notebook (write only on pages), individual A5 pages by default, notebook and planner page styles including his own named styles, and several pages per note, with quick switching between writing and drawing.
+- **Write by hand** in the add menu starts a notebook note: one blank page in the last paper style used (A5 ruled at first), a title filled in with the date, and no keyboard. A note whose body is only notebook pages always opens in the notebook; typed notes are unchanged.
+- **Writing:** pen (pressure-sensitive), highlighter, eraser (removes whole strokes) and straight line, five ink colours plus any colour, three sizes, undo and redo (also ⌘Z / ⇧⌘Z). Apple Pencil writes; fingers scroll, unless "Finger" drawing is turned on (on by default on phones). A resting palm does not scroll while the Pencil writes.
+- **Pages:** add a page (in the current page's style), a page overview to go to, reorder or delete pages, page numbers, and "Whole page" to see a full page at once. Only pages near the screen keep pixels, so long notebooks stay light.
+- **Paper:** blank, ruled, ruled with margin, grid, dots, Cornell notes, to-do list, meeting notes (attendees, notes, actions with owner and due), daily planner (hours 07:00–20:00, priorities, to do, notes), weekly planner and monthly calendar. Dated pages print the date chosen; the week starts on the device's locale's first day. Sizes A5, A4, A6, B5, Letter.
+- **Named styles:** line spacing, margin line, space at top, columns, date line, colours and paper tint, saved by name on the device and reusable; each page keeps its full style, so notebooks look the same on every device.
+- **Storage:** each page is a PNG figure in the note (alt "KeepIt notebook page.png"), so it shows in the reader, exports and older versions of the app. The page's paper and strokes (millimetres, 0.01 mm) travel inside the PNG in a private chunk ("kiNb") with a checksum, so pages stay editable. Saving, drafts, sync and history use the existing note path unchanged.
+- **Status bar:** iPadOS 26 and later blur the strip under the status bar unless a solid bar is attached to the top; the note's top bar is now that attached bar. Needs checking on a device (the test browsers do not draw the system blur).
+- Tests: notebook unit test (page format, refusal of damaged data, style bounds); notebook browser test at iPad and iPhone sizes (writing, erasing, undo, pages, planner page, named style, reorder, exact round trip); handwritten note end to end in the note editor (menu, no keyboard, autosave on close, reopen, typed notes unchanged).
+- Fresh-eyes review fixes, same day:
+  - A page is marked saved only once its picture matches its ink; if making the picture fails (iPad low on memory) the last good picture is kept and the page is saved next time. Saves run one after another, and reading the pages also updates the device draft.
+  - A page without a readable ink record is kept exactly as saved (view only, its own proportions), never redrawn or replaced; pages are capped at 20,000 strokes.
+  - Palm rejection: while a stroke is drawn, no touch anywhere in the notebook scrolls; after a Pencil has been used, fingers never ink, and the Pencil takes over from a palm's stroke. With finger drawing on, two fingers scroll.
+  - Escape closes an open panel, not the note. Erase-then-undo restores strokes in their original order. New pages carry today's date. Week ranges across a year end show both years. Pages also save when the app is put away (pagehide).
+  - Status-bar rule now pads the note bar below the status bar and leaves full-screen mode alone.
