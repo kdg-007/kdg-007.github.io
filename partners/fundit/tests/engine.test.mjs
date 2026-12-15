@@ -764,3 +764,31 @@ test('payday loads: each payday covers the bills up to the next one, by group, n
   assert.equal(loads[1].want, P(1000));
   const mo = F.monthlyOverview(ws); assert.equal(mo.mains[food.id], P(20000));
 });
+
+test('a loan ends: by date or payments left; later due dates go, paid ones stay', () => {
+  const {ws, bank} = setup(100000);
+  const ob = F.addObligation(ws, {name: 'Car loan', amountMinor: P(15000), schedule: monthly('2027-01-05')});
+  F.ensureOccurrences(ws, '2027-12-31');
+  const jan = ws.occurrences.find(o => o.obligationId === ob.id && o.dueDate === '2027-01-05');
+  F.payOccurrence(ws, jan.id, {date: '2027-01-05', accountId: bank.id, amountMinor: P(15000)});
+  assert.equal(F.endAfterPayments(ws, ob, 3, '2027-01-06'), '2027-04-05', 'Feb, Mar, Apr');
+  F.setObligationEnd(ws, ob.id, '2027-04-05');
+  assert.deepEqual(ws.occurrences.filter(o => o.obligationId === ob.id).map(o => o.dueDate).sort(), ['2027-01-05', '2027-02-05', '2027-03-05', '2027-04-05']);
+  assert.equal(F.paymentsLeft(ws, ob, '2027-01-06'), 3);
+  F.ensureOccurrences(ws, '2028-06-30');
+  assert.equal(ws.occurrences.filter(o => o.obligationId === ob.id && o.dueDate > '2027-04-05').length, 0, 'none made after the end');
+  F.setObligationEnd(ws, ob.id, null); F.ensureOccurrences(ws, '2027-08-31');
+  assert.ok(ws.occurrences.some(o => o.obligationId === ob.id && o.dueDate === '2027-08-05'), 'clearing the end brings the schedule back');
+  assert.equal(F.nextOpenDue(ws, ob.id, '2027-01-01'), '2027-02-05', 'the paid January one is not "next"');
+});
+
+test('an account whose balance was never given is left out of net worth until it is set', () => {
+  const {ws, bank} = setup(1000);
+  const card = F.addAccount(ws, {name: 'Visa', type: 'credit', openingMinor: 0, openingDate: '2027-01-01'}); card.balanceUnknown = true;
+  F.recordExpense(ws, {date: '2027-01-03', accountId: card.id, amountMinor: P(500), categoryId: 'cat-food'});
+  let nw = F.netWorth(ws, {asOf: '2027-01-10'});
+  assert.deepEqual(nw.incomplete, ['Visa']); assert.equal(nw.oweMinor, 0);
+  F.updateAccount(ws, card.id, {openingMinor: P(20000), openingDate: '2027-01-01'});
+  nw = F.netWorth(ws, {asOf: '2027-01-10'});
+  assert.equal(card.balanceUnknown, undefined); assert.equal(nw.oweMinor, P(20500));
+});

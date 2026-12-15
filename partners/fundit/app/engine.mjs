@@ -60,12 +60,13 @@ function adjust(date, rule, holidays = []) {
 // ---------- recurrence ----------
 // schedule: {freq:'once'|'weekly'|'fortnightly'|'monthly'|'quarterly'|'annual'|'days'|'months', interval, anchor, day, adjust}
 // freq null/undefined = unknown: never invented, always shown as unresolved.
-export const FREQ_LABEL = {semimonthly: 'Twice a month', once: 'Once', weekly: 'Weekly', fortnightly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Yearly', days: 'Every few days', months: 'Every few months', budget: 'Monthly budget'};
+export const FREQ_LABEL = {dates: 'On set dates', semimonthly: 'Twice a month', once: 'Once', weekly: 'Weekly', fortnightly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Yearly', days: 'Every few days', months: 'Every few months', budget: 'Monthly budget'};
 export function scheduleDates(schedule, from, to, holidays = []) {
   if (!schedule?.freq || !schedule.anchor) return [];
   const out = [], {freq, anchor} = schedule, n = Math.max(1, schedule.interval || 1);
   const push = nominal => { if (nominal >= from && nominal <= to) out.push({nominal, due: adjust(nominal, schedule.adjust, holidays)}); };
   if (freq === 'once') { push(anchor); return out; }
+  if (freq === 'dates') { for (const d of [...new Set(schedule.dates || [])].sort()) push(d); return out; } // a list of set dates, e.g. tuition instalments
   if (freq === 'semimonthly') { // twice a month on two fixed days, e.g. the 15th and the last day
     const days = (schedule.days?.length === 2 ? schedule.days : [15, 'last']);
     const all = days.flatMap(day => {
@@ -219,6 +220,7 @@ export function updateAccount(ws, id, changes) {
   req(!/\d{12,}/.test(masked.replace(/\D/g, '').length > 4 ? masked : ''), 'Only keep the last four digits of an account or card number.');
   if (next.creditLimitMinor != null) req(isInt(next.creditLimitMinor) && next.creditLimitMinor >= 0, 'Enter a valid credit limit.');
   const old = openingOf(ws, id), openingMinor = changes.openingMinor ?? old.amountMinor, openingDate = changes.openingDate || old.date;
+  if (changes.openingMinor !== undefined) delete a.balanceUnknown;
   req(isInt(openingMinor) && openingMinor >= 0, 'Enter a valid starting balance.'); D(openingDate);
   Object.assign(a, {
     name: next.name.trim(), type: next.type, currency: next.currency,
@@ -445,6 +447,32 @@ export function updateObligationDetails(ws, id, changes) {
   for (const k of ['fundingAccountId', 'payToAccountId']) if (o[k]) account(ws, o[k]);
   audit(ws, 'obligation.details', id, Object.keys(changes).filter(k => allowed.includes(k)).join(', '));
   return o;
+}
+// Loans and instalments stop on a known date. Setting (or clearing) the end applies to the whole commitment: due dates
+// after it that are not paid, funded or set aside are removed; nothing already paid changes.
+export function setObligationEnd(ws, id, endDate) {
+  const o = byId(ws.obligations, id); req(o && o.kind !== 'card', 'Commitment not found.');
+  if (endDate) D(endDate);
+  for (const v of o.versions) v.endDate = endDate || null;
+  if (endDate) for (const occ of [...ws.occurrences]) if (occ.obligationId === id && occ.nominal > endDate && !settled(occ) && !occ.settlements?.length && !reservedFor(ws, occ.id)) ws.occurrences.splice(ws.occurrences.indexOf(occ), 1);
+  audit(ws, 'obligation.end', id, endDate || 'no end date');
+  return o;
+}
+// How many due dates are left from a date up to the end date (null when there is no end date or no schedule).
+export function paymentsLeft(ws, o, from = today(ws.settings.timeZone)) {
+  const v = currentVersion(o); if (!v.endDate || !v.schedule?.freq) return null;
+  return v.endDate < from ? 0 : scheduleDates(v.schedule, from, v.endDate).length;
+}
+// The date of the last of n remaining payments, for "payments left" entry.
+export function endAfterPayments(ws, o, n, from = today(ws.settings.timeZone)) {
+  const v = currentVersion(o); req(v.schedule?.freq && v.schedule.freq !== 'budget', 'Set how often it is due first.'); req(Number.isInteger(n) && n > 0 && n <= 600, 'Enter how many payments are left (1 to 600).');
+  const dates = scheduleDates({...v.schedule, endDate: undefined}, from, addDays(from, 40 * n + 400));
+  req(dates.length >= n, 'Could not work out the date of the last payment.');
+  return dates[n - 1].nominal;
+}
+// The next due date that is not yet paid (changes to the terms start there by default).
+export function nextOpenDue(ws, id, from = today(ws.settings.timeZone)) {
+  return ws.occurrences.filter(x => x.obligationId === id && x.status !== 'cancelled' && !x.periodStart && !settled(x) && !x.settlements?.length && x.nominal >= from).sort((a, b) => a.nominal.localeCompare(b.nominal))[0]?.nominal || null;
 }
 // Instalments and contracts with an end date: once it has passed, ask before treating the commitment as finished.
 export function maturityReviews(ws, onDate = today(ws.settings.timeZone)) {
@@ -968,6 +996,7 @@ export function spendingByMainCategory(ws, opts = {}) {
 const PER_MONTH = {monthly: 1, budget: 1, semimonthly: 2, weekly: 52 / 12, fortnightly: 26 / 12, quarterly: 1 / 3, annual: 1 / 12};
 export function monthlyEquivalent(v) {
   const f = v.schedule?.freq; if (v.amountMinor == null || !f || f === 'once') return null;
+  if (f === 'dates') { const d = [...(v.schedule.dates || [])].sort(); if (!d.length) return null; const span = Math.max(12, Math.round(daysBetween(d[0], d.at(-1)) / 30.4375) + 1); return Math.round(v.amountMinor * d.length / span); }
   const k = PER_MONTH[f] ?? (f === 'months' ? 1 / (v.schedule.interval || 1) : f === 'days' ? 30.4375 / (v.schedule.interval || 1) : null);
   return k == null ? null : Math.round(v.amountMinor * k);
 }
@@ -1149,6 +1178,7 @@ export function netWorth(ws, {asOf = today(ws.settings.timeZone)} = {}) {
   const base = ws.settings.currency, conv = (a, v) => { if (a.currency === base) return v; const r = rateFor(ws, a.currency); return r ? Math.round(v * Number(r.rate) * 10 ** (minorDigits(base) - minorDigits(a.currency))) : null; };
   let own = 0, owe = 0, assets = 0; const incomplete = new Set();
   for (const a of ws.accounts) { if (a.type === 'custody' || (a.openingDate > asOf)) continue;
+    if (a.balanceUnknown) { incomplete.add(a.name); continue; }
     const v = conv(a, balance(ws, a.id, {asOf})); if (v == null) { incomplete.add(a.currency); continue; }
     if (isLiability(a)) owe += v; else { own += v; if (a.type === 'asset') assets += v; } }
   for (const p of ws.people) owe += Math.max(0, -ledgerBalance(ws, 'pay:' + p.id, {asOf}));

@@ -3,7 +3,7 @@
 // Every row is checked first; nothing is added until apply is true. Re-importing the same
 // workbook adds nothing: each record keeps its workbook ID (externalId). Unknown values stay
 // unknown — no due dates, balances or amounts are invented. Values are only ever used as data.
-import * as F from './engine.mjs?v=8';
+import * as F from './engine.mjs?v=9';
 
 export const FORMAT = 'fundit-import', VERSION = 1;
 export const SHEETS = {
@@ -12,13 +12,13 @@ export const SHEETS = {
   Accounts: ['account_id', 'name', 'type', 'kind', 'purpose', 'currency', 'opening_balance', 'opening_date', 'institution', 'last4', 'credit_limit', 'rate_pct', 'monthly_payment', 'life_years', 'end_value', 'include', 'notes'],
   People: ['person_id', 'name', 'include', 'notes'],
   Income: ['income_id', 'name', 'account_id', 'expected_net', 'frequency', 'day', 'second_day', 'first_date', 'weekend', 'include', 'notes'],
-  Bills: ['bill_id', 'name', 'payee', 'category', 'amount_type', 'amount', 'frequency', 'every', 'first_due_date', 'due_day', 'weekend', 'priority', 'pay_in_full',
+  Bills: ['bill_id', 'name', 'payee', 'category', 'amount_type', 'amount', 'frequency', 'every', 'first_due_date', 'due_day', 'second_due_day', 'due_dates', 'weekend', 'priority', 'pay_in_full',
     'paid_from', 'paid_into', 'for_person', 'send_to', 'funding', 'funding_parts', 'funding_shares', 'ends_on', 'include', 'notes'],
   Budgets: ['budget_id', 'category', 'amount', 'from_month', 'paid_from', 'funding', 'funding_parts', 'include', 'notes'],
 };
 const CODES = {
   type: ['cash', 'bank', 'wallet', 'credit', 'loan', 'receivable', 'asset', 'custody'],
-  frequency: ['monthly', 'semimonthly', 'weekly', 'fortnightly', 'quarterly', 'annual', 'months', 'days', 'once', 'unknown', 'irregular'],
+  frequency: ['monthly', 'semimonthly', 'weekly', 'fortnightly', 'quarterly', 'annual', 'months', 'days', 'dates', 'once', 'unknown', 'irregular'],
   weekend: ['none', 'previous', 'next'], amount_type: ['fixed', 'estimated', 'variable', 'unknown'], priority: ['essential', 'normal', 'optional'],
 };
 export const DATE_COLUMNS = ['opening_date', 'first_date', 'first_due_date', 'ends_on', 'as_of'];
@@ -123,11 +123,11 @@ export function analyseProfile(ws, input, {apply = false} = {}) {
     if (!flag(r.include, true)) { plan.accounts[id] = 'excluded'; row('Accounts', id, name, 'skip', ['Not included (include = 0).', ...(str(r.notes) ? [str(r.notes)] : [])]); continue; }
     const have = find(ws.accounts, id);
     if (have) { plan.accounts[id] = have.id; row('Accounts', id, name, 'existing', have.name !== name ? [`Already in FundIt as "${have.name}"; not changed.`] : []); continue; }
-    if (opening == null) notes.push(F.isLiability({type}) ? 'No amount owed given: starts at zero. Set the real balance with Edit.' : 'No starting balance given: starts at zero. Set it with Edit before making a pay plan.');
+    if (opening == null) notes.push(F.isLiability({type}) ? 'Amount owed not given: shown as “balance not set” and left out of net worth until you set it with Edit.' : 'Starting balance not given: shown as “balance not set” until you set it with Edit (cash and plans count it as zero meanwhile).');
     if (apply) {
       const a = F.addAccount(ws, {name, type, subtype: kind, currency: cur, openingMinor: opening || 0, openingDate, institution: str(r.institution), masked: str(r.last4), creditLimitMinor: limit,
         purpose: str(r.purpose), ratePct: rate, paymentMinor: payment, depreciation: life ? {lifeYears: life, residualMinor: endValue || 0} : null});
-      a.externalId = id; plan.accounts[id] = a.id;
+      a.externalId = id; plan.accounts[id] = a.id; if (opening == null) a.balanceUnknown = true;
     } else plan.accounts[id] = 'new:' + type;
     row('Accounts', id, name, 'create', notes);
   }
@@ -213,8 +213,18 @@ export function analyseProfile(ws, input, {apply = false} = {}) {
     const freq = oneOf(r.frequency, CODES.frequency.filter(f => f !== 'irregular'), 'frequency', problems, 'unknown');
     const every = blank(r.every) ? 1 : Number(r.every); if (!Number.isInteger(every) || every < 1) problems.push('every should be a whole number.');
     const first = date(r.first_due_date, 'first_due_date', problems), dd = day(r.due_day, 'due_day', problems), endsOn = date(r.ends_on, 'ends_on', problems);
+    const dd2 = day(r.second_due_day, 'second_due_day', problems);
+    const setDates = blank(r.due_dates) ? [] : str(r.due_dates).split(/[,;\s]+/).filter(Boolean).map(x => date(x, 'due_dates', problems)).filter(Boolean).sort();
+    if (freq === 'semimonthly' && !(dd && dd2)) problems.push('Twice a month needs due_day and second_due_day (1 to 31 or "last").');
+    if (freq === 'dates' && !setDates.length) problems.push('On set dates needs due_dates (YYYY-MM-DD, separated by commas).');
     const adjust = oneOf(r.weekend, CODES.weekend, 'weekend', problems, 'none'), priority = oneOf(r.priority, CODES.priority, 'priority', problems, 'normal');
-    const funding = fundingOf(r, problems), include = flag(r.include, true);
+    let funding = fundingOf(r, problems); const include = flag(r.include, true);
+    // Due less often than monthly and no funding given: set a little aside every payday until it is due.
+    const months = {quarterly: 3, annual: 12, months: every}[freq];
+    if (blank(r.funding) && months > 1 && funding) {
+      const ppm = apply ? Math.max(1, Math.round(F.paydays(ws, F.addDays(asOf, 91)).filter(d => d >= asOf).length / 3)) : 2;
+      funding = F.checkFunding({mode: 'split', parts: Math.min(26, months * ppm)}); notes.push(`Set aside a little every payday, over ${funding.parts} paydays before each due date.`);
+    }
     const paidFrom = accountRef(r.paid_from, 'paid_from', problems, notes), paidInto = accountRef(r.paid_into, 'paid_into', problems, notes, t => ['credit', 'loan', 'custody'].includes(t));
     const forPerson = personRef(r.for_person, 'for_person', problems, notes), sendTo = personRef(r.send_to, 'send_to', problems, notes);
     if (problems.length) { row('Bills', id, name, 'error', problems); continue; }
@@ -223,11 +233,17 @@ export function analyseProfile(ws, input, {apply = false} = {}) {
     if (have) { const v = F.currentVersion(have); row('Bills', id, name, 'existing', v.amountMinor !== amount ? [`Already in FundIt with a different amount; not changed. Use “Change from a date” to update it.`] : []); continue; }
     let schedule = null;
     if (freq === 'unknown') notes.push('How often it is due is not known: it stays listed as unresolved, outside the totals.');
+    else if (freq === 'dates') { schedule = {freq, anchor: setDates[0], dates: setDates, adjust}; if (setDates[0] < asOf) notes.push(`First due date ${setDates[0]} is before ${asOf}: it shows as due now unless you mark it paid or skip it.`); }
+    else if (freq === 'semimonthly') {
+      schedule = {freq, anchor: first || asOf, days: [dd, dd2], adjust};
+      notes.push(`Twice a month, on day ${dd} and day ${dd2}.`);
+    }
     else if (!first) notes.push('No first_due_date: imported as “when due not known” until you add the date.');
     else {
       schedule = {freq, anchor: first, interval: every, adjust, ...(dd ? {day: dd} : {})};
       if (first < asOf) notes.push(`First due date ${first} is before ${asOf}: it shows as due now unless you mark it paid or skip it.`);
     }
+    if (endsOn && schedule && !['dates', 'once'].includes(freq)) notes.push(`Ends on ${endsOn}.`);
     if (amountType === 'unknown') notes.push('Amount not known yet.');
     const categoryId = category(r.category, notes);
     if (apply) {

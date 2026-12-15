@@ -321,3 +321,15 @@ From the FundIt developer recommendations v1.1 (accepted items; acceptance tests
 - **Quick add** replaces the long entry form behind Add expense / Add income / Transfer and the + button. The amount comes first, on the number pad. Then one tap each for category and account (most used first; the last account is preselected; a category is preselected only once you have used one), an optional note, and Today / Yesterday / Other day. Spent, Received and Moved are tabs at the top. The full form (card or loan payment, refund, someone paid for me) is one tap away.
 - `#add` opens quick add directly, for a Home Screen shortcut.
 - Tests: new partners/design/fundit-phone.browser.mjs (iPhone-sized; Chromium locally, WebKit in CI); the FundIt test now adds its expenses through quick add.
+
+## 2026-12-15 · FundIt: editing made easy, loan ends, cutoff payments, quarterly and set dates, cards (KI-074)
+
+Owner feedback after importing his workbook: loans have an end, card payments were missing, cutoff splits were wrong, bills must be easy to amend, and some bills are quarterly.
+- **Edit any bill in one form**: Edit on every row of Bills and at the top of each bill page. Name, amount, how often, due day, end, category and accounts are all in the same place; extras sit under More options. A change to the amount or schedule starts with the next unpaid payment by default (or from a chosen date). Payments made or set aside keep their amounts, and the bill's history stays. Name, category, accounts and people change at once, without a new version.
+- **Ends**: a last payment date, or the number of payments left (FundIt works out the date). Shown on the bill page ("5 payments left"), with Set end / Change, and as "until <month>" in the list. Due dates after the end disappear; paid ones stay. Engine: setObligationEnd, paymentsLeft, endAfterPayments, nextOpenDue.
+- **Schedules**: Twice a month (two chosen days), Every few months, Quarterly, Yearly, and On set dates (a list of dates, new). Quarterly, yearly and every-few-months bills are set aside a little every payday until due by default (months × paydays a month, e.g. quarterly = 6).
+- **Cards**: a card imported without a balance shows "balance not set" and is left out of net worth. The Net worth tile names it, never a made-up zero. Its payment appears in Bills ("From card statements"), and Due soon lists cards still waiting for a statement.
+- **Pay from Home**: every Due soon row has a Pay button.
+- **Correct an entry**: plain expenses, income and transfers have Edit in Activity (the original is reversed on its own date and the corrected one recorded). Bill payments keep Reverse only, so the bill stays right.
+- Import format: Bills second_due_day (twice a month) and due_dates (set dates), frequency dates. A blank opening_balance means "balance not set". Template and synthetic sample regenerated.
+- Tests: engine (ends, unknown balance), import (twice a month, quarterly, set dates, blank balance); new partners/design/fundit-edit.browser.mjs; existing FundIt tests updated for More options and the new list rows.

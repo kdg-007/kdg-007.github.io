@@ -42,7 +42,7 @@ async function check(browser,name){
   await app.getByRole('button',{name:'Start FundIt'}).click();
   await app.getByRole('heading',{name:'Welcome to FundIt'}).waitFor();
   assert.equal(await app.locator('.stat').count(),0,'no zero balances before any account exists');
-  const sheet=app.locator('#sheet-form'),fill=async(n,v)=>sheet.locator(`[name="${n}"]`).fill(v),pick=async(n,label)=>sheet.locator(`[name="${n}"]`).selectOption({label});
+  const sheet=app.locator('#sheet-form'),reveal=async n=>{const el=sheet.locator(`[name="${n}"]`).first();if(await el.count()&&!(await el.isVisible()))await el.evaluate(e=>{const d=e.closest('details');if(d)d.open=true;});return el;},fill=async(n,v)=>(await reveal(n)).fill(v),pick=async(n,label)=>(await reveal(n)).selectOption({label});
   const shot=async n=>{if(process.env.SHOTS)await page.screenshot({path:`/tmp/sk/fundit-${n}.png`});};
   const save=async()=>{await sheet.locator('[data-submit]').click();await app.locator('#sheet[open]').waitFor({state:'detached'}).catch(()=>{});await page.waitForTimeout(150);};
   // Income first, creating its account in the same form
@@ -68,7 +68,7 @@ async function check(browser,name){
   await app.getByText('1 USD = 58.251296 PHP').waitFor();await shot('rates');assert.match(await app.locator('main').textContent(),/Automatic/);
   await app.locator('#nav a[href="#home"]').click();
   await app.locator('#nav a[href="#bills"]').click();
-  const bill=async(name,amount,{freq='Monthly',anchor=day(3),priority,type}={})=>{await app.getByRole('button',{name:'Add a bill'}).first().click();await fill('name',name);if(type)await pick('amountType',type);if(amount)await fill('amount',amount);await pick('freq',freq);await fill('anchor',anchor);if(priority)await pick('priority',priority);await save();};
+  const bill=async(name,amount,{freq='Monthly',anchor=day(3),priority,type}={})=>{await app.getByRole('button',{name:'Add a bill'}).first().click();await fill('name',name);if(type)await pick('amountType',type);if(amount)await fill('amount',amount);await pick('freq',freq);if(freq!=='Not known yet')await fill('anchor',anchor);if(priority)await pick('priority',priority);await save();};
   await bill('Rent','15000',{priority:'Essential: fund first'});
   await bill('Tuition','30000',{anchor:day(5)});
   await bill('Insurance','3500',{freq:'Not known yet'});
@@ -202,10 +202,10 @@ async function check(browser,name){
   await app.getByRole('button',{name:'Add a bill'}).first().click();
   assert.equal(await sheet.locator('[name="fundParts"]').isVisible(),false);
   await fill('name','Car loan');await fill('amount','8000');await fill('anchor',day(20));
-  await pick('fundMode','Spread over the paydays before it is due');assert.equal(await sheet.locator('[name="fundParts"]').isVisible(),true);await fill('fundParts','2');
+  await pick('fundMode','A little every payday until it is due');assert.equal(await sheet.locator('[name="fundParts"]').isVisible(),true);await fill('fundParts','2');
   assert.ok(await sheet.locator('[name="beneficiaryId"]').count());assert.ok(await sheet.locator('[name="recipientId"]').count());
-  await save();await app.locator('a.item',{hasText:'Car loan'}).click();await app.getByRole('heading',{name:'Car loan'}).waitFor();
-  assert.match(await main(),/Spread over 2 paydays before it is due/);
+  await save();await app.locator('.item a.main',{hasText:'Car loan'}).click();await app.getByRole('heading',{name:'Car loan'}).waitFor();
+  assert.match(await main(),/A little every payday, over 2 paydays before it is due/);
   // Pay twice a month
   await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Today'}).waitFor();
   await app.getByText(/Your income \(1\)/).click();assert.ok(await app.getByRole('button',{name:'Stop'}).isVisible());
@@ -223,11 +223,11 @@ async function check(browser,name){
   const [book]=await Promise.all([page.waitForEvent('filechooser'),sheet.getByRole('button',{name:'Choose workbook…'}).click()]);
   await book.setFiles(new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname);
   await sheet.locator('table',{hasText:'Already in FundIt'}).waitFor();
-  assert.match((await sheet.locator('table').textContent()).replace(/\s+/g,''),/Bills8010/,'8 bills to add, 0 already there, 1 not imported, no problems');
+  assert.match((await sheet.locator('table').textContent()).replace(/\s+/g,''),/Bills11010/,'11 bills to add, 0 already there, 1 not imported, no problems');
   await sheet.locator('summary',{hasText:/^Bills$/}).click();assert.match(await sheet.textContent(),/No first_due_date: imported as “when due not known”/);
   await shot('import-preview');
   await sheet.locator('[data-submit]').click();await app.locator('#toast',{hasText:/Imported \d+ items/}).waitFor();
-  await app.locator('#nav a[href="#bills"]').click();await app.locator('a.item',{hasText:'Market money'}).waitFor();
+  await app.locator('#nav a[href="#bills"]').click();await app.locator('.item a.main',{hasText:'Market money'}).waitFor();
   await app.locator('#nav a[href="#settings"]').click();await app.getByRole('button',{name:'Import a FundIt workbook…'}).click();
   const [book2]=await Promise.all([page.waitForEvent('filechooser'),sheet.getByRole('button',{name:'Choose workbook…'}).click()]);
   await book2.setFiles(new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname);

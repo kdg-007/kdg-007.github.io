@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import * as F from '../app/engine.mjs?v=8';
+import * as F from '../app/engine.mjs?v=9';
 import {readXlsx, sheetObjects} from '../app/xlsx-read.mjs';
 import {analyseProfile, importProfile, normaliseHeader, dateOf} from '../app/profile-import.mjs';
 
@@ -26,7 +26,9 @@ test('preview changes nothing and explains every row', async () => {
   const ws = fresh(), before = JSON.stringify(ws), r = analyseProfile(ws, await load());
   assert.equal(JSON.stringify(ws), before, 'preview only');
   assert.deepEqual(r.errors, []);
-  assert.equal(r.counts.Bills.create, 8); assert.equal(r.counts.Bills.skip, 1);
+  assert.equal(r.counts.Bills.create, 11); assert.equal(r.counts.Bills.skip, 1);
+  assert.match(rowOf(r, 'B-10').notes.join(' '), /Twice a month, on day 15 and day 30/);
+  assert.match(rowOf(r, 'B-11').notes.join(' '), /a little every payday, over 6 paydays/, 'quarterly: spread over the paydays until due');
   assert.equal(r.counts.Accounts.create, 4); assert.equal(r.counts.Accounts.skip, 1);
   assert.equal(r.counts.Categories.create, 3, 'Utilities already exists'); assert.equal(r.counts.Categories.existing, 1);
   assert.match(rowOf(r, 'B-04').notes.join(' '), /when due not known/);
@@ -82,7 +84,16 @@ test('import creates accounts, people, income, bills and budgets with their rule
   assert.equal(line('Market money').amountMinor, P(4000));
   assert.equal(line('Loan').amountMinor, P(6000), 'due inside this plan: all of it');
   assert.equal(line('Transport budget (Jan)').amountMinor, P(3000), 'budget spread over the month\'s two paydays');
-  assert.equal(rev.packages.find(p => p.recipientId === alex.id).linesMinor, P(4000));
+  assert.equal(rev.packages.find(p => p.recipientId === alex.id).linesMinor, P(6000), 'market money half plus the 15th allowance');
+  // Twice a month, quarterly and set dates.
+  const obN = n => ws.obligations.find(o => o.name === n), dates = n => ws.occurrences.filter(o => o.obligationId === obN(n).id).map(o => o.dueDate).sort();
+  F.ensureOccurrences(ws, '2027-12-31');
+  assert.deepEqual(dates('Allowance').slice(0, 4), ['2027-01-15', '2027-01-30', '2027-02-15', '2027-02-28']);
+  assert.deepEqual(dates('Life insurance').slice(0, 3), ['2027-03-10', '2027-06-10', '2027-09-10']);
+  assert.deepEqual(F.currentVersion(obN('Life insurance')).funding, {mode: 'split', parts: 6});
+  assert.deepEqual(dates('Tuition instalments'), ['2027-02-01', '2027-06-01', '2027-10-01']);
+  assert.equal(F.monthlyEquivalent(F.currentVersion(obN('Life insurance'))), P(2000));
+  assert.equal(F.monthlyEquivalent(F.currentVersion(obN('Tuition instalments'))), P(3750), 'three payments over a year');
 });
 
 test('importing the same workbook twice adds nothing', async () => {
@@ -115,4 +126,15 @@ test('bad references and values are rejected row by row; a wrong format stops th
 test('the reader refuses things that are not workbooks', async () => {
   await assert.rejects(readXlsx(new TextEncoder().encode('date,amount\n2027-01-01,5')), /not an Excel workbook/);
   await assert.rejects(readXlsx(new Uint8Array(11 * 2 ** 20)), /too large/);
+});
+
+test('an account with no balance in the workbook is imported as "balance not set", never as a made-up zero', () => {
+  const ws = fresh();
+  const r = importProfile(ws, {sheets: {Manifest: [{field: 'format', value: 'fundit-import'}, {field: 'version', value: 1}, {field: 'currency', value: 'PHP'}, {field: 'as_of', value: '2027-01-03'}],
+    Accounts: [{account_id: 'C-1', name: 'Visa', type: 'credit'}, {account_id: 'A-1', name: 'Payroll', type: 'bank', opening_balance: 1000}]}});
+  assert.deepEqual(r.errors, []);
+  assert.match(r.rows.find(x => x.id === 'C-1').notes.join(' '), /balance not set/);
+  assert.equal(ws.accounts.find(a => a.name === 'Visa').balanceUnknown, true);
+  assert.equal(ws.accounts.find(a => a.name === 'Payroll').balanceUnknown, undefined);
+  assert.ok(ws.obligations.some(o => o.kind === 'card' && o.name === 'Visa payment'), 'its payment waits for a statement');
 });

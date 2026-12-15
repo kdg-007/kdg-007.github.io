@@ -1,7 +1,7 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=8';
+import * as F from './engine.mjs?v=9';
 import {readXlsx, sheetObjects} from './xlsx-read.mjs?v=1';
-import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=2';
+import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=3';
 import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
@@ -190,15 +190,23 @@ function dashboard(ov) {
       ${tile('Free to spend', whole(ov.freeMinor), `Cash ${whole(ov.cashMinor)} · set aside ${whole(ov.reservedMinor)}`, ov.freeMinor < 0 ? 'neg' : 'hero')}
       ${tile('Next payday', nextPay ? esc(dateLabel(nextPay.date).replace(/,? \d{4}$/, '')) : '—', nextPay ? `${whole(nextPay.payMinor)} in · ${left < 0 ? `<b class="bad">${whole(-left)} short</b>` : `<b class="good">${whole(left)} left</b>`} after bills` : 'No income set up')}
       ${tile('Left each month', whole(mo.incomeMinor - mo.totalMinor), `of ${whole(mo.incomeMinor)} pay, after bills and budgets`, mo.incomeMinor - mo.totalMinor < 0 ? 'neg' : '')}
-      ${tile('Net worth', whole(nw.netMinor), `Own ${whole(nw.ownMinor)}${nw.assetsMinor ? ` (property and vehicles ${whole(nw.assetsMinor)})` : ''} · owe ${whole(nw.oweMinor)}`)}
+      ${tile('Net worth', whole(nw.netMinor), `Own ${whole(nw.ownMinor)}${nw.assetsMinor ? ` (property and vehicles ${whole(nw.assetsMinor)})` : ''} · owe ${whole(nw.oweMinor)}${nw.incomplete.length ? ` · <b class="bad">not counted: ${esc(nw.incomplete.join(', '))}</b>` : ''}`)}
     </div>
     ${card('g-pie', 'Where your pay goes', payDonut(mo), '<a class="btn sm" href="#reports">Reports</a>')}
     ${card('g-pay', 'Paydays', loads.length ? paydayChart(loads) : '<p class="muted small">Add your income to see what each payday covers.</p>', '<a class="btn sm" href="#plan">Pay plans</a>')}
     ${card('g-cash', 'Cash, next 60 days', lineChart(fc.series.filter((_, i) => i % 2 === 0 || i === fc.series.length - 1).map(p => ({label: dateLabel(p.date).replace(/,? \d{4}$/, ''), value: p.cashMinor, tip: `${dateLabel(p.date)}: ${plain(p.cashMinor)}${p.events.length ? ' · ' + p.events.map(e => e.name).join(', ') : ''}`})), {name: 'Projected cash, next 60 days', zero: true, markLow: true, area: true, w: 360, h: 150})
       + `<p class="small ${fc.warning ? 'bad' : 'muted'} g-note">${fc.warning ? '⚠ ' + esc(cashWarning(fc)) : `Lowest ${whole(fc.low?.cashMinor ?? 0)} on ${esc(dateLabel(fc.low?.date).replace(/,? \d{4}$/, ''))}`}</p>`, '<a class="btn sm" href="#forecast">Forecast</a>')}
-    ${card('g-due', 'Due soon', soon.length ? `<div class="g-due-list">${soon.slice(0, 8).map(o => `<a class="g-due-row ${o.state === 'overdue' ? 'late' : ''}" href="#bills/${o.obligationId}"><span class="d">${esc(dateLabel(o.dueDate).replace(/,? \d{4}$/, ''))}</span><span class="n">${esc(o.name)}</span><span class="a amt">${o.leftMinor == null ? '?' : esc(short(o.leftMinor))}</span></a>`).join('')}${soon.length > 8 ? `<a class="small muted" href="#bills">+${soon.length - 8} more</a>` : ''}</div>` : '<p class="muted small">Nothing due in the next two weeks.</p>', '<a class="btn sm" href="#bills">Bills</a>')}
+    ${card('g-due', 'Due soon', dueSoon(ov, soon), '<a class="btn sm" href="#bills">Bills</a>')}
     ${side}
   </div>`;
+}
+// Due in the next 14 days, each with Pay; cards whose payment waits for a statement are listed so they are not forgotten.
+function dueSoon(ov, soon) {
+  const ws = W(), waiting = ws.obligations.filter(o => o.kind === 'card' && o.status === 'active' && !ws.occurrences.some(x => x.obligationId === o.id && x.dueDate >= F.addDays(today(), -31) && F.occurrenceState(ws, x) !== 'settled'));
+  const rows = soon.slice(0, 8).map(o => `<div class="g-due-row ${o.state === 'overdue' ? 'late' : ''}"><a class="d" href="#bills/${o.obligationId}">${esc(dateLabel(o.dueDate).replace(/,? \d{4}$/, ''))}</a><a class="n" href="#bills/${o.obligationId}">${esc(o.name)}</a><span class="a amt">${o.leftMinor == null ? '?' : esc(short(o.leftMinor))}</span>${o.leftMinor ? `<button class="btn sm pay" data-act="pay-bill" data-id="${o.id}" aria-label="Pay ${esc(o.name)}">Pay</button>` : '<span></span>'}</div>`);
+  const cards = waiting.map(o => `<div class="g-due-row card-wait"><span class="d">Card</span><a class="n" href="#debt">${esc(o.name)}</a><span class="a small muted">no statement</span><a class="btn sm" href="#debt">Add</a></div>`);
+  if (!rows.length && !cards.length) return '<p class="muted small">Nothing due in the next two weeks.</p>';
+  return `<div class="g-due-list">${rows.join('')}${soon.length > 8 ? `<a class="small muted" href="#bills">+${soon.length - 8} more</a>` : ''}${cards.join('')}</div>`;
 }
 const whole = minor => `${minor < 0 ? '−' : ''}${esc(F.formatMoney(Math.abs(Math.round(minor / 100)) * 100, cur()).replace(/\.00$/, ''))}`;
 function tableView(caption, head, rows) {
@@ -391,7 +399,7 @@ function newPlanSheet() {
 }
 
 // ---------- bills ----------
-const FREQS = [['monthly', 'Monthly'], ['weekly', 'Weekly'], ['fortnightly', 'Every 2 weeks'], ['quarterly', 'Every 3 months'], ['annual', 'Yearly'], ['months', 'Every few months'], ['days', 'Every few days'], ['once', 'Once only'], ['', 'Not known yet']];
+const FREQS = [['monthly', 'Monthly'], ['semimonthly', 'Twice a month'], ['months', 'Every few months (e.g. every 2)'], ['quarterly', 'Quarterly (every 3 months)'], ['annual', 'Yearly'], ['dates', 'On set dates'], ['weekly', 'Weekly'], ['fortnightly', 'Every 2 weeks'], ['days', 'Every few days'], ['once', 'Once only'], ['', 'Not known yet']];
 function billsView() {
   const ws = W();
   if (route.id) { const o = F.byId(ws.obligations, route.id); if (o) return billDetail(o); }
@@ -402,20 +410,21 @@ function billsView() {
   <p class="small muted">Everyday spending limits such as food and transport are in <a href="#budgets">Budgets</a>.</p>
   <div class="row" style="margin:12px 0"><div class="tabs-inline">${[['active', 'Active'], ['suspended', 'Paused'], ['retired', 'Ended']].map(([k, l]) => `<button data-act="bill-filter" data-id="${k}" aria-pressed="${filter === k}">${l}</button>`).join('')}</div><input type="search" id="bill-search" placeholder="Search bills" value="${esc(q)}" aria-label="Search bills"></div>
   ${list.length ? `<div class="card list">${list.map(o => { const v = F.currentVersion(o), n = nextOf(o), st = n ? F.occurrenceState(ws, n) : null;
-    return `<a class="item" href="#bills/${o.id}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(o.name)}</div><div class="sub">${o.kind === 'card' ? 'From card statements' : esc(F.FREQ_LABEL[v.schedule?.freq] || 'When due not known')}${v.priority !== 'normal' ? ' · ' + esc(v.priority) : ''}${n ? ' · next ' + dateLabel(n.dueDate) : ''}</div></div>${st ? stateChip(st) : ''}<div class="num">${v.amountMinor == null ? chip('unknown', 'warn') : money(v.amountMinor)}</div></a>`; }).join('')}</div>`
+    return `<div class="item"><a class="main" href="#bills/${o.id}" style="text-decoration:none;color:inherit"><div class="title">${esc(o.name)}</div><div class="sub">${o.kind === 'card' ? 'From card statements' : esc(F.FREQ_LABEL[v.schedule?.freq] || 'When due not known')}${v.endDate ? ' · until ' + esc(monthName(v.endDate.slice(0, 7), true)) : ''}${v.priority !== 'normal' ? ' · ' + esc(v.priority) : ''}${n ? ' · next ' + dateLabel(n.dueDate) : ''}</div></a>${st ? stateChip(st) : ''}<div class="num">${v.amountMinor == null ? chip('unknown', 'warn') : money(v.amountMinor)}</div>${o.kind === 'card' ? '' : `<button class="btn sm" data-act="edit-bill" data-id="${o.id}" aria-label="Edit ${esc(o.name)}">Edit</button>`}</div>`; }).join('')}</div>`
     : `<div class="card empty"><h2>${filter === 'active' ? 'No bills yet' : 'Nothing here'}</h2>${filter === 'active' ? '<p>Add everything you pay: rent, utilities, tuition, support, insurance, subscriptions. Unknown amounts and dates are fine; they stay visible until you fill them in.</p><button class="btn primary" data-act="add-bill">Add a bill</button>' : ''}</div>`}`;
 }
 function billDetail(o) {
   const ws = W(), v = F.currentVersion(o), t = today();
   const occ = ws.occurrences.filter(x => x.obligationId === o.id).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const shown = [...occ.filter(x => x.dueDate < t).slice(-6), ...occ.filter(x => x.dueDate >= t).slice(0, 6)];
-  return `<a href="#bills">← Bills</a><div class="row between" style="margin-top:8px"><h1>${esc(o.name)}</h1>${chip(o.status === 'active' ? 'active' : o.status === 'suspended' ? 'paused' : 'ended', o.status === 'active' ? '' : 'quiet')}</div>
+  return `<a href="#bills">← Bills</a><div class="row between" style="margin-top:8px"><h1>${esc(o.name)} ${chip(o.status === 'active' ? 'active' : o.status === 'suspended' ? 'paused' : 'ended', o.status === 'active' ? '' : 'quiet')}</h1>${o.kind === 'card' ? '<a class="btn primary" href="#debt">Add a statement</a>' : `<button class="btn primary" data-act="edit-bill" data-id="${o.id}">Edit</button>`}</div>
   <div class="card" style="margin-top:12px"><div class="grid">
     <div><div class="small muted">Amount</div><div>${v.amountMinor == null ? 'Not known yet' : money(v.amountMinor)} ${v.amountType !== 'fixed' ? chip(v.amountType, 'warn') : ''}</div></div>
     <div><div class="small muted">How often</div><div>${o.kind === 'card' ? 'From statements' : esc(F.FREQ_LABEL[v.schedule?.freq] || 'Not known yet')}${v.schedule?.anchor ? ' from ' + dateLabel(v.schedule.anchor) : ''}</div></div>
     <div><div class="small muted">Priority</div><div>${esc(v.priority)}${v.locked ? ' · pay in full' : ''}</div></div>
     <div><div class="small muted">Paid from / to</div><div>${o.fundingAccountId ? nameOf(ws.accounts, o.fundingAccountId) : 'Any account'}${o.payToAccountId ? ' → ' + nameOf(ws.accounts, o.payToAccountId) : ''}${o.recipientId ? ' · send to ' + nameOf(ws.people, o.recipientId) : ''}${o.beneficiaryId ? ' · for ' + nameOf(ws.people, o.beneficiaryId) : ''}</div></div>
-    <div><div class="small muted">Money set aside</div><div>${v.funding?.mode === 'split' ? `Spread over ${v.funding.parts} paydays before it is due` : 'All from the pay that covers the due date'}</div></div>
+    <div><div class="small muted">Money set aside</div><div>${v.funding?.mode === 'split' ? `A little every payday, over ${v.funding.parts} paydays before it is due` : 'All from the pay before it is due'}</div></div>
+    ${o.kind === 'card' || !v.schedule?.freq || ['once', 'dates', 'budget'].includes(v.schedule.freq) ? '' : `<div><div class="small muted">Ends</div><div>${v.endDate ? `${dateLabel(v.endDate)} · ${F.paymentsLeft(ws, o)} payment${F.paymentsLeft(ws, o) === 1 ? '' : 's'} left` : 'No end date'} <button class="btn sm" data-act="end-bill" data-id="${o.id}">${v.endDate ? 'Change' : 'Set end'}</button></div></div>`}
   </div>${o.payee || o.notes ? `<p class="small muted">${esc([o.payee, o.notes].filter(Boolean).join(' · '))}</p>` : ''}</div>
   ${maturityNotice(F.maturityReviews(ws, t).find(r => r.obligationId === o.id))}
   <div class="section-title"><h2>Due dates</h2></div>
@@ -423,7 +432,7 @@ function billDetail(o) {
     return `<div class="item"><div class="main"><div class="title">${dateLabel(x.dueDate)}${x.periodStart ? ' (month budget)' : ''}</div><div class="sub">${stateChip(st)}${F.settledAmount(x) ? ' paid ' + money(F.settledAmount(x)) : ''}</div></div><div class="num">${x.amountMinor == null ? chip('unknown', 'warn') : money(x.amountMinor)}</div>
     ${st === 'cancelled' || st === 'settled' ? '' : `<button class="btn sm" data-act="set-amount" data-id="${x.id}">${x.amountMinor == null ? 'Set amount' : 'Actual amount'}</button>${left ? `<button class="btn sm" data-act="pay-bill" data-id="${x.id}">Pay</button>` : ''}<button class="btn sm danger" data-act="skip" data-id="${x.id}">Skip</button>`}</div>`; }).join('') : `<p class="muted">${v.schedule?.freq ? 'No due dates in range yet.' : 'Set how often this is due to see its dates. Until then it stays listed as unresolved.'}</p>`}</div>
   ${docsPanel('obligation', o)}
-  <div class="row" style="margin-top:16px">${o.kind === 'card' ? '<a class="btn" href="#debt">Add a statement</a>' : `<button class="btn" data-act="edit-bill" data-id="${o.id}">Change from a date</button>`}
+  <div class="row" style="margin-top:16px">
   ${o.status === 'active' ? `<button class="btn" data-act="bill-status" data-id="${o.id}" data-status="suspended">Pause</button><button class="btn danger" data-act="bill-status" data-id="${o.id}" data-status="retired">End this commitment</button>` : `<button class="btn" data-act="bill-status" data-id="${o.id}" data-status="active">Make active again</button>`}</div>`;
 }
 function maturityNotice(r) {
@@ -431,40 +440,91 @@ function maturityNotice(r) {
   return `<div class="notice" style="margin-top:12px"><strong>${esc(r.name)} ended on ${dateLabel(r.endDate)}.</strong> ${r.unpaidMinor ? `${money(r.unpaidMinor)} is still shown as unpaid (${r.unpaidCount} due date${r.unpaidCount > 1 ? 's' : ''}). Pay or skip it, or confirm it was settled another way.` : 'Check the final payment went through, then mark it finished.'}
     <div class="row" style="margin-top:8px"><button class="btn sm primary" data-act="matured" data-id="${r.obligationId}" data-unpaid="${r.unpaidMinor}">${r.unpaidMinor ? 'It was settled — mark finished' : 'Mark finished'}</button><a class="btn sm" href="#bills/${r.obligationId}">Review</a></div></div>`;
 }
+// One form to add or edit a bill. The essentials come first; the rest is under "More options".
+const DAY_OPTS = [...Array.from({length: 31}, (_, k) => [String(k + 1), String(k + 1)]), ['last', 'Last day']];
+const payPerMonth = () => { const ws = structuredClone(W()), from = today(), d = F.paydays(ws, F.addDays(from, 91)).filter(x => x >= from).length; return Math.max(1, Math.round(d / 3)); };
+// Bills due less often than monthly are set aside a little every payday until they are due (e.g. quarterly: 6 paydays).
+const autoParts = (freq, interval) => { const m = {quarterly: 3, annual: 12, months: Number(interval) || 1}[freq]; return m && m > 1 ? Math.min(26, m * payPerMonth()) : null; };
 function billForm(o) {
   const ws = W(), v = o ? F.currentVersion(o) : {amountType: 'fixed', priority: 'normal', schedule: {freq: 'monthly', anchor: today()}};
+  const sc = v.schedule || {}, next = o ? F.nextOpenDue(ws, o.id) : null, days = sc.days || [15, 'last'];
+  const left = o ? F.paymentsLeft(ws, o) : null;
   return `<div class="form">
-    ${o ? field('Changes apply from', dateInput('from', today()), 'wide') : field('Name', `<input name="name" required placeholder="e.g. Rent">`, 'wide')}
-    ${o ? '' : field('Paid to (optional)', '<input name="payee" placeholder="Landlord, school, provider…">')}
-    ${o ? '' : field('Category', `<select name="categoryId">${catOpts('expense', 'cat-other')}</select>`)}
-    ${field('Amount is', `<select name="amountType">${opts([['fixed', 'Fixed'], ['estimated', 'An estimate'], ['variable', 'Changes each time'], ['unknown', 'Not known yet']], v.amountType)}</select>`)}
+    ${field('Name', `<input name="name" required value="${esc(o?.name || '')}" placeholder="e.g. Rent">`, 'wide')}
     ${field('Amount', moneyInput('amount', v.amountMinor ?? ''))}
-    ${field('How often', `<select name="freq">${opts(FREQS, v.schedule?.freq || '')}</select>`)}
-    ${field('Every (for “every few”)', `<input name="interval" type="number" min="1" value="${esc(v.schedule?.interval || 1)}">`)}
-    ${field('First due date', dateInput('anchor', v.schedule?.anchor || today()))}
-    ${field('Monthly due day', `<select name="day">${opts([['', 'Same day as first due date'], ['last', 'Last day of the month']], v.schedule?.day || '')}</select>`)}
-    ${field('If it falls on a weekend', `<select name="adjust">${opts([['none', 'Keep the date'], ['previous', 'Pay the working day before'], ['next', 'Pay the next working day']], v.schedule?.adjust || 'none')}</select>`)}
-    ${field('Priority', `<select name="priority">${opts([['essential', 'Essential: fund first'], ['normal', 'Regular'], ['optional', 'Optional: can be reduced']], v.priority)}</select>`)}
-    ${field('Set money aside', `<select name="fundMode">${opts([['due', 'All from the pay that covers the due date'], ['split', 'Spread over the paydays before it is due']], v.funding?.mode || 'due')}</select>`)}
-    ${field('Over how many paydays', `<input name="fundParts" type="number" min="2" max="26" value="${esc(v.funding?.parts || 2)}">`)}
-    ${field('Usually paid from', `<select name="fundingAccountId">${accountOpts(a => true, o?.fundingAccountId || null, 'Any account')}</select>`)}
-    ${field('Paid into one of your accounts (optional)', `<select name="payToAccountId">${accountOpts(a => ['credit', 'loan', 'custody'].includes(a.type), o?.payToAccountId || null, 'No — it is spending')}</select>`)}
-    ${field('Who it is for (optional)', `<select name="beneficiaryId">${opts(ws.people.map(p => [p.id, p.name]), o?.beneficiaryId || null, {blank: 'Me / the household'})}</select>`)}
-    ${field('Send the money to (optional)', `<select name="recipientId">${opts(ws.people.map(p => [p.id, p.name]), o?.recipientId || null, {blank: 'Pay it directly'})}</select>`)}
-    ${field('Ends on (optional)', `<input type="date" name="endDate" value="${esc(v.endDate || '')}">`)}
-    <label class="check wide"><input type="checkbox" name="locked" ${v.locked ? 'checked' : ''}> Must be paid in full (never reduced in a plan)</label>
+    ${field('Amount is', `<select name="amountType">${opts([['fixed', 'Fixed'], ['estimated', 'An estimate'], ['variable', 'Changes each time'], ['unknown', 'Not known yet']], v.amountType)}</select>`)}
+    ${field('How often', `<select name="freq">${opts(FREQS, sc.freq || '')}</select>`)}
+    <label class="field" data-show="months days"><span>Every how many ${sc.freq === 'days' ? 'days' : 'months'}</span><input name="interval" type="number" min="1" value="${esc(sc.interval || (sc.freq === 'months' ? 2 : 1))}"></label>
+    <label class="field" data-show="monthly months quarterly annual weekly fortnightly days once"><span>${o ? 'Next due date' : 'First due date'}</span>${dateInput('anchor', next || sc.anchor || today())}</label>
+    <label class="field" data-show="monthly months quarterly annual"><span>Due day each time</span><select name="day">${opts([['', 'Same day as that date'], ['last', 'Last day of the month']], sc.day === 'last' ? 'last' : '')}</select></label>
+    <div class="field" data-show="semimonthly"><span>Due on these two days each month</span><div class="row"><select name="day1" aria-label="First due day">${opts(DAY_OPTS, String(days[0]))}</select><select name="day2" aria-label="Second due day">${opts(DAY_OPTS, String(days[1]))}</select></div></div>
+    <div class="field wide" data-show="dates"><span>Due dates</span><div class="date-list">${(sc.freq === 'dates' ? sc.dates : ['']).map(d => `<input type="date" name="dates" value="${esc(d || '')}">`).join('')}<button type="button" class="btn sm" data-add-date>Add a date</button></div></div>
+    <div class="field wide" data-show="monthly months quarterly annual weekly fortnightly days semimonthly"><span>Ends (loans, instalments, contracts)</span>
+      <div class="row ends"><input type="date" name="endDate" value="${esc(v.endDate || '')}" aria-label="Last payment date"><span class="small muted">or</span><input name="paymentsLeft" type="number" min="1" max="600" placeholder="payments left" value="${left ?? ''}" aria-label="Payments left"><span class="small muted" data-end-note></span></div></div>
+    ${field('Category', `<select name="categoryId">${catOpts('expense', o?.categoryId || 'cat-other')}</select>`)}
+    <details class="wide more-opts"><summary>More options</summary><div class="form" style="padding:10px 0 0">
+      ${field('Paid to (optional)', `<input name="payee" value="${esc(o?.payee || '')}" placeholder="Landlord, school, provider…">`)}
+      ${field('Priority', `<select name="priority">${opts([['essential', 'Essential: fund first'], ['normal', 'Regular'], ['optional', 'Optional: can be reduced']], v.priority)}</select>`)}
+      ${field('Set money aside', `<select name="fundMode">${opts([['due', 'All from the pay before it is due'], ['split', 'A little every payday until it is due']], v.funding?.mode || 'due')}</select>`)}
+      ${field('Over how many paydays', `<input name="fundParts" type="number" min="1" max="26" value="${esc(v.funding?.parts || 2)}">`)}
+      ${field('If it falls on a weekend', `<select name="adjust">${opts([['none', 'Keep the date'], ['previous', 'Pay the working day before'], ['next', 'Pay the next working day']], sc.adjust || 'none')}</select>`)}
+      ${field('Usually paid from', `<select name="fundingAccountId">${accountOpts(a => true, o?.fundingAccountId || null, 'Any account')}</select>`)}
+      ${field('Paid into one of your accounts (optional)', `<select name="payToAccountId">${accountOpts(a => ['credit', 'loan', 'custody'].includes(a.type), o?.payToAccountId || null, 'No — it is spending')}</select>`)}
+      ${field('Who it is for (optional)', `<select name="beneficiaryId">${opts(ws.people.map(p => [p.id, p.name]), o?.beneficiaryId || null, {blank: 'Me / the household'})}</select>`)}
+      ${field('Send the money to (optional)', `<select name="recipientId">${opts(ws.people.map(p => [p.id, p.name]), o?.recipientId || null, {blank: 'Pay it directly'})}</select>`)}
+      <label class="check wide"><input type="checkbox" name="locked" ${v.locked ? 'checked' : ''}> Must be paid in full (never reduced in a plan)</label>
+      ${field('Notes', `<input name="notes" value="${esc(o?.notes || '')}">`, 'wide')}
+    </div></details>
+    ${o ? `<div class="field wide"><span>Changes to the amount or schedule start</span><div class="row"><label class="check"><input type="radio" name="when" value="next" checked> ${next ? 'with the ' + esc(dateLabel(next)) + ' payment' : 'now'}</label><label class="check"><input type="radio" name="when" value="date"> from a date</label>${dateInput('from', next || today(), 'hidden aria-label="Changes start on"')}</div><span class="small muted">Payments already made or set aside keep their amounts. Name, category, accounts and people change everywhere at once.</span></div>` : ''}
   </div>`;
 }
-// Who and where for a bill; these apply at once (see updateObligationDetails).
 const readBillDetails = f => ({fundingAccountId: val(f, 'fundingAccountId') || null, payToAccountId: val(f, 'payToAccountId') || null, beneficiaryId: val(f, 'beneficiaryId') || null, recipientId: val(f, 'recipientId') || null});
-function wireBillForm(f) {
-  const sync = () => { f.elements.fundParts.closest('label, .field, div').hidden = f.elements.fundMode.value !== 'split'; };
-  f.elements.fundMode.addEventListener('change', sync); sync();
+function readSchedule(f) {
+  const freq = val(f, 'freq'), adjust = val(f, 'adjust') || 'none';
+  if (!freq) return null;
+  if (freq === 'dates') { const dates = [...f.querySelectorAll('input[name="dates"]')].map(x => x.value).filter(Boolean).sort(); if (!dates.length) throw Error('Add at least one due date.'); return {freq, anchor: dates[0], dates, adjust}; }
+  if (freq === 'semimonthly') { const d = ['day1', 'day2'].map(n => val(f, n) === 'last' ? 'last' : Number(val(f, n))); if (String(d[0]) === String(d[1])) throw Error('Choose two different days.'); return {freq, anchor: val(f, 'anchor') || today(), days: d, adjust}; }
+  return {freq, anchor: val(f, 'anchor'), interval: Number(val(f, 'interval')) || 1, day: val(f, 'day') || undefined, adjust};
 }
 function readBill(f) {
-  const amountType = val(f, 'amountType'), freq = val(f, 'freq');
-  return {funding: val(f, 'fundMode') === 'split' ? {mode: 'split', parts: Number(val(f, 'fundParts')) || 2} : {mode: 'due'}, amountType, amountMinor: amountType === 'unknown' ? null : readMoney(f, 'amount'), priority: val(f, 'priority'), locked: f.elements.locked.checked, endDate: val(f, 'endDate') || null,
-    schedule: freq ? {freq, anchor: val(f, 'anchor'), interval: Number(val(f, 'interval')) || 1, day: val(f, 'day') || undefined, adjust: val(f, 'adjust')} : null};
+  const amountType = val(f, 'amountType'), schedule = readSchedule(f);
+  return {funding: val(f, 'fundMode') === 'split' ? {mode: 'split', parts: Number(val(f, 'fundParts')) || 2} : {mode: 'due'}, amountType, amountMinor: amountType === 'unknown' ? null : readMoney(f, 'amount'),
+    priority: val(f, 'priority'), locked: f.elements.locked.checked, schedule, endDate: schedule && schedule.freq !== 'dates' && schedule.freq !== 'once' ? val(f, 'endDate') || null : null};
+}
+function wireBillForm(f) {
+  const freqEl = f.elements.freq, mode = f.elements.fundMode, parts = f.elements.fundParts;
+  let fundTouched = false; mode.addEventListener('change', () => { fundTouched = true; }); parts.addEventListener('input', () => { fundTouched = true; });
+  const sync = () => {
+    const fq = freqEl.value;
+    for (const el of f.querySelectorAll('[data-show]')) el.hidden = !el.dataset.show.split(' ').includes(fq);
+    const lab = f.querySelector('[data-show="months days"] span'); if (lab) lab.textContent = fq === 'days' ? 'Every how many days' : 'Every how many months';
+    parts.closest('.field').hidden = mode.value !== 'split';
+  };
+  const autoFund = () => { if (fundTouched) return; const n = autoParts(freqEl.value, f.elements.interval.value); mode.value = n ? 'split' : 'due'; if (n) parts.value = n; sync(); };
+  freqEl.addEventListener('change', () => { autoFund(); sync(); }); f.elements.interval.addEventListener('input', autoFund); mode.addEventListener('change', sync);
+  f.querySelector('[data-add-date]').onclick = ev => { const i = document.createElement('input'); i.type = 'date'; i.name = 'dates'; ev.target.before(i); i.focus(); };
+  // Ends: a last payment date, or the number of payments left (works out the date).
+  const note = f.querySelector('[data-end-note]'), endEl = f.elements.endDate, leftEl = f.elements.paymentsLeft;
+  const fromLeft = () => { const n = Number(leftEl.value); if (!n) { note.textContent = ''; return; }
+    try { const sch = readSchedule(f); const d = F.scheduleDates({...sch}, today(), F.addDays(today(), 40 * n + 400)); if (d.length >= n) { endEl.value = d[n - 1].nominal; note.textContent = 'last payment ' + dateLabel(endEl.value); } } catch { note.textContent = ''; } };
+  const fromEnd = () => { if (!endEl.value) { leftEl.value = ''; note.textContent = ''; return; } try { const sch = readSchedule(f); const n = F.scheduleDates(sch, today(), endEl.value).length; leftEl.value = n || ''; note.textContent = n ? `${n} payment${n === 1 ? '' : 's'} left` : 'already ended'; } catch {} };
+  leftEl.addEventListener('input', fromLeft); endEl.addEventListener('change', fromEnd); if (endEl.value) fromEnd();
+  for (const r of f.querySelectorAll('input[name="when"]')) r.addEventListener('change', () => { f.elements.from.hidden = f.querySelector('input[name="when"]:checked').value !== 'date'; });
+  sync();
+}
+function billEditSheet(id) {
+  const o = F.byId(W().obligations, id);
+  const f = sheet({title: 'Edit ' + o.name, wide: true, body: billForm(o), submit: 'Save changes', async onSubmit(f) {
+    const b2 = readBill(f), terms = JSON.stringify({...b2, endDate: null});
+    const when = f.querySelector('input[name="when"]:checked')?.value, from = when === 'date' ? val(f, 'from') : F.nextOpenDue(W(), id) || today();
+    await act(d => {
+      F.updateObligationDetails(d, id, {...readBillDetails(f), name: val(f, 'name'), payee: val(f, 'payee'), categoryId: val(f, 'categoryId'), notes: val(f, 'notes')});
+      if (terms !== f.dataset.terms) F.reviseObligation(d, id, {...b2, endDate: F.currentVersion(F.byId(d.obligations, id)).endDate, from});
+      if ((b2.endDate || null) !== (F.currentVersion(F.byId(d.obligations, id)).endDate || null)) F.setObligationEnd(d, id, b2.endDate);
+    }, 'Saved.');
+  }});
+  wireBillForm(f);
+  try { f.dataset.terms = JSON.stringify({...readBill(f), endDate: null}); } catch { f.dataset.terms = ''; }
 }
 
 // ---------- activity ----------
@@ -476,7 +536,7 @@ function activityView() {
   return `<div class="row between"><h1>Activity</h1><div class="row"><button class="btn primary" data-act="add-entry" data-kind="expense">Add entry</button><button class="btn" data-act="import">Import a CSV</button></div></div>
   <input type="search" id="act-search" placeholder="Search entries" value="${esc(q)}" aria-label="Search entries" style="margin:12px 0;width:min(420px,100%)">
   ${list.length ? `<div class="card list">${list.map(j => { const amt = amountOf(j), neutral = ['transfer', 'card-payment', 'loan-payment', 'loan-draw', 'reimburse'].includes(j.type);
-    return `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${acctName(j) ? ' · ' + esc(acctName(j)) : ''}${j.categoryId && !neutral ? ' · ' + catName(j.categoryId) : ''}</div></div>${j.reversedBy ? chip('reversed', 'quiet') : ''}<div class="num">${neutral ? money(amt) : money(amt, {sign: true})}</div>${j.reversedBy || j.reversalOf ? '' : `<button class="btn sm" data-act="reverse" data-id="${j.id}" aria-label="Reverse ${esc(j.memo)}">Reverse</button>`}</div>`; }).join('')}</div>`
+    return `<div class="item"><div class="main"><div class="title">${esc(j.memo || JOURNAL_LABEL[j.type])}</div><div class="sub">${dateLabel(j.date)} · ${esc(JOURNAL_LABEL[j.type] || j.type)}${acctName(j) ? ' · ' + esc(acctName(j)) : ''}${j.categoryId && !neutral ? ' · ' + catName(j.categoryId) : ''}</div></div>${j.reversedBy ? chip('reversed', 'quiet') : ''}<div class="num">${neutral ? money(amt) : money(amt, {sign: true})}</div>${editableEntry(ws, j) ? `<button class="btn sm" data-act="edit-entry" data-id="${j.id}" aria-label="Edit ${esc(j.memo)}">Edit</button>` : ''}${j.reversedBy || j.reversalOf ? '' : `<button class="btn sm" data-act="reverse" data-id="${j.id}" aria-label="Reverse ${esc(j.memo)}">Reverse</button>`}</div>`; }).join('')}</div>`
     : `<div class="card empty"><h2>No entries ${q ? 'match' : 'yet'}</h2><p>Add expenses as they happen, or import a CSV from your bank.</p></div>`}`;
 }
 // Quick add: the phone-first way to record spending. Amount first (number pad), then one tap each for category and account.
@@ -490,8 +550,20 @@ function usage(ws, days = 120) {
   for (const o of ws.obligations) if (o.status === 'active' && o.categoryId) cats[o.categoryId] = (cats[o.categoryId] || 0) + .5;
   return {cats, accts, used};
 }
-function quickAddSheet(kind = 'expense') {
-  const ws = W();
+// A plain expense, income or transfer can be corrected: the original is reversed on its own date and the corrected one recorded.
+function editableEntry(ws, j) {
+  if (!['expense', 'card-purchase', 'income', 'transfer'].includes(j.type) || j.reversedBy || j.reversalOf) return false;
+  if (j.postings.filter(p => p.l.startsWith('exp:')).length > 1 || j.postings.some(p => p.cur && p.cur !== j.currency)) return false;
+  if (ws.occurrences.some(o => o.settlements?.some(st => st.journalId === j.id && !st.auto)) || ws.incomeOccurrences.some(o => o.journalId === j.id)) return false;
+  return true;
+}
+function entryParts(j) {
+  const exp = j.postings.find(p => p.l.startsWith('exp:')), inc = j.postings.find(p => p.l.startsWith('inc:')), accts = j.postings.filter(p => p.l.startsWith('acct:'));
+  const kind = j.type === 'income' ? 'income' : j.type === 'transfer' ? 'transfer' : 'expense', amountMinor = exp ? exp.d - exp.c : inc ? inc.c - inc.d : accts.find(p => p.d)?.d;
+  return {kind, amountMinor, categoryId: exp ? exp.l.slice(4) : inc ? inc.l.slice(4) : null, accountId: j.accountId || accts.find(p => kind === 'income' ? p.d : p.c)?.l.slice(5), toId: kind === 'transfer' ? accts.find(p => p.d)?.l.slice(5) : null};
+}
+function quickAddSheet(kind = 'expense', edit = null) {
+  const ws = W(), was = edit ? entryParts(edit) : null; if (was) kind = was.kind;
   if (!ws.accounts.some(a => !a.archived)) { toast('Add an account first.'); return accountSheet(); }
   const u = usage(ws), byUse = (list, counts) => [...list].sort((a, b) => (counts[b.id] || 0) - (counts[a.id] || 0));
   const remembered = (() => { try { return localStorage.getItem('fundit.lastAccount'); } catch { return null; } })();
@@ -500,35 +572,36 @@ function quickAddSheet(kind = 'expense') {
   const cats = k => byUse(ws.categories.filter(c => c.kind === k && !c.archived), u.cats);
   const chips = (name, items, selected, more = 0) => `<div class="qa-chips" role="radiogroup">${items.map((x, i) => `<label class="qa-chip${more && i >= more ? ' extra' : ''}"><input type="radio" name="${name}" value="${x.id}" ${x.id === selected ? 'checked' : ''}><span>${esc(x.name)}</span></label>`).join('')}${more && items.length > more ? `<button type="button" class="qa-chip more" data-more>More…</button>` : ''}</div>`;
   const yesterday = F.addDays(today(), -1);
-  const f = sheet({title: 'Quick add', submit: 'Add', body: `
-    <div class="qa-kinds" role="radiogroup" aria-label="Kind of entry">${[['expense', 'Spent'], ['income', 'Received'], ['transfer', 'Moved']].map(([k, l]) => `<label><input type="radio" name="kind" value="${k}" ${k === kind ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
-    <label class="qa-amount"><span class="cur" aria-hidden="true">${esc(F.formatMoney(0, cur()).replace(/[\d.,\s]/g, ''))}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" required></label>
-    <div data-for="expense"><div class="qa-label">Category</div>${chips('categoryId', cats('expense'), cats('expense').find(c => u.used[c.id])?.id, 8)}</div>
-    <div data-for="income"><div class="qa-label">Category</div>${chips('incomeCategoryId', cats('income'), cats('income').find(c => u.used[c.id])?.id || cats('income')[0]?.id)}</div>
-    <div data-for="expense"><div class="qa-label">Paid from</div>${chips('accountId', accts('expense'), pickAcct(accts('expense')))}</div>
-    <div data-for="income"><div class="qa-label">Into</div>${chips('incomeAccountId', accts('income'), pickAcct(accts('income')))}</div>
-    <div data-for="transfer"><div class="qa-label">From</div>${chips('fromId', accts('transfer'), pickAcct(accts('transfer')))}<div class="qa-label">To</div>${chips('toId', accts('transfer'), accts('transfer').find(a => a.id !== pickAcct(accts('transfer')))?.id)}</div>
-    <input name="memo" class="qa-memo" placeholder="Note (optional)" autocomplete="off">
-    <div class="qa-dates" role="radiogroup" aria-label="Date"><label><input type="radio" name="when" value="${today()}" checked><span>Today</span></label><label><input type="radio" name="when" value="${yesterday}"><span>Yesterday</span></label><label class="qa-other"><input type="radio" name="when" value="other"><span>Other day</span></label>${dateInput('date', today(), 'hidden aria-label="Date"')}</div>
-    <button type="button" class="linklike small" data-full>Card payment, loan, refund, someone paid for me…</button>`,
+  const f = sheet({title: edit ? 'Edit entry' : 'Quick add', submit: 'Add', body: `
+    ${edit ? '' : ''}<div class="qa-kinds" role="radiogroup" aria-label="Kind of entry"${edit ? ' hidden' : ''}>${[['expense', 'Spent'], ['income', 'Received'], ['transfer', 'Moved']].map(([k, l]) => `<label><input type="radio" name="kind" value="${k}" ${k === kind ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+    <label class="qa-amount"><span class="cur" aria-hidden="true">${esc(F.formatMoney(0, cur()).replace(/[\d.,\s]/g, ''))}</span><input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount" required value="${was?.amountMinor ? (was.amountMinor / 10 ** F.minorDigits(cur())).toFixed(F.minorDigits(cur())) : ''}"></label>
+    <div data-for="expense"><div class="qa-label">Category</div>${chips('categoryId', cats('expense'), was?.kind === 'expense' ? was.categoryId : cats('expense').find(c => u.used[c.id])?.id, was ? 99 : 8)}</div>
+    <div data-for="income"><div class="qa-label">Category</div>${chips('incomeCategoryId', cats('income'), was?.kind === 'income' ? was.categoryId : cats('income').find(c => u.used[c.id])?.id || cats('income')[0]?.id)}</div>
+    <div data-for="expense"><div class="qa-label">Paid from</div>${chips('accountId', accts('expense'), was?.kind === 'expense' ? was.accountId : pickAcct(accts('expense')))}</div>
+    <div data-for="income"><div class="qa-label">Into</div>${chips('incomeAccountId', accts('income'), was?.kind === 'income' ? was.accountId : pickAcct(accts('income')))}</div>
+    <div data-for="transfer"><div class="qa-label">From</div>${chips('fromId', accts('transfer'), was?.kind === 'transfer' ? was.accountId : pickAcct(accts('transfer')))}<div class="qa-label">To</div>${chips('toId', accts('transfer'), was?.kind === 'transfer' ? was.toId : accts('transfer').find(a => a.id !== pickAcct(accts('transfer')))?.id)}</div>
+    <input name="memo" class="qa-memo" placeholder="Note (optional)" autocomplete="off" value="${esc(edit?.memo || '')}">
+    <div class="qa-dates" role="radiogroup" aria-label="Date"><label><input type="radio" name="when" value="${today()}" ${!edit || edit.date === today() ? 'checked' : ''}><span>Today</span></label><label><input type="radio" name="when" value="${yesterday}" ${edit?.date === yesterday ? 'checked' : ''}><span>Yesterday</span></label><label class="qa-other"><input type="radio" name="when" value="other" ${edit && edit.date !== today() && edit.date !== yesterday ? 'checked' : ''}><span>Other day</span></label>${dateInput('date', edit?.date || today(), edit && edit.date !== today() && edit.date !== yesterday ? 'aria-label="Date"' : 'hidden aria-label="Date"')}</div>
+    ${edit ? '<p class="small muted">Saving replaces the entry: the original is reversed on its own date and the corrected one is recorded.</p>' : '<button type="button" class="linklike small" data-full>Card payment, loan, refund, someone paid for me…</button>'}`,
     async onSubmit(f) {
       const k = f.elements.kind.value, date = f.elements.when.value === 'other' ? val(f, 'date') : f.elements.when.value, amountMinor = readMoney(f, 'amount'), memo = val(f, 'memo');
       const pick = n => f.querySelector(`input[name="${n}"]:checked`)?.value;
       let label = '';
       await act(d => {
+        if (edit) F.reverseJournal(d, edit.id, {date: edit.date, memo: 'Corrected: ' + (edit.memo || edit.type)});
         if (k === 'expense') { const c = pick('categoryId'), a = pick('accountId'); if (!c) throw Error('Tap a category.'); if (!a) throw Error('Choose the account you paid from.'); F.recordExpense(d, {date, accountId: a, amountMinor, categoryId: c, memo: memo || F.byId(d.categories, c)?.name || 'Expense'}); label = F.byId(d.categories, c)?.name; try { localStorage.setItem('fundit.lastAccount', a); } catch {} }
         else if (k === 'income') { const a = pick('incomeAccountId'); F.recordIncome(d, {date, accountId: a, amountMinor, categoryId: pick('incomeCategoryId'), memo: memo || 'Income'}); label = 'income'; }
         else { const from = pick('fromId'), to = pick('toId'); if (!from || !to || from === to) throw Error('Choose two different accounts.'); F.recordTransfer(d, {date, fromId: from, toId: to, amountMinor, memo: memo || 'Transfer'}); label = 'moved'; }
       });
-      toast(`Added ${plain(amountMinor)}${label ? ' · ' + label : ''}`);
+      toast(`${edit ? 'Saved' : 'Added'} ${plain(amountMinor)}${label ? ' · ' + label : ''}`);
     }});
-  const sync = () => { const k = f.elements.kind.value; for (const el of f.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== k; f.querySelector('[data-submit]').textContent = {expense: 'Add expense', income: 'Add income', transfer: 'Move money'}[k]; };
+  const sync = () => { const k = f.elements.kind.value; for (const el of f.querySelectorAll('[data-for]')) el.hidden = el.dataset.for !== k; f.querySelector('[data-submit]').textContent = edit ? 'Save changes' : {expense: 'Add expense', income: 'Add income', transfer: 'Move money'}[k]; };
   for (const r of f.querySelectorAll('input[name="kind"]')) r.addEventListener('change', sync); sync();
   for (const r of f.querySelectorAll('input[name="when"]')) r.addEventListener('change', () => { f.elements.date.hidden = f.elements.when.value !== 'other'; if (!f.elements.date.hidden) f.elements.date.focus(); });
   f.addEventListener('change', () => { f.querySelector('[data-error]').hidden = true; });
   for (const m of f.querySelectorAll('[data-more]')) m.onclick = () => { m.closest('.qa-chips').classList.add('open'); m.remove(); };
-  f.querySelector('[data-full]').onclick = () => { $('#sheet').close(); entrySheet(f.elements.kind.value === 'transfer' ? 'transfer' : f.elements.kind.value); };
-  setTimeout(() => f.elements.amount.focus(), 50);
+  if (!edit) f.querySelector('[data-full]').onclick = () => { $('#sheet').close(); entrySheet(f.elements.kind.value === 'transfer' ? 'transfer' : f.elements.kind.value); };
+  if (!edit) setTimeout(() => f.elements.amount.focus(), 50);
 }
 function entrySheet(kind = 'expense') {
   const ws = W();
@@ -680,7 +753,7 @@ function accountsView() {
   if (route.id) { const a = F.byId(ws.accounts, route.id); if (a) return accountDetail(a); }
   const groups = [['Cash, bank and e-wallets', a => F.isLiquid(a)], ['Time deposits (not counted as spendable)', a => a.type === 'bank' && a.subtype === 'time-deposit' && !a.archived], ['Money owed to me', a => a.type === 'receivable' && !a.archived], ['Property, vehicles and other assets (estimated value)', a => a.type === 'asset' && !a.archived], ['Credit cards and loans (amount I owe)', a => F.isLiability(a) && !a.archived], ['Money I hold for someone', a => a.type === 'custody' && !a.archived], ['Archived', a => a.archived]];
   return `<div class="row between"><h1>Accounts</h1><button class="btn primary" data-act="add-account">Add an account</button></div>
-  ${groups.map(([label, test]) => { const list = ws.accounts.filter(test); return list.length ? `<div class="section-title"><h2>${label}</h2></div><div class="card list">${list.map(a => `<a class="item" href="#accounts/${a.id}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(a.name)}${a.masked ? ` ··${esc(a.masked)}` : ''}</div><div class="sub">${a.purpose ? esc(a.purpose) + ' · ' : ''}${esc(typeLabel(a))}${a.currency !== cur() ? ' · ' + esc(a.currency) : ''} · ${a.type === 'asset' ? assetLine(a) : a.reconciledAt ? 'checked ' + dateLabel(a.reconciledAt) : 'not checked against a statement'}</div></div><div class="num">${money(F.balance(ws, a.id), {currency: a.currency})}</div></a>`).join('')}</div>` : ''; }).join('') || `<div class="card empty"><h2>No accounts yet</h2><p>Add each place you keep or owe money, with today’s balance.</p><button class="btn primary" data-act="add-account">Add an account</button></div>`}
+  ${groups.map(([label, test]) => { const list = ws.accounts.filter(test); return list.length ? `<div class="section-title"><h2>${label}</h2></div><div class="card list">${list.map(a => `<a class="item" href="#accounts/${a.id}" style="text-decoration:none;color:inherit"><div class="main"><div class="title">${esc(a.name)}${a.masked ? ` ··${esc(a.masked)}` : ''}</div><div class="sub">${a.purpose ? esc(a.purpose) + ' · ' : ''}${esc(typeLabel(a))}${a.currency !== cur() ? ' · ' + esc(a.currency) : ''} · ${a.type === 'asset' ? assetLine(a) : a.reconciledAt ? 'checked ' + dateLabel(a.reconciledAt) : 'not checked against a statement'}</div></div><div class="num">${a.balanceUnknown ? chip('balance not set', 'warn') : money(F.balance(ws, a.id), {currency: a.currency})}</div></a>`).join('')}</div>` : ''; }).join('') || `<div class="card empty"><h2>No accounts yet</h2><p>Add each place you keep or owe money, with today’s balance.</p><button class="btn primary" data-act="add-account">Add an account</button></div>`}
   <div class="section-title"><h2>People</h2><button class="btn sm" data-act="add-person">Add a person</button></div>
   <div class="card list">${ws.people.length ? ws.people.map(p => { const owe = F.owedTo(ws, p.id); return `<div class="item"><div class="main">${esc(p.name)}</div><div class="sub">${owe ? `You owe ${money(owe)}` : ''}</div></div>`; }).join('') : '<p class="muted">Add people you support, share costs with, or who pay for things for you.</p>'}</div>`;
 }
@@ -773,10 +846,10 @@ function editAccountSheet(a) {
     <p class="small muted">Starting balance is what the account held on the “As of” date, before anything you recorded in FundIt. Correcting it keeps every later entry and is noted in the history.</p>
     ${lim.busy ? `<p class="small muted">This account has entries, so ${lim.types.length > 1 ? 'it can change only between cash, bank and e-wallet' : 'its type stays the same'}, and its currency stays ${esc(a.currency)}. To change those, add a new account and archive this one.</p>` : ''}
     <p class="small muted">Never enter full card numbers, CVVs or passwords.</p>`,
-    async onSubmit(f) { const input = readAccount(f); await act(d => F.updateAccount(d, a.id, input), 'Account updated.'); }});
+    async onSubmit(f) { const input = readAccount(f); if (a.balanceUnknown && !val(f, 'opening')) delete input.openingMinor; await act(d => F.updateAccount(d, a.id, input), 'Account updated.'); }});
   const el = f.elements, set = (n, v) => { if (el[n] && v != null) el[n].value = v; };
   set('name', a.name); set('subtype', a.type === 'bank' ? a.subtype : null); set('assetkind', a.type === 'asset' ? a.subtype : null);
-  set('linkedLoanId', a.linkedLoanId || ''); set('opening', amount(open.amountMinor)); set('openingDate', open.date); set('institution', a.institution); set('masked', a.masked);
+  set('linkedLoanId', a.linkedLoanId || ''); set('opening', a.balanceUnknown ? '' : amount(open.amountMinor)); if (a.balanceUnknown) el.opening.placeholder = 'Not known yet'; set('openingDate', open.date); set('institution', a.institution); set('masked', a.masked);
   set('limit', amount(a.creditLimitMinor)); set('currency', a.currency); set('purpose', a.purpose || '');
   set('rate', a.ratePct ?? ''); set('payment', amount(a.paymentMinor)); set('life', a.depreciation?.lifeYears ?? ''); set('endvalue', amount(a.depreciation?.residualMinor));
   for (const o of el.type.options) o.disabled = !lim.types.includes(o.value);
@@ -963,6 +1036,7 @@ document.addEventListener('click', async ev => {
       case 'add-person': sheet({title: 'Add a person', body: field('Name', '<input name="name" required>'), onSubmit: async f => { await act(d => F.addPerson(d, {name: val(f, 'name')}), 'Added.'); }}); break;
       case 'add-entry': quickAddSheet(b.dataset.kind === 'transfer' ? 'transfer' : b.dataset.kind); break;
       case 'quick-add': quickAddSheet(); break;
+      case 'edit-entry': quickAddSheet(null, F.byId(ws.journals, id)); break;
       case 'more-sections': sheet({title: 'FundIt', submit: '', body: `<nav class="more-list">${SECTIONS.map(([id, label]) => `<a href="#${id}" onclick="this.closest('dialog').close()">${esc(label)}</a>`).join('')}</nav>`}); break;
       case 'import': importSheet(); break;
       case 'import-profile': profileImportSheet(); break;
@@ -985,9 +1059,11 @@ document.addEventListener('click', async ev => {
         const twice = () => { f.elements.day1.closest('label, .field, div').hidden = f.elements.freq.value !== 'semimonthly'; }; f.elements.freq.addEventListener('change', twice); twice();
         break;
       }
-      case 'add-bill': sheet({title: 'Add a bill or commitment', wide: true, body: billForm(null), onSubmit: async f => {
-        const b2 = readBill(f); await act(d => F.addObligation(d, {name: val(f, 'name'), payee: val(f, 'payee'), categoryId: val(f, 'categoryId'), ...readBillDetails(f), ...b2}), 'Bill added.'); }}); wireBillForm($('#sheet-form')); break;
-      case 'edit-bill': sheet({title: 'Change ' + F.byId(ws.obligations, id).name, wide: true, body: billForm(F.byId(ws.obligations, id)) + '<p class="small muted">Amount, schedule and funding apply from the date you choose; earlier due dates keep their old terms, and due dates already funded or paid are not changed. Accounts and people apply at once.</p>', onSubmit: async f => { const b2 = readBill(f); await act(d => { F.updateObligationDetails(d, id, readBillDetails(f)); return F.reviseObligation(d, id, {...b2, from: val(f, 'from')}); }, 'Saved.'); }}); wireBillForm($('#sheet-form')); break;
+      case 'add-bill': { const f = sheet({title: 'Add a bill or commitment', wide: true, body: billForm(null), submit: 'Add bill', onSubmit: async f => {
+        const b2 = readBill(f); await act(d => F.addObligation(d, {name: val(f, 'name'), payee: val(f, 'payee'), categoryId: val(f, 'categoryId'), notes: val(f, 'notes'), ...readBillDetails(f), ...b2}), 'Bill added.'); }}); wireBillForm(f); break; }
+      case 'edit-bill': billEditSheet(id); break;
+      case 'end-bill': { const o = F.byId(ws.obligations, id); sheet({title: 'When does ' + o.name + ' end?', submit: 'Save', body: `<div class="form">${field('Last payment', `<input type="date" name="endDate" value="${esc(F.currentVersion(o).endDate || '')}">`)}${field('or payments left', '<input name="n" type="number" min="1" max="600">')}</div><p class="small muted">Due dates after the last payment disappear; payments already made stay. Leave both empty to remove the end date.</p>`,
+        onSubmit: async f => { const n = Number(val(f, 'n')); await act(d => F.setObligationEnd(d, id, n ? F.endAfterPayments(d, F.byId(d.obligations, id), n) : val(f, 'endDate') || null), 'Saved.'); }}); break; }
       case 'bill-status': if (b.dataset.status === 'retired' && !confirm('End this commitment? Its history stays; no new due dates are created.')) break; await act(d => F.setObligationStatus(d, id, b.dataset.status), 'Saved.'); break;
       case 'bill-filter': sessionStorage.setItem('fundit.bills', id); render(); break;
       case 'skip': if (confirm('Skip this due date? It will no longer be planned or shown as due.')) await act(d => F.cancelOccurrence(d, id), 'Skipped.'); break;
