@@ -137,11 +137,11 @@ try {
           draw([[.2, .9], [.3, .9], [.4, .9]], {pressure: .5, twist: 180}); const along = Math.max(...widths().slice(1));
           draw([[.5, .6], [.5, .65], [.5, .7]], {pressure: .5, twist: 180}); const across = Math.max(...widths().slice(1));
           const tool = window.editor.pages()[0].strokes.at(-1).tool;
-          return {hover, light, heavy, along, across, tool, shade, tiltShade: tilted.points[3], tiltWidth: tilted.points[2]};
+          return {hover, light, heavy, along, across, tool, shade, tiltShade: tilted.points[3], tiltWidth: tilted.points[2], probe: (() => { const e = new PointerEvent('pointermove', {pointerType: 'pen', tiltX: 55, tiltY: 20, altitudeAngle: .5}); return [e.tiltX, e.tiltY, e.altitudeAngle, typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents().map(c => [c.tiltX, c.altitudeAngle, c.pressure]) : null]; })()};
         });
         assert.ok(pencil.hover.shown && pencil.hover.width >= 4, 'hover shows where the nib will land');
         assert.ok(pencil.heavy > pencil.light * 1.5, 'pressure makes the pencil heavier');
-        assert.ok(pencil.tiltWidth > pencil.heavy * 1.5 && pencil.tiltShade < pencil.shade, 'a pencil laid low shades wider and lighter');
+        assert.ok(pencil.tiltWidth > pencil.heavy * 1.5 && pencil.tiltShade < pencil.shade, 'a pencil laid low shades wider and lighter: ' + JSON.stringify(pencil));
         assert.equal(pencil.tool, 'fountain'); assert.ok(pencil.across > pencil.along * 2, 'the broad nib is wide across, thin along');
         // Tapping the tool in use goes back to the previous tool (one-tap pen/eraser switch)
         await page.getByRole('button', {name: 'Fountain pen', exact: true}).click();
