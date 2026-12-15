@@ -26,6 +26,9 @@ const origin = 'http://127.0.0.1:' + server.address().port;
 const shots = process.env.SHOTS; if (shots) mkdirSync('/tmp/sk', {recursive: true});
 
 async function stroke(page, n, from, to) {
+  // bring the part of the page being written on to the middle of the screen
+  await page.evaluate(([n, fy]) => { const w = document.querySelectorAll('.nb-page')[n], r = w.getBoundingClientRect(), sc = document.querySelector('.note-canvas'), v = sc.getBoundingClientRect(), y = r.top + r.height * fy; if (y < v.top + 60 || y > v.bottom - 60) sc.scrollTop += y - (v.top + v.height / 2); }, [n, (from[1] + to[1]) / 2]);
+  await page.waitForTimeout(50);
   const box = await page.locator('.nb-page').nth(n).boundingBox();
   await page.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]);
   await page.mouse.down();
@@ -54,29 +57,32 @@ try {
         assert.ok(Math.abs(ratio - 210 / 148) < .02, 'A5 page');
         assert.match(await page.locator('.nb-no').first().textContent(), /Page 1 of 1/);
         // Every control is a labelled touch-size button
-        for (const label of ['Pen', 'Fountain pen', 'Highlighter', 'Eraser', 'Straight line', 'Undo', 'Redo', 'Add page', 'Pages', 'Paper style', 'Draw with finger']) {
-          const b = page.getByRole('button', {name: label, exact: true}); const box = await b.boundingBox();
+        for (const label of ['Pencil', 'Technical pen', 'Fountain pen', 'Marker', 'Highlighter', 'Blender', 'Eraser', 'Select', 'Tool settings', 'Undo', 'Redo', 'Zoom in', 'Zoom out', 'Ruler', 'Add page', 'Pages', 'Paper style', 'Draw with finger']) {
+          const b = page.getByRole('button', {name: label, exact: true}); await b.scrollIntoViewIfNeeded(); const box = await b.boundingBox();
           assert.ok(box && box.width >= 36 && box.height >= 36, label + ' is a touch target');
         }
-        // Write, then highlight, then erase the highlight, then undo the erase
+        assert.equal(await page.getByRole('button', {name: 'Pencil', exact: true}).getAttribute('aria-pressed'), 'true', 'the pencil is the first tool');
+        // Write with the technical pen, then highlight, then erase the highlight as a whole stroke, then undo
+        await page.getByRole('button', {name: 'Technical pen', exact: true}).click();
         await stroke(page, 0, [.2, .3], [.7, .32]);
         await stroke(page, 0, [.2, .4], [.6, .42]);
         await page.getByRole('button', {name: 'Highlighter', exact: true}).click();
         await stroke(page, 0, [.2, .5], [.7, .5]);
         let strokes = await page.evaluate(() => window.editor.pages()[0].strokes.map(s => s.tool));
-        assert.deepEqual(strokes, ['pen', 'pen', 'highlighter']);
+        assert.deepEqual(strokes, ['technical', 'technical', 'highlighter']);
+        await page.evaluate(() => { window.editor.state().settings.eraser.mode = 'stroke'; });
         await page.getByRole('button', {name: 'Eraser', exact: true}).click();
         await stroke(page, 0, [.45, .45], [.46, .55]);
         strokes = await page.evaluate(() => window.editor.pages()[0].strokes.map(s => s.tool));
-        assert.deepEqual(strokes, ['pen', 'pen'], 'the eraser removes the stroke it touches');
+        assert.deepEqual(strokes, ['technical', 'technical'], 'the whole-stroke eraser removes the stroke it touches');
         await page.getByRole('button', {name: 'Undo', exact: true}).click();
         assert.equal(await page.evaluate(() => window.editor.pages()[0].strokes.length), 3, 'undo brings it back');
-        // Pen widths follow pressure but stay in millimetres on paper
-        const w = await page.evaluate(() => window.editor.pages()[0].strokes[0].points[2]);
-        assert.ok(w > .2 && w < 1.2, 'pen width ' + w + ' mm');
+        // The technical pen keeps its set width, in millimetres on paper
+        const w = await page.evaluate(() => window.editor.pages()[0].strokes[0].points.filter((_, i) => i % 3 === 2));
+        assert.ok(w.every(x => Math.abs(x - .35) < .01), 'technical pen width ' + w.slice(0, 3));
         if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-writing.png`});
         // A second page, as a daily planner for a set date
-        await page.getByRole('button', {name: 'Pen', exact: true}).click();
+        await page.getByRole('button', {name: 'Technical pen', exact: true}).click();
         await page.getByRole('button', {name: 'Add page', exact: true}).click();
         await page.locator('.nb-page').nth(1).waitFor();
         assert.match(await page.locator('.nb-no').nth(1).textContent(), /Page 2 of 2/);
@@ -120,25 +126,29 @@ try {
           fire('pointermove', .5, .8, {buttons: 0});
           const dot = document.querySelector('.nb-hover'), hover = {shown: !dot.hidden, width: parseFloat(dot.style.width)};
           const draw = (pts, extra) => { fire('pointerdown', ...pts[0], {buttons: 1, ...extra}); for (const p of pts.slice(1)) fire('pointermove', ...p, {buttons: 1, ...extra}); fire('pointerup', ...pts.at(-1), {buttons: 0, ...extra}); };
-          const widths = () => { const s = window.editor.pages()[0].strokes.at(-1); return s.points.filter((_, i) => i % 3 === 2); };
+          const widths = () => { const s = window.editor.pages()[0].strokes.at(-1), st = s.stride === 4 ? 4 : 3; return s.points.filter((_, i) => i % st === 2); };
+          document.querySelector('[aria-label="Pencil"]').click();
           draw([[.2, .85], [.3, .85], [.4, .85]], {pressure: .2}); const light = Math.max(...widths());
           draw([[.2, .88], [.3, .88], [.4, .88]], {pressure: .9}); const heavy = Math.max(...widths());
+          const shade = window.editor.pages()[0].strokes.at(-1).points[3];
+          draw([[.2, .8], [.3, .8], [.4, .8]], {pressure: .9, tiltX: 55, tiltY: 20}); const tilted = window.editor.pages()[0].strokes.at(-1);
           document.querySelector('[aria-label="Fountain pen"]').click();
           // Nib rolled to 180° (flat, like 0°): a horizontal stroke runs along the nib (thin), a vertical one across it (wide)
           draw([[.2, .9], [.3, .9], [.4, .9]], {pressure: .5, twist: 180}); const along = Math.max(...widths().slice(1));
           draw([[.5, .6], [.5, .65], [.5, .7]], {pressure: .5, twist: 180}); const across = Math.max(...widths().slice(1));
           const tool = window.editor.pages()[0].strokes.at(-1).tool;
-          return {hover, light, heavy, along, across, tool};
+          return {hover, light, heavy, along, across, tool, shade, tiltShade: tilted.points[3], tiltWidth: tilted.points[2]};
         });
         assert.ok(pencil.hover.shown && pencil.hover.width >= 4, 'hover shows where the nib will land');
-        assert.ok(pencil.heavy > pencil.light * 1.5, 'pressure makes the line heavier');
+        assert.ok(pencil.heavy > pencil.light * 1.5, 'pressure makes the pencil heavier');
+        assert.ok(pencil.tiltWidth > pencil.heavy * 1.5 && pencil.tiltShade < pencil.shade, 'a pencil laid low shades wider and lighter');
         assert.equal(pencil.tool, 'fountain'); assert.ok(pencil.across > pencil.along * 2, 'the broad nib is wide across, thin along');
         // Tapping the tool in use goes back to the previous tool (one-tap pen/eraser switch)
         await page.getByRole('button', {name: 'Fountain pen', exact: true}).click();
-        assert.equal(await page.getByRole('button', {name: 'Pen', exact: true}).getAttribute('aria-pressed'), 'true');
+        assert.equal(await page.getByRole('button', {name: 'Pencil', exact: true}).getAttribute('aria-pressed'), 'true');
         await page.getByRole('button', {name: 'Eraser', exact: true}).click();
         await page.getByRole('button', {name: 'Eraser', exact: true}).click();
-        assert.equal(await page.getByRole('button', {name: 'Pen', exact: true}).getAttribute('aria-pressed'), 'true', 'eraser ⇄ pen in one tap');
+        assert.equal(await page.getByRole('button', {name: 'Pencil', exact: true}).getAttribute('aria-pressed'), 'true', 'eraser ⇄ pencil in one tap');
         // Escape closes only the pop-up (the note editor checks closePanels() before closing the note)
         await page.getByRole('button', {name: 'Paper style', exact: true}).click();
         assert.equal(await page.evaluate(() => window.editor.closePanels()), true);
@@ -156,7 +166,71 @@ try {
         assert.equal(await page.evaluate(n => window.editor.pages()[n].strokes.length, last), 1, 'the short middle stroke stays');
         await page.getByRole('button', {name: 'Undo', exact: true}).click();
         assert.deepEqual(await page.evaluate(n => window.editor.pages()[n].strokes.map(s => s.points[1].toFixed(1)), last), ids, 'same order after undo');
-        await page.getByRole('button', {name: 'Pen', exact: true}).click();
+        await page.evaluate(() => { window.editor.state().settings.eraser.mode = 'partial'; });
+        // Partial eraser: removes only the ink it passes over, as an eraser stroke kept with the page
+        const inked = n => page.evaluate(n => { const c = document.querySelectorAll('.nb-page')[n].querySelectorAll('canvas')[1], d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let k = 0, h = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] > 20) k++; h = (h * 31 + d[i]) | 0; } return {k, h}; }, n);
+        await page.getByRole('button', {name: 'Marker', exact: true}).click();
+        await stroke(page, last, [.15, .7], [.85, .7]);
+        const unerased = await inked(last);
+        await page.getByRole('button', {name: 'Eraser', exact: true}).click();
+        await stroke(page, last, [.5, .6], [.51, .8]);
+        const after = await inked(last); // after erasing
+        assert.ok(after.k < unerased.k, 'the partial eraser removes ink'); assert.equal(await page.evaluate(n => window.editor.pages()[n].strokes.at(-1).tool, last), 'erase');
+        assert.ok(await page.evaluate(n => window.editor.pages()[n].strokes.filter(s => s.tool === 'marker').length, last) === 1, 'the marker stroke itself is kept');
+        // Blender: smudges the ink it passes over
+        await page.getByRole('button', {name: 'Pencil', exact: true}).click();
+        await stroke(page, last, [.15, .55], [.85, .56]);
+        const unblended = await inked(last);
+        await page.getByRole('button', {name: 'Blender', exact: true}).click();
+        await stroke(page, last, [.3, .5], [.32, .62]);
+        assert.notEqual((await inked(last)).h, unblended.h, 'the blender moves ink'); assert.equal(await page.evaluate(n => window.editor.pages()[n].strokes.at(-1).tool, last), 'blend');
+        // Ruler: a wobbly line started just outside its edge runs straight along it, at the ruler's angle
+        const straight = await page.evaluate(n => {
+          window.editor.setRuler({page: n, cx: 74, cy: 60, angle: 30});
+          const ed = window.editor, wrap = document.querySelectorAll('.nb-page')[n], r = wrap.getBoundingClientRect(), k = r.width / 148;
+          const a = 30 * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a), nx = -uy, ny = ux;
+          const at = (t, off) => [r.left + (74 + ux * t + nx * (7 + off)) * k, r.top + (60 + uy * t + ny * (7 + off)) * k];
+          document.querySelector('[aria-label="Technical pen"]').click();
+          const fire = (type, [x, y]) => wrap.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 91, pointerType: 'pen', pressure: .5, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1}));
+          fire('pointerdown', at(-40, 2)); for (let t = -38; t <= 40; t += 2) fire('pointermove', at(t, 2 + Math.sin(t) * 1.5)); fire('pointerup', at(40, 1));
+          const s = ed.pages()[n].strokes.at(-1), d = [];
+          for (let i = 0; i < s.points.length; i += 3) d.push((s.points[i] - 74) * nx + (s.points[i + 1] - 60) * ny);
+          return {spread: Math.max(...d) - Math.min(...d), len: Math.hypot(s.points.at(-3) - s.points[0], s.points.at(-2) - s.points[1])};
+        }, last);
+        assert.ok(straight.spread < .05 && straight.len > 70, 'ruled line is straight: ' + JSON.stringify(straight));
+        await page.getByRole('button', {name: 'Ruler', exact: true}).click(); // put the ruler away
+        // Select (rectangle): pick the straight line and move it 10 mm to the right; undo puts it back
+        await page.evaluate(() => { window.editor.state().settings.select.mode = 'rect'; });
+        await page.getByRole('button', {name: 'Select', exact: true}).click();
+        const moved = await page.evaluate(async n => {
+          const ed = window.editor, wrap = document.querySelectorAll('.nb-page')[n], r = wrap.getBoundingClientRect(), k = r.width / 148;
+          const P = (x, y) => [r.left + x * k, r.top + y * k];
+          const fire = (type, [x, y]) => wrap.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 92, pointerType: 'mouse', button: 0, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1}));
+          const line = ed.pages()[n].strokes.at(-1), x0 = line.points[0];
+          fire('pointerdown', P(30, 30)); fire('pointermove', P(120, 50)); fire('pointermove', P(125, 105)); fire('pointerup', P(125, 105));
+          const picked = ed.state().selected;
+          const mid = [(line.points[0] + line.points.at(-3)) / 2, (line.points[1] + line.points.at(-2)) / 2];
+          fire('pointerdown', P(...mid)); fire('pointermove', P(mid[0] + 5, mid[1])); fire('pointermove', P(mid[0] + 10, mid[1])); fire('pointerup', P(mid[0] + 10, mid[1]));
+          const after = ed.pages()[n].strokes.find(s => s.tool === 'technical' && Math.abs(s.points[0] - x0 - 10) < .2);
+          return {picked, moved: !!after};
+        }, last);
+        assert.ok(moved.picked >= 1 && moved.moved, 'selected ink moves: ' + JSON.stringify(moved));
+        await page.getByRole('button', {name: 'Delete selection', exact: true}).waitFor();
+        await page.getByRole('button', {name: 'Undo', exact: true}).click();
+        await page.getByRole('button', {name: 'Pencil', exact: true}).click();
+        // Zoom: pages are redrawn from the ink lines, so pixels per screen point stay at full sharpness when zoomed in
+        await page.getByRole('button', {name: 'Zoom in', exact: true}).click(); await page.getByRole('button', {name: 'Zoom in', exact: true}).click();
+        assert.equal(await page.getByRole('button', {name: 'Zoom to page width'}).textContent(), '156%');
+        const sharp = await page.evaluate(() => { const c = [...document.querySelectorAll('.nb-page canvas:nth-of-type(2)')].find(x => x.width > 0); return c.width / parseFloat(c.style.width) / Math.min(3, devicePixelRatio); });
+        assert.ok(sharp > .99, 'ink drawn at full screen resolution when zoomed: ' + sharp);
+        await page.getByRole('button', {name: 'Zoom to page width'}).click();
+        // Fine tuning: a setting changed in Tune is kept for next time
+        await page.getByRole('button', {name: 'Tool settings', exact: true}).click();
+        await page.getByLabel('Smoothing').fill('0.6');
+        assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('keepit-notebook-tools')).settings.pencil.smoothing), .6);
+        await page.getByRole('img', {name: 'Sample stroke'}).waitFor();
+        if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-tune.png`});
+        await page.evaluate(() => window.editor.closePanels());
         // A failed page picture (iPad low on memory) keeps the ink and the last good picture, then saves next time
         const before = await page.evaluate(async () => (await window.editor.read()).assets.map(a => a.id));
         await page.locator('.nb-page').nth(0).scrollIntoViewIfNeeded();
@@ -181,9 +255,10 @@ try {
           const again = window.nb.mountNotebook({element: document.getElementById('ed'), toolbar: document.getElementById('tools'), document: doc, assets, onChange() {}});
           await again.read();
           const after = again.pages().map(p => JSON.stringify(window.nb.pageRecord(p)));
-          return {figures: doc.content.length, notebook: window.nb.isNotebook(doc), alt: doc.content.every(n => n.attrs.alt === window.nb.PAGE_ALT), png: pngs.every(b => b[1] === 80 && b[2] === 78 && b[3] === 71), same: JSON.stringify(before) === JSON.stringify(after), names: assets.map(a => a.name)};
+          const bmp = await createImageBitmap(assets[0].blob); const width = bmp.width;
+          return {width, figures: doc.content.length, notebook: window.nb.isNotebook(doc), alt: doc.content.every(n => n.attrs.alt === window.nb.PAGE_ALT), png: pngs.every(b => b[1] === 80 && b[2] === 78 && b[3] === 71), same: JSON.stringify(before) === JSON.stringify(after), names: assets.map(a => a.name)};
         });
-        assert.equal(result.figures, 3); assert.ok(result.notebook && result.alt && result.png, 'pages are PNG figures'); assert.ok(result.same, 'reopened pages are identical');
+        assert.equal(result.figures, 3); assert.equal(result.width, Math.round(148 * 300 / 25.4), 'pages are saved at 300 dpi'); assert.ok(result.notebook && result.alt && result.png, 'pages are PNG figures'); assert.ok(result.same, 'reopened pages are identical');
         // A page saved without its ink record is kept exactly as it was: shown, never re-saved, not writable
         const locked = await page.evaluate(async () => {
           const c = document.createElement('canvas'); c.width = 296; c.height = 420; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 296, 420); x.fillStyle = '#c00'; x.fillRect(40, 40, 100, 20);

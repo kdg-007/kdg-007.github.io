@@ -1,7 +1,7 @@
 {
   "schema": "keepit.owner-live-release.v1",
   "buildId": "suite-travelit-map-lifecycle-20261113",
-  "entry": "/assets/library-app-2fd1ccf53778.js",
+  "entry": "/assets/library-app-3e9dcebbe6a2.js",
   "target": "OneDrive / KeepIt",
   "sourceArchiveSha256": "d55d4131aa28f25d96b718389b673de71ac3190ca974621dd5e7f6eec7feb51a",
   "privateSourceBase": "f9b7a3fc5473df6b6ef06542ec3f9f4a0953984f",
@@ -9,7 +9,7 @@
   "cloudSignInVerified": false,
   "cloudOriginalReadbackVerified": false,
   "files": {
-    "partners/connected/index.html": "3d8791ce51c4a04353c0874a34d5f13680daa983aae10abe7f93d5cd37f289ac",
+    "partners/connected/index.html": "c8787921e1e03fe6152de98aea364269265c3b3c69291b92a16057aff2018461",
     "partners/connected/owner-auth-callback.html": "0b54950fe912aa992dafa5c15f79fb020c5a50df96939ef20ceae032844c5e8e",
     "assets/chunk-SGTLM5CQ.js": "d8b3360139a617b3c6d7a53ec96230177ff6869b520a578c5bbea7f5529804f9",
     "assets/chunk-OZVKXUIX.js": "7d853cc51c52b7203db69e44c6d2fedcccc3c2712416f534f812c3dc5869aebc",
@@ -277,11 +277,11 @@
     "assets/keepit-onedrive-connect-dba725873b05.js": "dba725873b05d51cee9653b008e8c9384404c8a28ed266cdc79ecb42329bf089",
     "assets/keepit-note-drawing-69f9df31ae26.js": "69f9df31ae26997ce9688faab8a117debf792e021f22e2293a18a57877460f3b",
     "assets/keepit-note-editor-515d1ca29a89.js": "515d1ca29a89c8e68041648ba4e0e79b02feee1428e3d9607c46fff3c29215e2",
-    "assets/keepit-note-notebook-353991e20eb3.js": "353991e20eb39742b80949e3d5e52d06a0f1e6ee067b206fa0ab81e5b02d9e2a",
-    "assets/keepit-note-ui-b7e4efa93e96.js": "b7e4efa93e96bd8dcee0418c368957401d0925af59a076d15987c355aef1e4bf",
-    "assets/keepit-note-link-05151e3fabce.js": "05151e3fabce077ac9e3bce01ce637233fb0c102eee3e61a80928017fb320b98",
+    "assets/keepit-note-notebook-f9cda05266b9.js": "f9cda05266b93891d23717cc6f9fba2fad45fcd676c40e6f2ffbff2a5c12860b",
+    "assets/keepit-note-ui-a4a344e8a1a8.js": "a4a344e8a1a87fef2f049653c381e318aad8e7e4ab329e4b1081e6c6d9c16634",
+    "assets/keepit-note-link-882030d0709b.js": "882030d0709be3958f1f60308d1e4b7ce6af73a097848d954ed3aa56062f4f01",
     "assets/keepit-note-workspace-5ed1d98a3c40.js": "5ed1d98a3c4027c3372639d1f648f3a0c88c077d57d1839a22c9e713c85bf76c",
-    "assets/library-app-2fd1ccf53778.js": "2fd1ccf537782df27a0d058a3c097633b1cf0924518c72e2caeba531254a0242",
+    "assets/library-app-3e9dcebbe6a2.js": "3e9dcebbe6a2ac8fc06d89af9b026c26d5a098493ec9da6360647c2058fc8b34",
     "assets/keepit-note-ui-db4948167388.js": "db49481673885b8c82e9591d14f44bf98c64bb41bc1fd2eb13dafb434ae52fd7"
   },
   "normalEntry": "/",

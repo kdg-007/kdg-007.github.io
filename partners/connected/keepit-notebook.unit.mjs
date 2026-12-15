@@ -27,6 +27,10 @@ test('damaged or foreign pages are refused', async () => {
   assert.equal(nb.validPage({...nb.pageRecord(page), strokes: [{tool: 'spray', color: '#000000', opacity: 1, points: [1, 2, 3]}]}), false);
   assert.equal(nb.validPage({...nb.pageRecord(page), mm: [1, 1]}), false);
   assert.equal(nb.validPage({...nb.pageRecord(page), strokes: [{tool: 'fountain', color: '#000000', opacity: 1, points: [1, 2, .3, 2, 3, .9]}]}), true, 'fountain-pen strokes are kept');
+  const pencil = {tool: 'pencil', color: '#222222', opacity: .9, stride: 4, grain: .6, points: [1, 2, .5, .8, 2, 3, .6, .7]};
+  assert.equal(nb.validPage({...nb.pageRecord({...page, strokes: [pencil, {tool: 'erase', color: '#000000', opacity: 1, points: [1, 1, 3]}, {tool: 'blend', color: '#000000', opacity: 1, strength: .5, points: [1, 1, 4]}]})}), true, 'pencil, eraser and blender strokes are kept');
+  assert.deepEqual(nb.pageRecord({...page, strokes: [pencil]}).strokes[0], {...pencil}, 'pencil keeps its opacity per point and its grain');
+  assert.equal(nb.validPage({...nb.pageRecord(page), strokes: [{...pencil, points: [1, 2, .5]}]}), false, 'stride 4 needs four numbers a point');
 });
 test('styles are cleaned and A5 ruled is the starting style', () => {
   assert.deepEqual(nb.newPage().mm, [148, 210]); assert.equal(nb.newPage().style.template, 'ruled');
