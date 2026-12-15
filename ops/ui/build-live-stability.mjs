@@ -45,11 +45,11 @@ paths.connection=emit('keepit-onedrive-connect',connectionSource
  .replace('./AUTH_MODULE.js','./'+paths.auth.split('/')[1])
  .replace('./chunk-VUEURUCM.js','./'+paths.transfer.split('/')[1])
  .replace('./chunk-7XPOT35Y.js','./'+paths.provider.split('/')[1]));
-paths.drawing=emit('keepit-note-drawing',source('note-drawing'));
+paths.notebook=emit('keepit-note-notebook',source('note-notebook'));
+paths.drawing=emit('keepit-note-drawing',source('note-drawing').replaceAll('./NOTEBOOK_MODULE.js','./'+paths.notebook.split('/')[1]));
 paths.editor=emitPatchedChunk('keepit-note-editor','assets/chunk-5ZHMQH23.js',
  'insertImage:()=>$.click(),insertTable:ue',
  'insertImage:()=>$.click(),draw:async(image)=>{const {editDrawing}=await import("./'+paths.drawing.split('/')[1]+'");return editDrawing({editor:d,assets:l,selection:image?(()=>{const pos=d.view.posAtDOM(image.closest("figure"),0)-1;return {pos,node:d.state.doc.nodeAt(pos)}})():_n(d.state).figure,insertPosition:()=>ip(d.state),makeAsset:Na,canEdit:()=>!c&&d.isEditable});},insertTable:ue');
-paths.notebook=emit('keepit-note-notebook',source('note-notebook'));
 const noteUiSource=source('note-ui');
 if(noteUiSource.split('./NOTEBOOK_MODULE.js').length!==3)throw Error('Expected two notebook imports in note-ui.');
 paths.ui=emit('keepit-note-ui',noteUiSource.replace('./chunk-5ZHMQH23.js','./'+paths.editor.split('/')[1]).replaceAll('./NOTEBOOK_MODULE.js','./'+paths.notebook.split('/')[1]));

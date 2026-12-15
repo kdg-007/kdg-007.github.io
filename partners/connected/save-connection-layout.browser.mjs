@@ -130,11 +130,13 @@ async function connected(browser){
   await reading.getByRole('heading',{name:'Closed offline note must resume automatically',exact:true,level:1}).waitFor({timeout:40000});
   await reader.waitForFunction(()=>document.querySelector('dialog.note-dialog[open]')?.dataset.mode==='preview');
   console.log('KEEPIT_OPEN_NOTE_REFRESHES_TWO_SUCCESSIVE_REMOTE_REVISIONS_'+browser.browserType().name().toUpperCase()+'_PASS');
-  // KI-077: the Add menu offers Write by hand next to Write a note, and it opens a notebook page.
-  await page.locator('#add-files').click();await page.locator('#write-hand').click();
+  // KI-079: the Add menu offers one Journal item (the old Sketchbook page and Write by hand are gone), and it opens a page.
+  await page.locator('#add-files').click();
+  assert.equal(await page.locator('#sketch-note, #write-hand').count(),0);
+  await page.locator('#journal').click();
   const book=page.locator('dialog.note-dialog[open]');await book.locator('.nb-page').first().waitFor({timeout:30000});
-  assert.equal(await book.getByRole('heading',{name:'Write by hand'}).count(),1);
-  console.log('KEEPIT_ADD_MENU_WRITE_BY_HAND_'+browser.browserType().name().toUpperCase()+'_PASS');
+  assert.equal(await book.getByRole('heading',{name:'Journal',exact:true}).count(),1);
+  console.log('KEEPIT_ADD_MENU_JOURNAL_'+browser.browserType().name().toUpperCase()+'_PASS');
   } finally {await readerContext.close();}
 
  }finally{await context.close();}

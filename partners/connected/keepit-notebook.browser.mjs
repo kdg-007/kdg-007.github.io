@@ -348,6 +348,30 @@ try {
         assert.equal(await page.evaluate(() => window.lockedEditor.pages()[0].strokes.length), 0, 'no writing on a view-only page');
         assert.match(await page.evaluate(() => window.lockedErrors.join(' ')), /can only be viewed/);
         await page.evaluate(() => window.lockedEditor.destroy());
+        // KI-079: a drawing from the earlier sketchbook opens in the Journal's drawing window with its layers and strokes,
+        // on one page, and saves as a Journal page.
+        await page.evaluate(async drawingPath => {
+          const old = await import('/' + drawingPath), k = 300 / 25.4;
+          const c = document.createElement('canvas'); c.width = Math.round(148 * k); c.height = Math.round(105 * k);
+          const png = await new Promise(r => c.toBlob(r, 'image/png'));
+          const blob = await old.packPage(png, {version: 1, mm: [148, 105], size: 'A5', guide: 'Dots', guideSpacing: 'Medium', guidePrint: true, dpi: 300, activeLayer: 0,
+            layers: [{id: 0, name: 'Base', visible: true, opacity: 1, blend: 'source-over'}, {id: 1, name: 'Shading', visible: false, opacity: .5, blend: 'multiply'}],
+            strokes: [{id: 1, layer: 0, opacity: 1, tool: 'Pen', color: '#1b2a38', soft: 1, points: [{x: 20 * k, y: 30 * k, width: 4}, {x: 120 * k, y: 60 * k, width: 4}]},
+              {id: 2, layer: 1, opacity: .7, tool: 'Pencil', color: '#664422', soft: 1, points: [{x: 30 * k, y: 70 * k, width: 6}, {x: 100 * k, y: 80 * k, width: 6}]}]});
+          const page = window.nb.fromSketch(await old.readPage(blob)); await window.nb.decodeImages(page);
+          window.converted = new Promise(ok => window.nb.journalDrawing({page, commit: async file => ok(file)}));
+        }, modules.paths.drawing);
+        const win = page.getByRole('dialog', {name: 'Note drawing'});
+        await win.locator('.nb-page').first().waitFor();
+        assert.equal(await win.getByRole('button', {name: 'Add page', exact: true}).isVisible(), false, 'a drawing is one page');
+        await win.getByRole('button', {name: 'Layers', exact: true}).click();
+        assert.equal(await win.getByRole('button', {name: 'Show Shading'}).count(), 1, 'the hidden layer is still there, still hidden');
+        assert.equal(await win.getByRole('button', {name: 'Hide Base'}).count(), 1);
+        if (shots && size === 'IPAD') await page.screenshot({path: `/tmp/sk/journal-old-sketch-${name}.png`});
+        await win.getByRole('button', {name: 'Save drawing'}).click();
+        const reopened = await page.evaluate(async () => { const f = await window.converted; const p = await window.nb.readNotebookPage(f); return {name: f.name, strokes: p.strokes.map(s => [s.tool, s.layer || 0]), layers: p.layers.map(l => l.name), dots: p.style.template}; });
+        assert.deepEqual(reopened, {name: 'KeepIt drawing.png', strokes: [['pen', 0], ['pencil', 1]], layers: ['Base', 'Shading'], dots: 'dots'});
+        await win.waitFor({state: 'detached'});
         // Phone and iPad: nothing scrolls sideways
         assert.ok(await page.evaluate(() => document.querySelector('.note-canvas').scrollWidth <= innerWidth + 1), 'no sideways scrolling');
         assert.deepEqual(errors, [], errors.join('\n'));

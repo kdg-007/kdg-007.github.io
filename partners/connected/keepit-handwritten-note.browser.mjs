@@ -1,4 +1,4 @@
-// KI-077 end to end in the real note editor: "Write by hand" starts a notebook note (pages only, no keyboard),
+// KI-077 end to end in the real note editor: "Journal" starts a notebook note (pages only, no keyboard),
 // writing reaches the device draft, closing keeps every stroke, and reopening the draft opens the notebook again.
 // A typed note still opens the text editor. Synthetic data only.
 import assert from 'node:assert/strict';
@@ -40,10 +40,10 @@ try {
       }, uiPath);
       // The add menu offers both kinds of note
       await page.getByRole('button', {name: 'Write a note'}).waitFor();
-      await page.getByRole('button', {name: 'Write by hand'}).click();
+      await page.getByRole('button', {name: 'Journal', exact: true}).click();
       await page.locator('.nb-page').first().waitFor();
       assert.equal(await page.getByRole('toolbar', {name: 'Notebook tools'}).count(), 1);
-      assert.match(await page.getByLabel('Subject').inputValue(), /^Handwritten notes · /, 'a title is filled in, so no typing is needed');
+      assert.match(await page.getByLabel('Subject').inputValue(), /^Journal · /, 'a title is filled in, so no typing is needed');
       assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Subject', 'the keyboard does not pop up');
       assert.equal(await page.getByRole('button', {name: 'Draw', exact: true}).count(), 0, 'pages only: no text tools');
       // Write on the page with the mouse (Pencil and finger use the same path)
@@ -65,7 +65,7 @@ try {
         window.qa.draft = draft;
         return {figures: draft.document.content.length, notebook: nb.isNotebook(draft.document), strokes: pages.map(p => p?.strokes.length), title: draft.values.title};
       });
-      assert.equal(saved.figures, 2); assert.ok(saved.notebook); assert.deepEqual(saved.strokes, [2, 0]); assert.match(saved.title, /^Handwritten notes/);
+      assert.equal(saved.figures, 2); assert.ok(saved.notebook); assert.deepEqual(saved.strokes, [2, 0]); assert.match(saved.title, /^Journal/);
       // Reopening the draft opens the notebook with the writing
       await page.evaluate(() => window.qa.ui.editDraft(window.qa.draft));
       await page.locator('.nb-page').nth(1).waitFor();

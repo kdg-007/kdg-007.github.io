@@ -44,3 +44,29 @@ test('only a note made of notebook pages is a notebook', () => {
   assert.equal(nb.isNotebook({type: 'doc', content: [fig('KeepIt drawing.png')]}), false);
   assert.equal(nb.isNotebook({type: 'doc', content: []}), false);
 });
+
+test('a sketch made before the Journal converts with its layers, tools and paper', async () => {
+  // A 300 dpi sketch on an A5 page (11.81 px per mm).
+  const k = 300 / 25.4, px = mm => mm * k;
+  const old = {version: 1, mm: [148, 210], size: 'A5', guide: 'Grid', guideSpacing: 'Wide', guidePrint: true, dpi: 300,
+    layers: [{id: 0, name: 'Base', visible: true, opacity: 1, blend: 'source-over'}, {id: 3, name: 'Shading', visible: false, opacity: .5, blend: 'multiply', raster: 'data:image/png;base64,AAAA'}],
+    strokes: [
+      {id: 1, layer: 0, opacity: 1, tool: 'Pen', color: '#112233', soft: 1, points: [{x: px(10), y: px(20), width: px(.4)}, {x: px(30), y: px(20), width: px(.5)}]},
+      {id: 2, layer: 3, opacity: .7, tool: 'Pencil', color: '#445566', soft: 1, points: [{x: px(5), y: px(5), width: px(.5)}]},
+      {id: 3, layer: 3, tool: 'Highlighter', color: '#ffee00', soft: 1, points: [{x: px(1), y: px(1), width: px(5)}]},
+      {id: 4, layer: 0, opacity: 1, tool: 'Eraser', color: '#ffffff', soft: 1, points: [{x: px(12), y: px(20), width: px(2)}]},
+      {id: 5, layer: 0, opacity: 1, tool: 'Straight line', color: '#000000', soft: 1, points: []}]};
+  const page = nb.fromSketch(old);
+  assert.deepEqual(page.mm, [148, 210]);
+  assert.equal(page.style.template, 'grid'); assert.equal(page.style.spacing, 7); assert.equal(page.style.landscape, false);
+  assert.deepEqual(page.layers.map(l => [l.id, l.name, l.visible, l.opacity, l.blend]), [[0, 'Base', true, 1, 'normal'], [3, 'Shading', false, .5, 'multiply']]);
+  assert.deepEqual(page.images.map(i => [i.layer, i.w, i.h]), [[3, 148, 210]], 'a painted layer keeps its pixels as a page-sized picture');
+  assert.deepEqual(page.strokes.map(s => s.tool), ['pen', 'pencil', 'highlighter', 'erase'], 'an empty stroke is dropped');
+  assert.deepEqual(page.strokes[0].points, [10, 20, .4, 30, 20, .5], 'pixels become millimetres');
+  assert.equal(page.strokes[1].stride, 4); assert.deepEqual(page.strokes[1].points, [5, 5, .5, 1]); assert.equal(page.strokes[1].layer, 3);
+  assert.equal(page.strokes[2].opacity, .22, 'old default highlighter strength');
+  // The converted page is a valid Journal page and survives being saved.
+  const back = await nb.readNotebookPage(new Blob([await nb.packNotebookPage(new Blob([PNG], {type: 'image/png'}), page)]));
+  assert.ok(back, 'the converted page saves and reads back');
+  assert.equal(back.strokes.length, 4); assert.equal(back.layers.length, 2);
+});

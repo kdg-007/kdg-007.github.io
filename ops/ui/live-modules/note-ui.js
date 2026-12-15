@@ -271,7 +271,7 @@ var r = (u, t, i) => {
     if (this.library = this.getLibrary(), !this.library) throw new Error("Choose your library first.");
     this.target = await this.getTarget(), this.shell("Add to KeepIt"), this.mode = "menu", this.dialog.dataset.mode = this.mode, this.body.append(m("Write a note", () => {
       this.newNote().catch((e) => this.error(e));
-    }, "primary"), m("Write by hand", () => {
+    }, "primary"), m("Journal", () => {
       this.newNote({ handwritten: true }).catch((e) => this.error(e));
     }, "primary"));
     let t = await this.workspace.drafts(this.target), i = (await this.workspace.jobs(this.target)).filter((e) => e.state !== "saved");
@@ -311,7 +311,7 @@ var r = (u, t, i) => {
     this.library = a, this.target = d;
     // A handwritten note starts as a notebook with one blank page in the last paper style used.
     const book = handwritten && !startDocument ? await (await import("./NOTEBOOK_MODULE.js")).blankNotebook() : null;
-    if (book && !i) i = "Handwritten notes · " + new Date().toLocaleDateString(void 0, { day: "numeric", month: "short", year: "numeric" });
+    if (book && !i) i = "Journal · " + new Date().toLocaleDateString(void 0, { day: "numeric", month: "short", year: "numeric" });
     let n = { id: s, target: d, itemId: t, noteId: t, document: book ? book.document : startDocument ? structuredClone(startDocument) : Q(), assets: book ? book.assets : [], values: { title: i, domain: "", recordType: j(this.getSchema()).find((c) => c.toLowerCase() === "notes"), customFields: [], tags: [], notes: "", source: "", favorite: false }, baseItem: null, revision: 0, rootHandle: a.isFolder && !a.isCloud ? a.root : null };
     if (await this.editDraft(n, { showDetails: !book }), this.session?.error || !this.session || this.session.revision < 1) throw this.session?.error || new Error("The new note draft was not verified on this device.");
     return { itemId: t, target: d, state: "draft-saved-locally", repositoryVersion: 0 };
@@ -598,7 +598,7 @@ var r = (u, t, i) => {
   }
   async editDraft(t, { showDetails = false } = {}) {
     const byHand = Array.isArray(t.document?.content) && t.document.content.length > 0 && t.document.content.every((o) => o?.type === "figure" && o.attrs?.alt === "KeepIt notebook page.png");
-    this.shell(byHand ? (t.baseItem ? "Edit handwritten note" : "Write by hand") : t.baseItem ? "Edit note" : "Write a note"), this.mode = "edit", this.dialog.dataset.mode = this.mode;
+    this.shell(byHand ? (t.baseItem ? "Edit journal" : "Journal") : t.baseItem ? "Edit note" : "Write a note"), this.mode = "edit", this.dialog.dataset.mode = this.mode;
     let i = /* @__PURE__ */ Symbol();
     this.editToken = i;
     let e = new M({ workspace: this.workspace, draft: t, onState: (o) => {
@@ -685,12 +685,14 @@ var r = (u, t, i) => {
     });
     // A note made only of notebook pages opens in the notebook (pages only, written by hand).
     const handwritten = byHand;
+    // A Journal opened from "Write beside" starts with that PDF beside its pages.
+    const besidePdf = handwritten ? globalThis.keepitPdfLibrary?.next : null;
     let { mountNoteEditor: pt } = handwritten ? { mountNoteEditor: (await import("./NOTEBOOK_MODULE.js")).mountNotebook } : await import("./chunk-5ZHMQH23.js");
     if (this.editToken !== i) return;
     if (handwritten) s.classList.add("note-notebook"), g.setAttribute("aria-label", "Notebook tools");
     this.editor = pt({ element: C, toolbar: g, document: t.document, assets: t.assets, onChange: (o, y) => {
       this.session === e && e.update({ document: o, assets: y, values: N() });
-    }, onError: (o) => this.error(o) });
+    }, onError: (o) => this.error(o), ...(besidePdf?.itemId ? { pdf: besidePdf } : {}) });
     let F = m("Save", () => {
       if (!this.preparing) {
         if (this.nativeAutosave) return this.withEditingLock(async () => {

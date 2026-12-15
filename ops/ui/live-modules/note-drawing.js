@@ -2232,7 +2232,16 @@ export async function editDrawing({editor,assets,selection,insertPosition,makeAs
   const previous = selection && assets.get(selection.node.attrs.assetId);
   const replace = previous?.name === 'KeepIt drawing.png';
   const pos = replace ? selection.pos : insertPosition();
-  await drawNote(replace ? previous.blob : null, async (file, meta = {}) => {
+  // KI-079: drawings use the Journal's tools. A drawing saved by the Journal opens as it was; one saved by the earlier
+  // sketchbook is converted (strokes, layers, pictures and paper kept); any other picture becomes the paper to draw on.
+  const journal = await import('./NOTEBOOK_MODULE.js');
+  let page = null, base = null;
+  if (replace && previous.blob) {
+    page = await journal.readNotebookPage(previous.blob);
+    if (!page) { const old = await readPage(previous.blob).catch(() => null); if (old) { page = journal.fromSketch(old); await journal.decodeImages(page); } else base = previous.blob; }
+  }
+  const pending = globalThis.keepitPdfLibrary?.next;
+  await journal.journalDrawing({page, base, pdf: pending?.itemId ? pending : null, commit: async (file, meta = {}) => {
     const asset = await makeAsset(file);
     if (!canEdit()) throw Error('Reopen the note to save this drawing.');
     if (replace && editor.state.doc.nodeAt(pos)?.attrs.assetId !== previous.id) throw Error('The selected drawing changed.');
@@ -2252,5 +2261,5 @@ export async function editDrawing({editor,assets,selection,insertPosition,makeAs
       return true;
     });
     if (!ok) throw Error('Could not insert the drawing.');
-  });
+  }});
 }
