@@ -94,3 +94,10 @@ test('a very long old drawing is scaled to fit, so it stays editable after savin
   const back = await nb.readNotebookPage(new Blob([await nb.packNotebookPage(new Blob([PNG], {type: 'image/png'}), page)]));
   assert.ok(back, 'it reads back as a Journal page');
 });
+
+test('a pencil laid low (by tilt or by altitude angle) shades wider and lighter', () => {
+  const set = {size: .5, pressure: .6, tilt: 1, curve: 1}, at = ev => nb.inkPoint('pencil', set, {pointerType: 'pen', pressure: .9, ...ev});
+  const upright = at({}), tilted = at({tiltX: 55, tiltY: 20}), altitude = at({altitudeAngle: 32 * Math.PI / 180, azimuthAngle: .35});
+  for (const t of [tilted, altitude]) { assert.ok(t.w > upright.w * 1.5); assert.ok(t.a < upright.a); }
+  assert.deepEqual(at({pointerType: 'mouse', tiltX: 55}).w, nb.inkPoint('pencil', set, {pointerType: 'mouse'}).w, 'a mouse never tilts');
+});

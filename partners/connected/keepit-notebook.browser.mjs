@@ -137,11 +137,16 @@ try {
           draw([[.2, .9], [.3, .9], [.4, .9]], {pressure: .5, twist: 180}); const along = Math.max(...widths().slice(1));
           draw([[.5, .6], [.5, .65], [.5, .7]], {pressure: .5, twist: 180}); const across = Math.max(...widths().slice(1));
           const tool = window.editor.pages()[0].strokes.at(-1).tool;
-          return {hover, light, heavy, along, across, tool, shade, tiltShade: tilted.points[3], tiltWidth: tilted.points[2], probe: (() => { const e = new PointerEvent('pointermove', {pointerType: 'pen', tiltX: 55, tiltY: 20, altitudeAngle: .5}); return [e.tiltX, e.tiltY, e.altitudeAngle, typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents().map(c => [c.tiltX, c.altitudeAngle, c.pressure]) : null]; })()};
+          return {hover, light, heavy, along, across, tool, shade, tiltShade: tilted.points[3], tiltWidth: tilted.points[2], carriesTilt: new PointerEvent('pointermove', {pointerType: 'pen', tiltX: 55}).tiltX === 55};
         });
         assert.ok(pencil.hover.shown && pencil.hover.width >= 4, 'hover shows where the nib will land');
         assert.ok(pencil.heavy > pencil.light * 1.5, 'pressure makes the pencil heavier');
-        assert.ok(pencil.tiltWidth > pencil.heavy * 1.5 && pencil.tiltShade < pencil.shade, 'a pencil laid low shades wider and lighter: ' + JSON.stringify(pencil));
+        // Some test engines (WebKit on Linux) drop tilt from simulated pointer events; a real Apple Pencil sends it.
+        // The tilt shading itself is checked in every engine through inkPoint below and in the unit tests.
+        if (pencil.carriesTilt) assert.ok(pencil.tiltWidth > pencil.heavy * 1.5 && pencil.tiltShade < pencil.shade, 'a pencil laid low shades wider and lighter');
+        const leaning = await page.evaluate(() => { const set = {size: .5, pressure: .6, tilt: 1, curve: 1}, at = ev => window.nb.inkPoint('pencil', set, {pointerType: 'pen', pressure: .9, ...ev});
+          return {upright: at({}), tilted: at({tiltX: 55, tiltY: 20}), altitude: at({altitudeAngle: 32 * Math.PI / 180})}; });
+        for (const t of [leaning.tilted, leaning.altitude]) assert.ok(t.w > leaning.upright.w * 1.5 && t.a < leaning.upright.a, 'a pencil laid low shades wider and lighter');
         assert.equal(pencil.tool, 'fountain'); assert.ok(pencil.across > pencil.along * 2, 'the broad nib is wide across, thin along');
         // Tapping the tool in use goes back to the previous tool (one-tap pen/eraser switch)
         await page.getByRole('button', {name: 'Fountain pen', exact: true}).click();
