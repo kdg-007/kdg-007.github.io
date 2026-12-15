@@ -116,6 +116,20 @@ export function validateWorkspace(ws) {
   req(ws && ws.schema === SCHEMA, 'This is not a FundIt workspace.');
   for (const k of ['people', 'accounts', 'categories', 'journals', 'incomeSources', 'incomeOccurrences', 'obligations', 'occurrences', 'cycles', 'statements', 'imports', 'audit']) req(Array.isArray(ws[k]), 'FundIt workspace is missing ' + k + '.');
   for (const j of ws.journals) checkBalanced(j);
+  // Once: budgets made on the Budgets page used to be set aside all at once before month-end. Spread them over
+  // every payday in the month, as budgets made since are.
+  // Once: an earlier bug left every other future due date on the old terms after a change. Unpaid, unfunded ones that do
+  // not follow the version in force on their date are removed, and come back on the right terms when next needed.
+  if (!ws.settings.occurrencesHealed) {
+    for (const occ of [...ws.occurrences]) { const o = byId(ws.obligations, occ.obligationId); if (!o || occ.periodStart || o.kind === 'card' || !o.versions?.length) continue;
+      const v = versionFor(o, occ.nominal);
+      if (occ.versionId !== v.id && !settled(occ) && !occ.settlements?.length && !reservedFor(ws, occ.id)) ws.occurrences.splice(ws.occurrences.indexOf(occ), 1); }
+    ws.settings.occurrencesHealed = true;
+  }
+  if (!ws.settings.budgetsSpread) {
+    for (const o of ws.obligations) if (o.versions.some(v => v.schedule?.freq === 'budget')) for (const v of o.versions) if (v.schedule?.freq === 'budget' && (!v.funding || v.funding.mode === 'due')) v.funding = {mode: 'split', parts: MONTH_PAYDAYS};
+    ws.settings.budgetsSpread = true;
+  }
   return ws;
 }
 const audit = (ws, action, entityId, detail = '') => { ws.audit.push({at: new Date().toISOString(), action, entityId, detail}); if (ws.audit.length > 2000) ws.audit.splice(0, ws.audit.length - 2000); };
@@ -433,7 +447,8 @@ export function reviseObligation(ws, id, changes) {
   if (v.amountType === 'unknown') v.amountMinor = null; else req(isInt(v.amountMinor) && v.amountMinor > 0, 'Enter an amount above zero.');
   if (from <= last.from) o.versions[o.versions.length - 1] = {...v, from: last.from}; else o.versions.push(v);
   // Future occurrences not yet funded or paid follow the new terms.
-  for (const occ of ws.occurrences) if (occ.obligationId === id && occ.nominal >= from && !settled(occ) && !occ.settlements?.length && !reservedFor(ws, occ.id)) { ws.occurrences.splice(ws.occurrences.indexOf(occ), 1); }
+  // (Walk a copy: removing from the list while walking it skipped every other due date, which kept the old amount.)
+  for (const occ of [...ws.occurrences]) if (occ.obligationId === id && occ.nominal >= from && !settled(occ) && !occ.settlements?.length && !reservedFor(ws, occ.id)) ws.occurrences.splice(ws.occurrences.indexOf(occ), 1);
   audit(ws, 'obligation.revise', id);
   return v;
 }
@@ -496,6 +511,7 @@ function ensureCardObligation(ws, card) {
 
 // Occurrences are generated once per obligation version + nominal date, so running twice changes nothing.
 export function ensureOccurrences(ws, until) {
+  until = monthEnd(until); // whole months, so a month's budget sees all of that month's bills
   for (const o of ws.obligations) {
     if (o.status !== 'active' || o.kind === 'card') continue;
     o.versions.forEach((v, i) => {
@@ -506,9 +522,25 @@ export function ensureOccurrences(ws, until) {
         const key = o.id + ':' + (v.schedule.freq === 'budget' ? monthKey(nominal) : nominal);
         if (ws.occurrences.some(x => x.key === key)) continue;
         ws.occurrences.push({id: uid(), obligationId: o.id, versionId: v.id, key, nominal, dueDate: v.schedule.freq === 'budget' ? monthEnd(nominal) : due, periodStart: v.schedule.freq === 'budget' ? monthStart(nominal) : null,
-          amountMinor: v.amountMinor, currency: ws.settings.currency, estimated: v.amountType !== 'fixed', settlements: [], status: 'open'});
+          amountMinor: v.amountMinor, ...(v.schedule.freq === 'budget' ? {budgetMinor: v.amountMinor} : {}), currency: ws.settings.currency, estimated: v.amountType !== 'fixed', settlements: [], status: 'open'});
       }
     });
+  }
+  refreshBudgetTopUps(ws);
+}
+// A category's budget is its total for the month, bills in that category included. What a budget still needs set aside
+// (its occurrence amount) is the budget less that month's bills in the same category: Housing 19,000 with a 19,000
+// mortgage needs nothing extra; Food 16,000 with 10,000 of grocery bills needs 6,000 for other food spending.
+export function budgetBills(ws, categoryId, from, to) {
+  return sum(ws.occurrences.filter(x => !x.periodStart && x.status !== 'cancelled' && x.amountMinor != null && x.dueDate >= from && x.dueDate <= to && (() => { const b = byId(ws.obligations, x.obligationId); return b && b.kind !== 'card' && b.categoryId === categoryId; })()).map(x => x.amountMinor));
+}
+export function refreshBudgetTopUps(ws) {
+  for (const occ of ws.occurrences) {
+    if (!occ.periodStart || occ.status === 'cancelled') continue;
+    const ob = byId(ws.obligations, occ.obligationId); if (!ob) continue;
+    if (occ.budgetMinor === undefined) occ.budgetMinor = occ.amountMinor; // workspaces saved before budgets counted bills
+    occ.billsMinor = budgetBills(ws, ob.categoryId, occ.periodStart, occ.dueDate);
+    occ.amountMinor = Math.max(0, (occ.budgetMinor ?? 0) - occ.billsMinor);
   }
 }
 export const settledAmount = occ => sum((occ.settlements || []).map(s => s.amountMinor));
@@ -1003,9 +1035,11 @@ export function monthlyEquivalent(v) {
 // The month at a glance: expected income, commitments by group and by the account that pays them.
 export function monthlyOverview(ws) {
   const inc = sum(ws.incomeSources.filter(x => !x.archived).map(x => { const v = x.versions.at(-1); return v.expectedMinor == null ? 0 : Math.round(v.expectedMinor * (PER_MONTH[v.schedule?.freq] ?? 0)); }));
-  const groups = {need: 0, want: 0, save: 0, none: 0}, accounts = {}, mains = {}, unknown = [];
+  const groups = {need: 0, want: 0, save: 0, none: 0}, accounts = {}, mains = {}, unknown = [], bills = {};
+  // A budget is the category's total, bills included: only what the category's bills leave counts on top of them.
+  for (const o of ws.obligations) if (o.status === 'active' && o.kind !== 'card' && currentVersion(o).schedule?.freq !== 'budget') { const m = monthlyEquivalent(currentVersion(o)); if (m != null) bills[o.categoryId] = (bills[o.categoryId] || 0) + m; }
   for (const o of ws.obligations) if (o.status === 'active' && o.kind !== 'card') {
-    const v = currentVersion(o), m = monthlyEquivalent(v);
+    const v = currentVersion(o), full = monthlyEquivalent(v), m = full != null && v.schedule?.freq === 'budget' ? Math.max(0, full - (bills[o.categoryId] || 0)) : full;
     if (m == null) { if (v.schedule?.freq !== 'once') unknown.push(o.name); continue; }
     groups[categoryGroup(ws, o.categoryId) || 'none'] += m;
     const acct = o.fundingAccountId || ''; accounts[acct] = (accounts[acct] || 0) + m;
@@ -1041,11 +1075,13 @@ export function setCategoryBudget(ws, {categoryId, amountMinor, month, funding, 
     return null;
   }
   req(isInt(amountMinor) && amountMinor > 0, 'Enter a budget above zero.');
+  funding = funding || (existing ? undefined : {mode: 'split', parts: MONTH_PAYDAYS}); // a little from every payday in the month
   if (!existing) return addObligation(ws, {name: cat.name + ' budget', categoryId, amountMinor, schedule: {freq: 'budget', anchor: from}, from, priority: 'normal', kind: 'bill', funding, fundingAccountId: fundingAccountId || null});
   if (fundingAccountId !== undefined) existing.fundingAccountId = fundingAccountId || null;
   reviseObligation(ws, existing.id, {amountMinor, amountType: 'fixed', from, schedule: {...currentVersion(existing).schedule}, ...(funding ? {funding} : {})});
   // An unfunded occurrence for this month follows the new amount right away.
-  for (const occ of ws.occurrences) if (occ.obligationId === existing.id && occ.periodStart >= from && occ.status !== 'cancelled') occ.amountMinor = amountMinor;
+  for (const occ of ws.occurrences) if (occ.obligationId === existing.id && occ.periodStart >= from && occ.status !== 'cancelled') occ.budgetMinor = amountMinor;
+  refreshBudgetTopUps(ws);
   return existing;
 }
 export function versionFor(o, date) { return [...o.versions].reverse().find(v => v.from <= date) || o.versions[0]; }
@@ -1054,10 +1090,12 @@ export function budgetVsActual(ws, month) {
   const from = month + '-01', to = monthEnd(from), spent = expensesByCategory(ws, {from, to}), rows = [];
   for (const c of ws.categories.filter(c => c.kind === 'expense')) {
     const ob = ws.obligations.find(o => o.categoryId === c.id && o.versions.some(v => v.schedule?.freq === 'budget') && o.status !== 'suspended' && versionFor(o, to).schedule?.freq === 'budget' && versionFor(o, to).from <= to && (!versionFor(o, to).endDate || versionFor(o, to).endDate >= from));
-    const budget = ob ? (ws.occurrences.find(x => x.obligationId === ob.id && x.periodStart === from)?.amountMinor ?? versionFor(ob, to).amountMinor) : null;
+    const occB = ob && ws.occurrences.find(x => x.obligationId === ob.id && x.periodStart === from && x.status !== 'cancelled');
+    const budget = ob ? (occB ? occB.budgetMinor ?? occB.amountMinor : versionFor(ob, to).amountMinor) : null;
+    const billsMinor = budgetBills(ws, c.id, from, to);
     const s = spent[c.id] || 0;
     if (budget == null && !s) continue;
-    rows.push({categoryId: c.id, name: c.name, budgetMinor: budget, spentMinor: s, leftMinor: budget == null ? null : budget - s, state: budget == null ? 'no budget' : s > budget ? 'over' : s >= budget * 0.9 ? 'near' : 'within'});
+    rows.push({categoryId: c.id, name: c.name, budgetMinor: budget, billsMinor, extraMinor: budget == null ? null : Math.max(0, budget - billsMinor), spentMinor: s, leftMinor: budget == null ? null : budget - s, state: budget == null ? 'no budget' : s > budget ? 'over' : s >= budget * 0.9 ? 'near' : 'within'});
   }
   rows.sort((a, b) => (b.budgetMinor ?? -1) - (a.budgetMinor ?? -1) || b.spentMinor - a.spentMinor);
   const budgeted = rows.filter(r => r.budgetMinor != null);

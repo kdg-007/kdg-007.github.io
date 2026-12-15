@@ -1,7 +1,7 @@
 // FundIt storage on this device (IndexedDB). The device copy is what you work on, online or offline.
 // KeepIt (OneDrive) gets the same workspace through the suite's app-files sync, with versions kept.
 // Every change is written as a whole new revision; the last 30 revisions stay on the device for recovery.
-import {createWorkspace, validateWorkspace} from './engine.mjs?v=9';
+import {createWorkspace, validateWorkspace} from './engine.mjs?v=10';
 
 const DB = 'fundit-v1', STORES = ['state', 'history'];
 const request = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });

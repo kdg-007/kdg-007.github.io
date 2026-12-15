@@ -35,7 +35,9 @@ function tab(f,payload='original',session=storage()){
  const env={app:f.app,folder:f.app,contentLabel:'Project',loadBinding:(...args)=>bindings.load(...args),saveBinding:value=>bindings.save(value),adapter:()=>client,
  connected:async()=>({scope:f.scope,repo:f.repo,isCurrent:f.isCurrent}),hashText,newFileKey,projectFileKey,travelWorkspaceKey,findTravelWorkspace,liveWorkspaceKey,findLiveWorkspace,lastRead:0,
  status:{textContent:''},saveSession:crypto.randomUUID(),resyncRequested:false,task:null,panel:{querySelectorAll:()=>[]},queueMicrotask,console,
- hasDeviceRevision:async(scope,key,revision)=>copies.some(row=>row.key===key&&row.revision===revision),remember:async(scope,version)=>{copies.push(version);},Date,followups:0};
+ hasDeviceRevision:async(scope,key,revision)=>copies.some(row=>row.key===key&&row.revision===revision),remember:async(scope,version)=>{copies.push(version);},Date,followups:0,
+ pendingConflict:null,conflicts:[]};
+ env.showConflict=async ctx=>{env.conflicts.push(ctx);env.status.textContent='Another device saved a different version to KeepIt. Your edits here are safe. Choose which version to keep.';};
  env.openCopy=async(version,scope,isCurrent,{background=false}={})=>{
   const local=bindings.load(state.identity,scope);
   if(background&&!state.empty&&local?.digest!==await hashText(state.payload))return false;
@@ -60,7 +62,7 @@ test('independent edits keep the last acknowledged parent and preserve the newer
  const f=fixture(),first=await seed(f),older=tab(f,'older tab edit'),newer=tab(f,'newer edit');
  await newer.sync();await older.sync();
  assert.equal((await f.repo.openSingle(first.key)).version.payload,'newer edit');
- assert.equal(older.state.payload,'older tab edit');assert.match(older.env.status.textContent,/conflicting version/);
+ assert.equal(older.state.payload,'older tab edit');assert.match(older.env.status.textContent,/Another device saved a different version/);assert.equal(older.env.conflicts.length,1,'the choice is offered');assert.ok(older.env.pendingConflict,'and stays pending until chosen');
  assert.equal(older.bindings.load().revision,first.revision);
 });
 test('the same tab keeps its baseline through reload after another tab saves',async()=>{
@@ -225,4 +227,27 @@ test('manual sync repairs an older receipt without a device copy and reuses it o
  await t.sync();await t.sync();
  assert.deepEqual(t.copies.map(row=>row.revision),[binding.revision]);
  assert.equal((await f.repo.heads(binding.key)).length,1);
+});
+const conflictSource=source.slice(source.indexOf(' async function showConflict('),source.indexOf(' let lastRead=0;'));
+test('a conflict offers a plain choice: keep this device (the other stays in history) or use the KeepIt version',async()=>{
+ for(const choice of ['keep','use']){
+  const f=fixture(),first=await seed(f),older=tab(f,'older tab edit'),newer=tab(f,'newer edit');
+  await newer.sync();await older.sync();
+  const ctx=older.env.conflicts[0],buttons=[];
+  Object.assign(older.env,{list:{replaceChildren(){}},action:(label,fn)=>{const b={label,fn,className:''};buttons.push(b);return b;},run:fn=>fn()});
+  const show=vm.runInContext('('+conflictSource+')',vm.createContext(older.env));
+  await show(ctx);
+  assert.deepEqual(buttons.map(b=>b.label),["Keep this device's version",'Use the version from KeepIt']);
+  if(choice==='keep'){
+   await buttons[0].fn();
+   const heads=await f.repo.heads(first.key);assert.equal(heads.length,1);
+   const top=await f.repo.open(first.key,heads[0].id);assert.equal(top.payload,'older tab edit');
+   assert.notEqual(top.parent,first.revision,'saved on top of the other device\'s version, which stays in history');
+   assert.equal(older.bindings.load().revision,top.revision);assert.equal(older.env.pendingConflict,null);
+   assert.match(older.env.status.textContent,/stays in KeepIt's history/);
+  }else{
+   await buttons[1].fn();
+   assert.equal(older.state.payload,'newer edit');assert.equal(older.env.pendingConflict,null);
+  }
+ }
 });

@@ -333,3 +333,15 @@ Owner feedback after importing his workbook: loans have an end, card payments we
 - **Correct an entry**: plain expenses, income and transfers have Edit in Activity (the original is reversed on its own date and the corrected one recorded). Bill payments keep Reverse only, so the bill stays right.
 - Import format: Bills second_due_day (twice a month) and due_dates (set dates), frequency dates. A blank opening_balance means "balance not set". Template and synthetic sample regenerated.
 - Tests: engine (ends, unknown balance), import (twice a month, quarterly, set dates, blank balance); new partners/design/fundit-edit.browser.mjs; existing FundIt tests updated for More options and the new list rows.
+
+## 2026-12-15 · FundIt: budgets are category totals; budgets spread over paydays; bill changes skipped every other month; sync conflict choice (KI-075)
+
+The owner entered monthly budgets matching his bills (Housing 19,000 = mortgage, Food 16,000 = grocery bills, …). Home then showed −₱99,907 left a month and loaded everything onto the month-end payday.
+- **Double counting.** Budgets were added on top of the bills in the same category. Now a budget is the category's total, bills included. Pay plans, payday charts and "left each month" count only what the bills leave (max of budget and bills per category). Engine: budgetBills, refreshBudgetTopUps (occurrence amountMinor = budget − that month's bills; budgetMinor keeps the full budget), monthlyOverview, budgetVsActual billsMinor/extraMinor.
+- **One cutoff.** Budgets made on the Budgets page were funded all at once before month-end. Now they are split over every payday in the month by default, and existing ones are converted once on open (settings.budgetsSpread). AT-01 (funded once) still holds when that is chosen explicitly.
+- **Budgets page.** New "Bills in it" column. Under each budget: "+₱X for other spending", "just the bills", or in red "bills alone are ₱X more". The explanation says a budget is the total.
+- **Bug: changing a bill updated only every other future due date.** reviseObligation removed items from the list it was walking, so alternate months kept the old amount (e.g. SSS 3,800 → 5,000 would apply to every second month). Fixed. Workspaces saved with it are repaired once on open (settings.occurrencesHealed): unpaid, unfunded due dates not on the version in force are regenerated.
+- **Export data (JSON)** in Settings (readable, unlocked, with a warning). Restore accepts it too.
+- **Sync conflict.** "KeepIt has a newer or conflicting version…" gave no clear way out. Now the files panel offers **Keep this device's version** (saves on top; the other stays in KeepIt's history) or **Use the version from KeepIt** (this device's copy kept as a recovery copy). The choice stays until made.
+- Owner workbook (private): the gasoline budget moved to its own "Transport › Fuel" subcategory so it is not mixed with Transport bills.
+- Tests: engine (budget totals and top-ups, one-time conversions, every-month revise); sync unit (conflict choice); browser edit test (Budgets page Bills column, JSON export).

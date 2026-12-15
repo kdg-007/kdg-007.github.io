@@ -292,7 +292,7 @@ test('spending in a budgeted category uses up the budget and the money set aside
   const j = F.recordExpense(ws, {date: '2027-01-05', accountId: bank.id, amountMinor: P(2500), categoryId: 'cat-food'});
   assert.equal(F.reservedTotal(ws), P(3500), 'set-aside money is drawn down, not counted twice');
   let b = F.budgetVsActual(ws, '2027-01');
-  assert.deepEqual(b.rows.find(r => r.categoryId === 'cat-food'), {categoryId: 'cat-food', name: 'Food', budgetMinor: P(6000), spentMinor: P(2500), leftMinor: P(3500), state: 'within'});
+  assert.deepEqual(b.rows.find(r => r.categoryId === 'cat-food'), {categoryId: 'cat-food', name: 'Food', budgetMinor: P(6000), billsMinor: 0, extraMinor: P(6000), spentMinor: P(2500), leftMinor: P(3500), state: 'within'});
   F.recordExpense(ws, {date: '2027-01-20', accountId: bank.id, amountMinor: P(4000), categoryId: 'cat-food'});
   assert.equal(F.budgetVsActual(ws, '2027-01').rows[0].state, 'over');
   F.recordExpense(ws, {date: '2027-01-21', accountId: bank.id, amountMinor: P(300), categoryId: 'cat-leisure'});
@@ -445,9 +445,9 @@ test('twice-a-month pay: 15th and last day, February and year end included', () 
   assert.deepEqual(dates, ['2026-12-15', '2026-12-31', '2027-01-15', '2027-01-31', '2027-02-15', '2027-02-28', '2027-03-15', '2027-03-31']);
 });
 
-test('AT-01 monthly groceries funded once on the first payday, even after that plan is closed', () => {
+test('AT-01 monthly groceries funded once on the first payday (when chosen), even after that plan is closed', () => {
   const {ws, bank, pay} = payroll(10000);
-  F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(3000), month: '2027-01'});
+  F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(3000), month: '2027-01', funding: {mode: 'due'}}); // default is now every payday
   const {c: c1, r: r1} = plan(ws, '2027-01-01', '2027-01-14');
   assert.equal(line(r1, 'Food budget (Jan)').amountMinor, P(3000));
   F.approvePlan(ws, c1.id, {acknowledge: true});
@@ -791,4 +791,62 @@ test('an account whose balance was never given is left out of net worth until it
   F.updateAccount(ws, card.id, {openingMinor: P(20000), openingDate: '2027-01-01'});
   nw = F.netWorth(ws, {asOf: '2027-01-10'});
   assert.equal(card.balanceUnknown, undefined); assert.equal(nw.oweMinor, P(20500));
+});
+
+test('a budget is the category total, bills included: only the part bills leave is set aside, from every payday', () => {
+  const {ws, bank} = setup(0);
+  F.addIncomeSource(ws, {name: 'Salary', accountId: bank.id, expectedMinor: P(50000), schedule: {freq: 'semimonthly', days: [15, 30], anchor: '2027-01-15'}});
+  const housing = F.addCategory(ws, {name: 'Housing', kind: 'expense'});
+  F.addObligation(ws, {name: 'Mortgage', amountMinor: P(19000), categoryId: housing.id, schedule: monthly('2027-01-19')});
+  F.addObligation(ws, {name: 'Groceries', amountMinor: P(10000), categoryId: 'cat-food', schedule: monthly('2027-01-15')});
+  F.setCategoryBudget(ws, {categoryId: housing.id, amountMinor: P(19000), month: '2027-01'});
+  F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(16000), month: '2027-01'});
+  F.ensureOccurrences(ws, '2027-02-28');
+  const occ = name => ws.occurrences.find(o => o.periodStart === '2027-01-01' && F.byId(ws.obligations, o.obligationId).name === name);
+  assert.equal(occ('Housing budget').amountMinor, 0, 'the mortgage already covers housing');
+  assert.equal(occ('Food budget').amountMinor, P(6000), '16,000 less 10,000 of grocery bills');
+  assert.equal(occ('Food budget').budgetMinor, P(16000));
+  assert.deepEqual(F.currentVersion(F.categoryBudget(ws, 'cat-food')).funding, {mode: 'split', parts: F.MONTH_PAYDAYS}, 'spread over the month');
+  // Month total = pay less max(budget, bills) per category, not budget + bills
+  const mo = F.monthlyOverview(ws);
+  assert.equal(mo.totalMinor, P(19000 + 16000));
+  // The two paydays share the food top-up; the mortgage is on the 15th payday
+  const loads = F.paydayLoads(ws, {from: '2027-01-15', count: 2});
+  assert.equal(loads[0].totalMinor + loads[1].totalMinor, P(19000 + 10000 + 6000));
+  assert.ok(Math.abs(loads[0].totalMinor - P(19000 + 10000 + 3000)) <= 1 && Math.abs(loads[1].totalMinor - P(3000)) <= 1);
+  // Budget page figures: full budget, bills in it, extra
+  const row = F.budgetVsActual(ws, '2027-01').rows.find(r => r.categoryId === 'cat-food');
+  assert.deepEqual([row.budgetMinor, row.billsMinor, row.extraMinor], [P(16000), P(10000), P(6000)]);
+  // A bill that changes updates the top-up
+  F.reviseObligation(ws, ws.obligations.find(o => o.name === 'Groceries').id, {amountMinor: P(12000), from: '2027-01-01'});
+  F.ensureOccurrences(ws, '2027-02-28');
+  assert.equal(occ('Food budget').amountMinor, P(4000));
+  // Spending (not bill payments) uses up the top-up
+  F.recordExpense(ws, {date: '2027-01-20', accountId: bank.id, amountMinor: P(1000), categoryId: 'cat-food'});
+  assert.equal(F.settledAmount(occ('Food budget')), P(1000));
+});
+
+test('budgets saved before were set aside all at once: opening the workspace spreads them over the month, once', () => {
+  const {ws} = setup(0);
+  const b = F.setCategoryBudget(ws, {categoryId: 'cat-food', amountMinor: P(5000), month: '2027-01', funding: {mode: 'due'}});
+  delete ws.settings.budgetsSpread;
+  F.validateWorkspace(ws);
+  assert.deepEqual(F.currentVersion(b).funding, {mode: 'split', parts: F.MONTH_PAYDAYS});
+  F.reviseObligation(ws, b.id, {funding: {mode: 'due'}, from: '2027-02-01'});
+  F.validateWorkspace(ws);
+  assert.deepEqual(F.currentVersion(b).funding, {mode: 'due'}, 'a later deliberate choice is respected');
+});
+
+test('changing a bill updates every later due date, not every other one', () => {
+  const {ws} = setup(0);
+  const sss = F.addObligation(ws, {name: 'SSS', amountMinor: P(3800), schedule: monthly('2027-01-10')});
+  F.ensureOccurrences(ws, '2027-12-31');
+  F.reviseObligation(ws, sss.id, {amountMinor: P(5000), from: '2027-03-10'});
+  F.ensureOccurrences(ws, '2027-12-31');
+  const amounts = ws.occurrences.filter(o => o.obligationId === sss.id).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map(o => o.amountMinor / 100);
+  assert.deepEqual(amounts, [3800, 3800, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000]);
+  // Repair of a workspace saved with the old bug: stale due dates are regenerated on the right terms
+  const stale = ws.occurrences.find(o => o.obligationId === sss.id && o.dueDate === '2027-05-10'); stale.versionId = sss.versions[0].id; stale.amountMinor = P(3800);
+  delete ws.settings.occurrencesHealed; F.validateWorkspace(ws); F.ensureOccurrences(ws, '2027-12-31');
+  assert.equal(ws.occurrences.find(o => o.obligationId === sss.id && o.dueDate === '2027-05-10').amountMinor, P(5000));
 });

@@ -1420,7 +1420,7 @@ function mountFundIt({ getReadLibrary = () => null, getLibrary = () => null, get
   root.setAttribute("aria-label", "FundIt connected workspace"), root.style.cssText = "position:fixed;inset:0;background:#f4f2ec;z-index:1100;display:flex;flex-direction:column";
   const header = document.createElement("header"), frame = document.createElement("iframe");
   header.append(Object.assign(document.createElement("strong"), { textContent: "FundIt" }));
-  frame.title = "FundIt money workspace", frame.src = "/partners/fundit/app/index.html?v=10", frame.style.cssText = "border:0;flex:1;width:100%;min-height:0";
+  frame.title = "FundIt money workspace", frame.src = "/partners/fundit/app/index.html?v=11", frame.style.cssText = "border:0;flex:1;width:100%;min-height:0";
   root.append(header, frame), document.body.append(root);
   // Contracts, policies and statements stay in KeepIt; FundIt links to them (see liveit-keepit-links.mjs).
   mountLiveItKeepItLinks({ app: "fundit", frame, getLibrary: getReadLibrary, getWritableLibrary: getLibrary, getTarget, openItem, isNote: ue, downloadFile: at, prepareOffline: prepareOfflineItem });

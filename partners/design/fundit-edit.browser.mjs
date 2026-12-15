@@ -34,7 +34,7 @@ const day=n=>{const t=new Date(manilaToday()+'T00:00:00Z');t.setUTCDate(t.getUTC
 // by payments left, quarterly and set-date bills (quarterly set aside every payday), Pay from Home, and correcting an entry.
 const sample=new URL('../fundit/tests/profile-sample.xlsx',import.meta.url).pathname;
 async function check(browser,name){
- const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila'});
+ const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
  try{
   await context.route('https://api.frankfurter.dev/**',route=>route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:'[]'}));
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
@@ -103,6 +103,18 @@ async function check(browser,name){
   assert.equal(food.length,2);assert.ok(food.find(j=>j.postings[0].d===45000).reversedBy,'original reversed');assert.ok(food.find(j=>j.postings[0].d===54000&&!j.reversedBy));
   const pay=s.journals.find(j=>j.memo==='Water bill');assert.ok(pay);
   assert.equal(await app.locator('.item',{hasText:'Water bill'}).getByRole('button',{name:/^Edit/}).count(),0,'a bill payment keeps Reverse only, so the bill stays right');
+  // 6. Budgets count the bills already in a category: the budget is the total, only the rest is extra
+  await go('budgets');await app.getByRole('heading',{name:'Budgets',exact:true}).waitFor();
+  await frame().evaluate(()=>{sessionStorage.setItem('fundit.month','2027-01');});await go('home');await go('budgets');await app.getByText('January 2027').waitFor(); // the sample's bills start in January 2027
+  const foodRow=app.locator('tr',{has:app.locator('td strong',{hasText:/^Food$/})});
+  const billsInFood=(await foodRow.locator('td').nth(1).textContent()).trim();assert.match(billsInFood,/₱[\d,]+\.\d\d/,'bills in Food shown');
+  await foodRow.locator('input[data-budget]').fill('99999');await app.getByRole('button',{name:'Save budgets'}).click();
+  await foodRow.getByText(/for other spending/).waitFor();
+  s=await ws();const fb=s.obligations.find(o=>o.name==='Food budget');assert.deepEqual(fb.versions.at(-1).funding,{mode:'split',parts:26},'spread over the month');
+  // 7. Export data as readable JSON
+  await go('settings');await app.getByRole('button',{name:'Export data (JSON)'}).click();
+  const [dl]=await Promise.all([page.waitForEvent('download'),sheet.locator('[data-submit]').click()]);
+  const exported=JSON.parse(readFileSync(await dl.path(),'utf8'));assert.equal(exported.schema,s.schema);assert.ok(exported.obligations.some(o=>o.name==='Food budget'));
   assert.deepEqual(errors,[],errors.join('\n'));
  }finally{await context.close();}
  console.log('FUNDIT_EDIT_BILLS_ENDS_SCHEDULES_PAY_AND_CORRECT_'+name+'_PASS');

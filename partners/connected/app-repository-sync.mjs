@@ -177,6 +177,23 @@ export function mountAppRepository({getLibrary}){
   if(!background)panel.close();
   return true;
  }
+ // A conflict stays pending until resolved, so opening the files panel shows the choice instead of the file list.
+ let pendingConflict=null;
+ async function showConflict({cloud,binding,current,digest}){
+  const client=adapter(),heads=await cloud.repo.heads(binding.key);
+  status.textContent='Another device saved a different version to KeepIt. Your edits here are safe. Choose which version to keep.';
+  if(heads.length!==1){status.textContent='KeepIt holds several versions. Choose one below to open; your edits here are kept as a recovery copy.';pendingConflict=null;await browse();return;}
+  list.replaceChildren();
+  const keep=action("Keep this device's version",()=>run(async()=>{
+   const again=await cloud.repo.save({key:binding.key,parent:heads[0].id,title:current.title,payload:current.payload});
+   if(again.conflict)throw Error('KeepIt changed again while saving. Try once more.');
+   if(!cloud.isCurrent())throw Error('The selected KeepIt folder changed.');
+   saveBinding({...binding,revision:again.envelope.revision,digest});await remember(cloud.scope,again.envelope);
+   pendingConflict=null;list.replaceChildren();status.textContent="Kept this device's version in KeepIt. The other version stays in KeepIt's history.";
+   client?.syncStatus?.(contentLabel+' saved in KeepIt.');
+  }),list);keep.className='primary';
+  action('Use the version from KeepIt',()=>run(async()=>{const other=await cloud.repo.open(binding.key,heads[0].id);if(await openCopy(other,cloud.scope,cloud.isCurrent)===true)pendingConflict=null;}),list);
+ }
  let lastRead=0;
  async function sync({newFile=false,quiet=false}={}){
   const client=adapter();if(!client){if(quiet)return;throw Error(`${folder} is still opening.`);}
@@ -260,8 +277,11 @@ export function mountAppRepository({getLibrary}){
   const result=await cloud.repo.save({key:binding.key,parent:binding.revision,title:current.title,payload:current.payload});
   if(result.conflict){
    if(result.envelope)await remember(cloud.scope,result.envelope);
-   status.textContent='KeepIt has a newer or conflicting version. Your local edits are intact. Refresh files to review, or save as a new file.';
-   client.syncStatus?.(folder+' needs a sync review. Open '+folder+' files.');
+   // Another device saved first. Nothing is merged silently: offer the two plain choices. Either way nothing is lost:
+   // keeping this device's version leaves the other in KeepIt's history; using KeepIt's keeps this one as a recovery copy.
+   pendingConflict={cloud,binding,current,digest};
+   client.syncStatus?.('Another device saved a different '+folder+' version. Open '+folder+' files to choose which to keep.');
+   await showConflict(pendingConflict);
    return;
   }
   if(!cloud.isCurrent())throw Error('The selected KeepIt folder changed.');
@@ -276,7 +296,7 @@ export function mountAppRepository({getLibrary}){
    if(latest)resyncRequested=true;
    return;
   }
-  status.textContent=`Saved and verified in KeepIt / ${folder}.`;
+  pendingConflict=null;status.textContent=`Saved and verified in KeepIt / ${folder}.`;
   client.syncStatus?.(contentLabel+' saved in KeepIt.');
  }
  action('Save current work as new file',()=>run(async()=>{await sync({newFile:true});const result=status.textContent;await browse();status.textContent=result;}));
@@ -334,7 +354,7 @@ export function mountAppRepository({getLibrary}){
  action('Device copies',()=>run(()=>browseDeviceCopies()));
  action('Refresh files',()=>run(browse));
  action('Close',()=>panel.close());
- const openPanel=()=>{panel.showModal();void run(browse);};
+ const openPanel=()=>{panel.showModal();void run(()=>pendingConflict?showConflict(pendingConflict):browse());};
  function install(){
   const menu=document.getElementById('connected-apps-list');
   if(!menu||menu.querySelector('[data-keepit-app-files]'))return;

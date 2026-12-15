@@ -1,7 +1,7 @@
 // FundIt screens. All money logic lives in engine.mjs; this file only shows it and collects input.
-import * as F from './engine.mjs?v=9';
+import * as F from './engine.mjs?v=10';
 import {readXlsx, sheetObjects} from './xlsx-read.mjs?v=1';
-import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=3';
+import {analyseProfile, importProfile, normaliseHeader} from './profile-import.mjs?v=4';
 import {createStore} from './store.mjs?v=4';
 import {encryptBackup, decryptBackup} from './backup.mjs?v=1';
 import {fetchRates, RATE_SOURCE} from './rates.mjs?v=1';
@@ -305,21 +305,24 @@ function owedBars(owed) {
 
 // ---------- budgets ----------
 function budgetsView() {
-  const ws = W(), m = sessionStorage.getItem('fundit.month') || F.monthKey(today()), bva = F.budgetVsActual(structuredClone(ws), m);
+  const ws = W(), m = sessionStorage.getItem('fundit.month') || F.monthKey(today()), clone = structuredClone(ws); F.ensureOccurrences(clone, F.monthEnd(m + '-01'));
+  const bva = F.budgetVsActual(clone, m), billsOf = id => F.budgetBills(clone, id, m + '-01', F.monthEnd(m + '-01'));
   const shift = n => F.monthKey(F.addMonthsClamped(m + '-01', n, 1)), isPast = m < F.monthKey(today());
   const shown = new Set(bva.rows.map(r => r.categoryId)), rest = ws.categories.filter(c => c.kind === 'expense' && !c.archived && !shown.has(c.id));
   const row = r => `<tr><td><strong>${esc(r.name)}</strong></td>
-    <td class="num">${isPast ? (r.budgetMinor == null ? '—' : money(r.budgetMinor)) : moneyInput('budget-' + r.categoryId, r.budgetMinor ?? '', `data-budget="${r.categoryId}" aria-label="Monthly budget for ${esc(r.name)}" placeholder="No budget"`)}</td>
+    <td class="num">${r.billsMinor ? `<a href="#bills" class="bills-in">${money(r.billsMinor)}</a>` : '<span class="muted">—</span>'}</td>
+    <td class="num">${isPast ? (r.budgetMinor == null ? '—' : money(r.budgetMinor)) : moneyInput('budget-' + r.categoryId, r.budgetMinor ?? '', `data-budget="${r.categoryId}" aria-label="Monthly budget for ${esc(r.name)}" placeholder="${r.billsMinor ? 'Bills only' : 'No budget'}"`)}
+      ${r.budgetMinor != null && r.billsMinor ? `<div class="small ${r.billsMinor > r.budgetMinor ? 'overtext' : 'muted'}">${r.billsMinor > r.budgetMinor ? `bills alone are ${money(r.billsMinor - r.budgetMinor)} more` : r.extraMinor ? `+${money(r.extraMinor)} for other spending` : 'just the bills'}</div>` : ''}</td>
     <td class="num">${money(r.spentMinor)}</td><td class="num">${r.leftMinor == null ? '—' : money(r.leftMinor)}</td>
     <td style="min-width:140px">${r.budgetMinor == null ? (r.spentMinor ? chip('no budget', 'quiet') : '') : `<div class="btrack" aria-hidden="true"><div class="bfill ${r.state === 'over' ? 'over' : r.state === 'near' ? 'near' : ''}" style="width:${Math.min(100, r.spentMinor / r.budgetMinor * 100).toFixed(1)}%"></div></div><span class="small ${r.state === 'over' ? 'overtext' : 'muted'}">${r.state === 'over' ? '▲ over' : r.state === 'near' ? 'almost used' : Math.round(r.spentMinor / r.budgetMinor * 100) + '% used'}</span>`}</td></tr>`;
   return `<div class="row between"><h1>Budgets</h1><div class="row"><button class="btn sm" data-act="month" data-id="${shift(-1)}" aria-label="Previous month">‹</button><strong style="min-width:9em;text-align:center">${esc(monthName(m, true))}</strong><button class="btn sm" data-act="month" data-id="${shift(1)}" aria-label="Next month">›</button>${m !== F.monthKey(today()) ? `<button class="btn sm" data-act="month" data-id="${F.monthKey(today())}">This month</button>` : ''}</div></div>
-  <p class="muted">A monthly budget for a spending category. Every expense you record in that category counts against it automatically, and pay plans set money aside for it.${isPast ? ' Past months are shown as they were.' : ' A change applies from this month on; earlier months keep their budgets.'}</p>
+  <p class="muted">A budget is the <strong>total</strong> for a category in a month, its bills included. Bills already in the category are shown beside it, so you only need to add what you spend on top. Pay plans set aside just the part the bills don't cover, a little from every payday. Everything you spend in the category, bill payments included, counts against it.${isPast ? ' Past months are shown as they were.' : ' A change applies from this month on; earlier months keep their budgets.'}</p>
   <div class="grid"><div class="card stat"><div class="label">Budgeted</div><div class="value">${money(bva.budgetMinor)}</div></div><div class="card stat"><div class="label">Spent in budgets</div><div class="value">${money(bva.spentInBudgetsMinor)}</div></div>
   <div class="card stat ${bva.budgetMinor - bva.spentInBudgetsMinor < 0 ? 'neg' : 'free'}"><div class="label">${bva.budgetMinor - bva.spentInBudgetsMinor < 0 ? 'Over budget' : 'Left in budgets'}</div><div class="value">${money(Math.abs(bva.budgetMinor - bva.spentInBudgetsMinor))}</div></div>
   <div class="card stat"><div class="label">Spent without a budget</div><div class="value">${money(bva.unbudgetedMinor)}</div></div></div>
-  <section class="card" style="margin-top:14px;overflow-x:auto"><table><thead><tr><th>Category</th><th class="num">Monthly budget</th><th class="num">Spent</th><th class="num">Left</th><th></th></tr></thead><tbody>
-    ${bva.rows.map(row).join('') || `<tr><td colspan="5" class="muted">No budgets or spending in ${esc(monthName(m, true))} yet.</td></tr>`}
-    ${!isPast && rest.length ? `<tr class="plan-group"><td colspan="5">Other categories</td></tr>` + rest.map(c => row({categoryId: c.id, name: c.name, budgetMinor: null, spentMinor: 0, leftMinor: null})).join('') : ''}
+  <section class="card" style="margin-top:14px;overflow-x:auto"><table><thead><tr><th>Category</th><th class="num">Bills in it</th><th class="num">Monthly budget</th><th class="num">Spent</th><th class="num">Left</th><th></th></tr></thead><tbody>
+    ${bva.rows.map(row).join('') || `<tr><td colspan="6" class="muted">No budgets or spending in ${esc(monthName(m, true))} yet.</td></tr>`}
+    ${!isPast && rest.length ? `<tr class="plan-group"><td colspan="6">Other categories</td></tr>` + rest.map(c => row({categoryId: c.id, name: c.name, budgetMinor: null, billsMinor: billsOf(c.id), spentMinor: 0, leftMinor: null})).join('') : ''}
   </tbody></table>${isPast ? '' : `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="save-budgets" data-id="${m}">Save budgets</button><span class="small muted">Leave a budget empty to have none.</span></div>`}</section>`;
 }
 // ---------- pay plans ----------
@@ -989,7 +992,7 @@ function settingsView() {
   </section>
   <section class="card stack" style="margin-top:14px"><h2>Backup and recovery</h2>
     <p class="small muted">FundIt saves on this device and, when KeepIt is connected, in your KeepIt folder on OneDrive with earlier versions kept. A backup file is an extra copy you control, locked with a passphrase.</p>
-    <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
+    <div class="row"><button class="btn" data-act="backup">Download a locked backup</button><button class="btn" data-act="export-json">Export data (JSON)</button><button class="btn" data-act="restore">Restore a backup</button><button class="btn" data-act="history">Earlier versions on this device</button></div></section>
   <section class="card stack" style="margin-top:14px"><h2>Start over</h2><p class="small muted">Empties FundIt — accounts, income, bills, budgets, plans, people and all entries — on this device and in your KeepIt copy. Your settings stay. The current data stays in Earlier versions on this device and in any backup you download.</p><div><button class="btn danger" data-act="start-over">Start over…</button></div></section>
   <section class="card stack" style="margin-top:14px"><h2>Remove from this device</h2><p class="small muted">Deletes FundIt’s copy on this device only. Your KeepIt copy and backups stay.</p><div><button class="btn danger" data-act="wipe">Remove FundIt from this device</button></div></section>`;
 }
@@ -1146,7 +1149,12 @@ document.addEventListener('click', async ev => {
       case 'save-settings': { const tz = $('#tz').value.trim(); try { new Intl.DateTimeFormat('en', {timeZone: tz}); } catch { toast('Unknown time zone.'); break; } await act(d => { d.settings.timeZone = tz; d.settings.calendar = $('#calendar').checked; }, 'Settings saved.'); break; }
       case 'backup': sheet({title: 'Download a locked backup', submit: 'Download', body: `<p class="muted">Choose a passphrase. Without it the backup cannot be opened, by you or anyone else.</p><div class="form">${field('Passphrase', '<input type="password" name="p1" autocomplete="new-password" minlength="8">')}${field('Again', '<input type="password" name="p2" autocomplete="new-password">')}</div>`,
         onSubmit: async f => { if (val(f, 'p1') !== val(f, 'p2')) throw Error('The passphrases do not match.'); download(`FundIt_backup_${today()}.fundit`, await encryptBackup(JSON.stringify(W()), val(f, 'p1'))); toast('Backup downloaded.'); }}); break;
-      case 'restore': pickFile('.fundit,application/json', async file => { const text = await file.text();
+      case 'export-json': sheet({title: 'Export data (JSON)', submit: 'Download', body: `<p>A plain, readable copy of everything in FundIt: accounts, bills, budgets, entries and plans. Useful to check figures or to share for troubleshooting.</p><p class="small overtext">It is not locked: anyone with the file can read all your figures and names. Keep it private, and use the locked backup for safekeeping.</p>`,
+        onSubmit: async () => { download(`FundIt_data_${today()}.json`, JSON.stringify(W(), null, 2)); toast('Data exported.'); }}); break;
+      case 'restore': pickFile('.fundit,.json,application/json', async file => { const text = await file.text();
+        let plainWs = null; try { const j = JSON.parse(text); if (j?.schema && !j.cipher && !j.ct) plainWs = j; } catch {}
+        if (plainWs) { sheet({title: 'Restore ' + file.name, submit: 'Restore', body: '<p class="muted">This exported data replaces FundIt on this device. Your current workspace is kept in “Earlier versions on this device”.</p>',
+          onSubmit: async () => { const next = F.validateWorkspace(plainWs); if (W()) next.revision = W().revision + 1; await store.replace(next, 'restore'); toast('Data restored.'); go('home'); }}); return; }
         sheet({title: 'Restore ' + file.name, submit: 'Restore', body: `<p class="muted">The backup replaces FundIt on this device. Your current workspace is kept in “Earlier versions on this device”.</p>${field('Passphrase', '<input type="password" name="p" autocomplete="current-password">')}`,
           onSubmit: async f => { const next = F.validateWorkspace(JSON.parse(await decryptBackup(text, val(f, 'p')))); if (W()) next.revision = W().revision + 1; await store.replace(next, 'restore'); toast('Backup restored.'); go('home'); }}); }); break;
       case 'history': { const list = await store.history(); sheet({title: 'Earlier versions on this device', submit: '', body: `<p class="small muted">The last 30 saves on this device. Restoring one makes it the newest version; nothing is deleted.</p><div class="list">${list.map((h, i) => `<div class="item"><div class="main">${esc(new Date(h.at).toLocaleString())}<div class="sub">${esc(h.reason)} · version ${h.revision}</div></div><button class="btn sm" data-act="restore-history" data-id="${i}">Restore</button></div>`).join('')}</div>`}); restoreHistory.list = list; break; }
