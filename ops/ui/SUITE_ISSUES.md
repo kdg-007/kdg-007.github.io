@@ -356,3 +356,21 @@ The owner found "budget = total including bills" strange. Reviewed Quicken Simpl
 - If FundIt's records start part-way through a month, the plan says so, since earlier bills that month are not included.
 - Home: the "Budgets" card is now "Flexible spending". (Owner workbook adjustments are kept private.)
 - Engine: monthPlan, isNonMonthly, flexibleSpending, billPaymentJournals. The top-up subtraction is removed. Tests updated (engine, browser: Monthly plan sections, non-monthly per month, flexible save).
+
+## 2026-12-15 · FundIt: one Plan, by pay period (KI-076)
+
+The owner found two plans for one month (Pay plans by cutoff, Monthly plan by calendar month) confusing, along with the draft → approve → close process and money "kept set aside after closing" that had to be released by hand. A written redesign plan was approved before building; this is its Phase 1.
+- **One Plan page** replaces Pay plans and Monthly plan. A month is shown as its pay periods, each running from one payday to the day before the next: the pay that comes in (Mark received), a "Send to {person}" line that groups every bill paid through one person with a single **Mark sent**, bills with **Pay**, Saving up (this period's share of a quarterly or yearly bill), Spending money, and "Left from this pay" or "Short". The month line is exactly its periods added together.
+- **Any way of being paid.** Paydays come from the user's own income schedules: twice a month on any two days, monthly, every two weeks, weekly, several incomes. With no regular income (a business, irregular earnings), or when chosen in Settings → How to plan, the period is the calendar month and irregular bills are saved up over the months before they are due. Nothing is specific to one user.
+- **No process.** Nothing to draft, approve or close. A bill falls in the period of the last payday on or before its due date (split funding still spreads it). ⋯ on a bill: move to the next pay period (and put it back), change the amount this time, skip this time, edit the bill.
+- **Set aside is worked out, not stored**: unpaid shares of bills up to today. Old pay plans stay readable as history only; their reservations no longer hold money.
+- Phone: plan rows use a flexible layout so buttons never wrap under the date; long names shorten.
+- Engine: hasScheduledIncome, planMode, planSlots, payPeriods, planMonth, setAsideNow, moveToNextPeriod, resetPlanDate, payTogether. New engine tests (plan-periods.test.mjs, made-up data). Browser tests updated for the Plan page, plus fundit-plan.browser.mjs: iPad and iPhone sizes, each everyday task in three taps or fewer.
+- Fresh-eyes review fixes, same day:
+  - The Plan opens on the month of the pay period that contains today (from the 1st until the month's first payday that is still last month's period), so the current pay is always shown; spending money stays editable there.
+  - Pay by pay, quarterly, yearly and every-few-months bills are saved up by default: an equal share from each payday since the previous due date (as by-month planning already did).
+  - Bills due before the first known payday are not piled onto it; bills due before the records start (earliest opening balance) are not counted as unpaid or set aside.
+  - "Send to" shows what Mark sent will actually record (the unpaid amount), and says when part is already paid.
+  - Home's "This pay" and "Left this month" come from the Plan, so both pages show the same figures.
+  - Wording follows the planning mode ("next month" when planning by calendar month); a bill moved past its due date says "paid late"; leftover "budgets" wording replaced; buttons say whom or which pay they are for; plan names wrap to two lines on phones.
+  - New engine tests for each of these.

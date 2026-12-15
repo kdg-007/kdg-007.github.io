@@ -62,11 +62,12 @@ async function check(browser,name){
   assert.deepEqual(first.problems,[]);
   const a=await ws();
   assert.deepEqual([a.accounts,a.people,a.obligations,a.incomes],[4,2,12,2],'4 accounts, 2 people, 11 bills + 1 budget, 2 incomes');
-  await nav('plan','Pay plans');await app.getByRole('button',{name:'New pay plan'}).click();await sheet.locator('[name="end"]').fill(day(30));await sheet.locator('[data-submit]').click();
-  await sheet.waitFor({state:'hidden'});assert.equal((await ws()).cycles,1,'a pay plan exists before starting over');
+  await page.frames().find(f=>/\/partners\/fundit\/app\//.test(f.url())).evaluate(()=>sessionStorage.setItem('fundit.month','2027-01')); // the sample's pay starts in January 2027
+  await nav('plan','Plan');await app.getByRole('button',{name:'Mark received'}).first().click();await sheet.locator('[data-submit]').click();
+  await sheet.waitFor({state:'hidden'});assert.equal((await ws()).journals,a.journals+1,'pay recorded before starting over');
   // 2. Start over: needs the typed words; offers a backup; keeps settings and identity
   await nav('settings','Settings');await app.getByRole('button',{name:'Start over…'}).click();
-  assert.match(await sheet.textContent(),/This removes 4 accounts, 12 bills and budgets, 1 pay plan/);
+  assert.match(await sheet.textContent(),/This removes 4 accounts, 12 bills and spending amounts and \d+ entries/);
   assert.ok(await sheet.getByRole('button',{name:'Download a locked backup first'}).isVisible());
   await sheet.locator('[name="confirm"]').fill('yes');await sheet.locator('[data-submit]').click();
   await sheet.locator('[data-error]',{hasText:'Type START OVER to confirm.'}).waitFor();
@@ -91,7 +92,7 @@ async function check(browser,name){
   assert.ok(at>=0&&at+1<n,'the start-over save and the one before it are listed');
   await items.nth(at+1).getByRole('button',{name:'Restore'}).click();
   await page.waitForTimeout(500);
-  const d=await ws();assert.deepEqual([d.obligations,d.cycles],[12,1],'the data from just before starting over, with its pay plan');assert.ok(d.revision>c.revision,'restored as the newest version');
+  const d=await ws();assert.deepEqual([d.obligations,d.journals],[12,a.journals+1],'the data from just before starting over, with its entries');assert.ok(d.revision>c.revision,'restored as the newest version');
   await app.locator('#sheet').getByRole('button',{name:'Close'}).click().catch(()=>{});
   // 5. Optional: the owner's own workbook into an emptied FundIt (results printed, not asserted)
   if(extra){
@@ -100,11 +101,12 @@ async function check(browser,name){
    const r=await importFile(extra);
    console.log('WORKBOOK preview:',r.table,'problems:',r.problems.join(' | ')||'none');
    console.log('WORKBOOK imported:',JSON.stringify(await ws()));
-   if(process.env.SET_BUDGETS){ // private replay: "Category=amount;…" typed into the Budgets page
-    await nav('budgets','Monthly plan');
+   if(process.env.PLAN_SHOT){await page.frames().find(f=>/\/partners\/fundit\/app\//.test(f.url())).evaluate(m=>sessionStorage.setItem('fundit.month',m),process.env.PLAN_MONTH||'2026-12');await nav('plan','Plan');await page.setViewportSize({width:+(process.env.VW||1180),height:3200});await page.waitForTimeout(500);await page.screenshot({path:'/tmp/sk/plan-page.png'});await page.setViewportSize(phone?{width:393,height:852}:{width:1180,height:860});console.log('WORKBOOK plan:',(await app.locator('main').textContent()).replace(/\s+/g,' ').slice(0,900));}
+   if(process.env.SET_BUDGETS){ // private replay: "Category=amount;…" typed as spending money on the Plan
+    await nav('plan','Plan');
     await app.locator('details.mp-more').evaluate(d=>{d.open=true;}).catch(()=>{});
     for(const pair of process.env.SET_BUDGETS.split(';').filter(Boolean)){const [n,a]=pair.split('=');const row=app.locator('.mp-flex',{has:app.locator('.n strong',{hasText:new RegExp('(^|› )'+n+'$')})});await row.locator('input[data-budget]').fill(a);}
-    if(process.env.SET_BUDGETS.length>1)await app.getByRole('button',{name:'Save flexible amounts'}).click();await page.waitForTimeout(600);
+    if(process.env.SET_BUDGETS.length>1)await app.getByRole('button',{name:'Save spending money'}).click();await page.waitForTimeout(600);
     await app.locator('details.mp-more').evaluate(d=>{d.open=false;}).catch(()=>{});
     if(process.env.SHOTS){await page.setViewportSize({width:+(process.env.VW||1180),height:2600});await page.waitForTimeout(300);await page.screenshot({path:'/tmp/sk/startover-workbook-budgets.png'});await page.setViewportSize({width:+(process.env.VW||1180),height:+(process.env.VH||860)});}
     console.log('WORKBOOK monthly plan:',(await app.locator('main').textContent()).replace(/\s+/g,' ').slice(0,1500));
@@ -117,11 +119,7 @@ async function check(browser,name){
     await app.getByRole('button',{name:'More'}).click();await page.waitForTimeout(300);await page.screenshot({path:'/tmp/sk/phone-more.png'});await sheet.getByRole('link',{name:'Settings'}).click();await page.waitForTimeout(300);}
    await nav('bills');await shot('workbook-bills');
    await nav('budgets');await shot('workbook-reports');
-   await nav('plan','Pay plans');await app.getByRole('button',{name:'New pay plan'}).click();
-   const start=sheet.locator('[name="start"]');if(await start.count())await start.fill(process.env.PLAN_START||day(0));
-   if(process.env.PLAN_END)await sheet.locator('[name="end"]').fill(process.env.PLAN_END);
-   await sheet.locator('[name="forecast"]').check();
-   await sheet.locator('[data-submit]').click();await page.waitForTimeout(800);
+   await nav('plan','Plan');await page.waitForTimeout(500);
    console.log('WORKBOOK first plan:',(await app.locator('main').textContent()).replace(/\s+/g,' ').slice(0,1400));
    await shot('workbook-plan');
   }

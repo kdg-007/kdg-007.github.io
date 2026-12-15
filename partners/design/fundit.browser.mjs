@@ -69,27 +69,35 @@ async function check(browser,name){
   await app.locator('#nav a[href="#home"]').click();
   await app.locator('#nav a[href="#bills"]').click();
   const bill=async(name,amount,{freq='Monthly',anchor=day(3),priority,type}={})=>{await app.getByRole('button',{name:'Add a bill'}).first().click();await fill('name',name);if(type)await pick('amountType',type);if(amount)await fill('amount',amount);await pick('freq',freq);if(freq!=='Not known yet')await fill('anchor',anchor);if(priority)await pick('priority',priority);await save();};
-  await bill('Rent','15000',{priority:'Essential: fund first'});
-  await bill('Tuition','30000',{anchor:day(5)});
+  await bill('Rent','15000',{anchor:day(12),priority:'Essential: fund first'});
+  await bill('Tuition','35000',{anchor:day(14)});
   await bill('Insurance','3500',{freq:'Not known yet'});
   await app.locator('.item',{hasText:'Rent'}).waitFor();
   assert.match(await app.locator('main').textContent(),/Insurance[\s\S]*When due not known/);
-  // Pay plan: 40,000 available against 45,000 due → shortfall listed, nothing dropped
-  await app.locator('#nav a[href="#plan"]').click();await app.getByRole('button',{name:'New pay plan'}).click();await save();
-  await app.getByText('Short by').waitFor();
+  // Plan: the payday on day 10 brings 45,000 against 50,000 of bills after it → that pay period is short by 5,000, nothing dropped
+  const fr=()=>page.frames().find(f=>/\/partners\/fundit\/app\//.test(f.url()));
+  await fr().evaluate(m=>sessionStorage.setItem('fundit.month',m),day(10).slice(0,7));
+  await app.locator('#nav a[href="#plan"]').click();await app.getByRole('heading',{name:'Plan',exact:true}).waitFor();
   const main=()=>app.locator('main').textContent();
-  assert.match(await main(),/Not fully covered[\s\S]*Tuition/);assert.match(await main(),/Unresolved[\s\S]*Insurance/);
-  assert.match(await main(),/Short by\s*₱5,000\.00/);
-  await app.getByRole('button',{name:'Approve plan'}).click();
-  await app.locator('#toast',{hasText:'Confirm'}).waitFor();
-  await app.locator('#ack').check();await app.getByRole('button',{name:'Approve plan'}).click();
-  await app.locator('.chip',{hasText:/^approved$/}).waitFor();
+  const pp=()=>app.locator('section.pp',{has:app.getByRole('button',{name:'Pay Tuition'})});
+  await pp().waitFor();
+  assert.match(await pp().textContent(),/Salary[\s\S]*₱45,000\.00[\s\S]*Rent[\s\S]*Tuition[\s\S]*Short\s*₱5,000\.00/);
+  assert.match(await main(),/When due not known[\s\S]*Insurance/);
+  // A short pay period: move a bill to the next one, then put it back
+  await pp().getByRole('button',{name:'More for Tuition'}).click();await sheet.getByRole('button',{name:'Move to the next pay period'}).click();
+  await app.locator('#toast',{hasText:'Moved to the next pay period'}).waitFor();
+  assert.match(await app.locator('section.pp',{has:app.getByRole('button',{name:'Pay Rent'})}).textContent(),/Left from this pay\s*₱30,000\.00/);
+  await fr().evaluate(m=>sessionStorage.setItem('fundit.month',m),(([y,m])=>m===12?`${y+1}-01`:`${y}-${String(m+1).padStart(2,'0')}`)(day(10).slice(0,7).split('-').map(Number)));await app.locator('#nav a[href="#bills"]').click();await app.locator('#nav a[href="#plan"]').click();
+  await app.locator('.mp-row',{hasText:'moved here'}).filter({hasText:'Tuition'}).waitFor();
+  await app.locator('.mp-row',{hasText:'moved here'}).getByRole('button',{name:'More for Tuition'}).click();await sheet.getByRole('button',{name:'Put it back where it belongs'}).click();await app.locator('#toast',{hasText:'Put back'}).waitFor();
+  await fr().evaluate(m=>sessionStorage.setItem('fundit.month',m),day(10).slice(0,7));await app.locator('#nav a[href="#bills"]').click();await app.locator('#nav a[href="#plan"]').click();
+  await pp().waitFor();assert.match(await pp().textContent(),/Short\s*₱5,000\.00/);
   await shot('plan');
-  // Mark rent paid from Payroll
-  await app.locator('tr',{hasText:'Rent'}).getByRole('button',{name:'Mark paid'}).click();await save();
-  await app.locator('tr',{hasText:'Rent'}).locator('.chip',{hasText:'paid'}).waitFor();
+  // Pay Rent from Payroll with one tap and a save
+  await app.getByRole('button',{name:'Pay Rent'}).click();await save();
+  await app.locator('.mp-row',{hasText:'Rent'}).locator('.chip',{hasText:'paid'}).waitFor();
   await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Today'}).waitFor();
-  assert.match(await main(),/Free to spend\s*₱0\s*Cash ₱25,000 · set aside ₱25,000/);
+  assert.match(await main(),/Free to spend\s*₱[\d,]+\s*Cash ₱25,000/);
   await shot('home');
   // A card purchase and its repayment count once in reports
   const quick=async(amount,memo,acct,cat)=>{await app.getByRole('button',{name:'Add expense'}).click();await sheet.getByRole('heading',{name:'Quick add'}).waitFor();await fill('amount',amount);await fill('memo',memo);await sheet.locator('input[name="accountId"]+span',{hasText:new RegExp('^'+acct+'$')}).click();await sheet.locator('input[name="categoryId"]+span',{hasText:new RegExp('^'+cat+'$')}).click();await save();};
@@ -103,19 +111,20 @@ async function check(browser,name){
   await fill('closingMinor','1000');await fill('minimumMinor','500');await save();await app.getByText('₱500.00').first().waitFor();
   await shot('debt');
   assert.match(await main(),/Minimum due\s*₱500\.00/);
-  // Monthly plan: a flexible amount for Food; spending you record counts against it automatically
-  await app.locator('#nav a[href="#budgets"]').click();await app.getByRole('heading',{name:'Monthly plan'}).waitFor();
+  // Spending money: an amount for Food; spending you record counts against it automatically (by calendar month)
+  await fr().evaluate(m=>sessionStorage.setItem('fundit.month',m),day(0).slice(0,7));
+  await app.locator('#nav a[href="#plan"]').click();await app.getByRole('heading',{name:'Spending money'}).waitFor();
   await app.locator('details.mp-more').evaluate(d=>{d.open=true;}).catch(()=>{});
-  await app.locator('[data-budget="cat-food"]').fill('6000');await app.getByRole('button',{name:'Save flexible amounts'}).click();
+  await app.locator('[data-budget="cat-food"]').fill('6000');await app.getByRole('button',{name:'Save spending money'}).click();
   const foodRow=app.locator('.mp-flex',{has:app.locator('[data-budget="cat-food"]')});
   await foodRow.getByText('₱5K left').waitFor();assert.match(await foodRow.textContent(),/₱1,000\.00/);
   await app.locator('#nav a[href="#home"]').click();await quick('5500','Groceries','Payroll','Food');
-  await app.locator('#nav a[href="#budgets"]').click();await app.locator('.mp-flex',{has:app.locator('[data-budget="cat-food"]')}).getByText('₱500 over').waitFor();
-  assert.match(await main(),/Income[\s\S]*Bills[\s\S]*Non-monthly[\s\S]*Flexible[\s\S]*(Left this month|Short)/);
-  // Bills list leaves budgets to the Budgets screen
+  await app.locator('#nav a[href="#plan"]').click();await app.locator('.mp-flex',{has:app.locator('[data-budget="cat-food"]')}).getByText('₱500 over').waitFor();
+  assert.match(await main(),/Pay[\s\S]*Covers[\s\S]*(Left this month|Short this month)/);
+  // Bills list leaves spending money to the Plan
   await app.locator('#nav a[href="#bills"]').click();assert.doesNotMatch(await main(),/Food budget/);
   // Dashboard: net worth, budget bars, charts with hover values and a table view
-  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Flexible spending',exact:true}).waitFor();
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Spending money',exact:true}).waitFor();
   assert.match(await main(),/Net worth\s*₱/);assert.match(await main(),/Food\s*₱500 over/);
   for(const l of ['Where a month of pay goes','What each coming payday covers','Projected cash, next 60 days'])assert.ok(await app.locator(`svg[aria-label="${l}"]`).count(),l);
   await app.locator('svg[aria-label="What each coming payday covers"] .hit').first().hover();await app.locator('.tip',{hasText:/pay ₱[\d,]+\.\d\d · to cover/}).waitFor();
@@ -133,7 +142,6 @@ async function check(browser,name){
   await app.locator('a.item').filter({has:app.locator('.title',{hasText:/^Condo$/})}).click();await app.getByRole('button',{name:'Update value'}).click();await fill('amount','5200000');await save();
   assert.match(await main(),/your share ₱2,200,000\.00/);
   // Documents: linked from KeepIt (simulated library), opened from FundIt, key terms typed in
-  const fr=()=>page.frames().find(f=>f.url().includes('/partners/fundit/app/'));
   await fr().evaluate(()=>{window.__opened=[];window.fundItKeepItLinks={list:async()=>[{scope:'sha256:t',itemId:'i-1',kind:'file',title:'Mortgage contract',filename:'Mortgage contract.pdf'},{scope:'sha256:t',itemId:'i-2',kind:'note',title:'Condo notes',filename:''}],open:async r=>{window.__opened.push(r.itemId);},addFile:async(f,{title})=>({scope:'sha256:t',itemId:'i-new',kind:'file',title})};});
   await app.getByRole('button',{name:'Attach from KeepIt'}).click();await sheet.locator('[name="q"]').fill('mortgage');
   await sheet.locator('.item',{hasText:'Mortgage contract'}).getByRole('button',{name:'Link'}).click();
@@ -146,7 +154,7 @@ async function check(browser,name){
   await app.getByRole('heading',{name:'Documents and key terms'}).scrollIntoViewIfNeeded();await shot('docs');
   const cal=await fr().evaluate(()=>JSON.parse(localStorage.getItem('fundit.calendar.v1')).items);
   assert.ok(cal.some(i=>i.title==='Insurance renewal: Condo'),'key dates go to the LiveIt calendar');
-  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Flexible spending',exact:true}).waitFor();
+  await app.locator('#nav a[href="#home"]').click();await app.getByRole('heading',{name:'Spending money',exact:true}).waitFor();
   assert.match(await main(),/property and vehicles ₱5,200,000\b/);
   await shot('dashboard');
   // Accounts stay editable: details any time, a corrected starting balance keeps later entries
@@ -183,21 +191,12 @@ async function check(browser,name){
   await app.getByRole('button',{name:'Restore'}).click();await app.getByRole('button',{name:'Archive'}).waitFor();
   await app.locator('#nav a[href="#accounts"]').click();await app.getByRole('heading',{name:'Accounts',exact:true}).waitFor();
   assert.match(await main(),/Money owed to me[\s\S]*Lent to friend/);assert.doesNotMatch(await main(),/Archived[\s\S]*Lent to friend/);
-  // Payments are capped at what was set aside unless marked as an extra payment
-  await app.locator('#nav a[href="#plan"]').click();await app.locator('a.item').first().click();
-  await app.locator('tr',{hasText:'Tuition'}).getByRole('button',{name:'Mark paid'}).click();
-  assert.match(await sheet.textContent(),/₱25,000\.00 is set aside for this/);
-  await fill('amount','26000');await sheet.locator('[data-submit]').click();
-  await app.locator('#toast',{hasText:/Confirm it as an extra payment/}).waitFor();
-  await app.locator('#sheet').getByRole('button',{name:'Close'}).click();
-  // Closing the plan keeps unpaid bills' money set aside, unless released
-  await app.getByRole('button',{name:'Close plan'}).click();
-  assert.equal(await sheet.locator('input[name^="keep-"]').first().isChecked(),true);
-  assert.match(await sheet.textContent(),/Tuition/);await shot('close-plan');
-  await save();await app.locator('#toast',{hasText:/kept set aside/}).waitFor();
-  await app.locator('tr',{hasText:'Tuition'}).getByText('kept set aside after closing').waitFor();
-  await app.locator('tr',{hasText:'Tuition'}).getByRole('button',{name:'Release'}).click();
-  await app.locator('#toast',{hasText:'Released'}).waitFor();
+  // Pay on the Plan: Mark received records the salary in its account
+  await fr().evaluate(m=>sessionStorage.setItem('fundit.month',m),day(10).slice(0,7));
+  await app.locator('#nav a[href="#plan"]').click();await pp().waitFor();
+  await pp().getByRole('button',{name:'Mark received'}).click();await save();await app.locator('#toast',{hasText:'Income recorded'}).waitFor();
+  await pp().locator('.chip',{hasText:'received'}).waitFor();
+  await fr().evaluate(()=>sessionStorage.removeItem('fundit.month'));
   // A bill funded over several paydays; who it is for and who receives the money
   await app.locator('#nav a[href="#bills"]').click();
   await app.getByRole('button',{name:'Add a bill'}).first().click();
@@ -249,10 +248,9 @@ async function check(browser,name){
   await page.waitForTimeout(300);await shot('categories');
   await app.locator('#nav a[href="#reports"]').click();await app.getByRole('heading',{name:'Spending by kind'}).waitFor();
   assert.match(await main(),/Wants/);assert.match(await main(),/An average month[\s\S]*Paid from[\s\S]*Bills account/);await shot('reports-kinds');
-  // A new plan lists the money to move into the Bills account
-  await app.locator('#nav a[href="#plan"]').click();await app.getByRole('button',{name:'New pay plan'}).click();await fill('end',day(30));await save();
-  await app.getByRole('heading',{name:'Money to move into your accounts'}).waitFor();
-  assert.match(await main(),/Money to move into your accounts[\s\S]*Bills account/);await shot('plan-moves');
+  // The Plan page has no approve or close step
+  await app.locator('#nav a[href="#plan"]').click();await app.getByRole('heading',{name:'Plan',exact:true}).waitFor();
+  assert.equal(await app.getByRole('button',{name:/Approve plan|Close plan|New pay plan/}).count(),0);await shot('plan-page');
   // Hide amounts blurs figures
   await app.getByRole('button',{name:'Hide amounts'}).click();assert.equal(await app.locator('html').getAttribute('data-hide'),'true');
   // Everything survives a reload, and the KeepIt adapter captures one verifiable workspace
