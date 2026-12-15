@@ -61,12 +61,12 @@ async function check(browser,name){
   const first=await importFile(sample);
   assert.deepEqual(first.problems,[]);
   const a=await ws();
-  assert.deepEqual([a.accounts,a.people,a.obligations,a.incomes],[4,2,9,2],'4 accounts, 2 people, 8 bills + 1 budget, 2 incomes');
+  assert.deepEqual([a.accounts,a.people,a.obligations,a.incomes],[4,2,12,2],'4 accounts, 2 people, 11 bills + 1 budget, 2 incomes');
   await nav('plan','Pay plans');await app.getByRole('button',{name:'New pay plan'}).click();await sheet.locator('[name="end"]').fill(day(30));await sheet.locator('[data-submit]').click();
   await sheet.waitFor({state:'hidden'});assert.equal((await ws()).cycles,1,'a pay plan exists before starting over');
   // 2. Start over: needs the typed words; offers a backup; keeps settings and identity
   await nav('settings','Settings');await app.getByRole('button',{name:'Start over…'}).click();
-  assert.match(await sheet.textContent(),/This removes 4 accounts, 9 bills and budgets, 1 pay plan/);
+  assert.match(await sheet.textContent(),/This removes 4 accounts, 12 bills and budgets, 1 pay plan/);
   assert.ok(await sheet.getByRole('button',{name:'Download a locked backup first'}).isVisible());
   await sheet.locator('[name="confirm"]').fill('yes');await sheet.locator('[data-submit]').click();
   await sheet.locator('[data-error]',{hasText:'Type START OVER to confirm.'}).waitFor();
@@ -80,9 +80,9 @@ async function check(browser,name){
   assert.ok(b.revision>a.revision,'a newer version');assert.equal(b.currency,'PHP','settings stay');
   // 3. Import again into the emptied FundIt
   const again=await importFile(sample);
-  assert.match(again.table,/Bills8010/,'all bills are new again, none "already in FundIt"');
-  const c=await ws();assert.deepEqual([c.accounts,c.people,c.obligations,c.incomes],[4,2,9,2]);
-  await nav('bills');await app.locator('a.item',{hasText:'Market money'}).waitFor();await shot('reimported');
+  assert.match(again.table,/Bills11010/,'all bills are new again, none "already in FundIt"');
+  const c=await ws();assert.deepEqual([c.accounts,c.people,c.obligations,c.incomes],[4,2,12,2]);
+  await nav('bills');await app.locator('.item a.main',{hasText:'Market money'}).waitFor();await shot('reimported');
   // 4. The data from before starting over can be brought back
   await nav('settings','Settings');await app.getByRole('button',{name:'Earlier versions'}).click();
   await sheet.getByRole('heading',{name:'Earlier versions on this device'}).waitFor();await sheet.locator('.item',{hasText:'start over'}).first().waitFor();
@@ -91,7 +91,7 @@ async function check(browser,name){
   assert.ok(at>=0&&at+1<n,'the start-over save and the one before it are listed');
   await items.nth(at+1).getByRole('button',{name:'Restore'}).click();
   await page.waitForTimeout(500);
-  const d=await ws();assert.deepEqual([d.obligations,d.cycles],[9,1],'the data from just before starting over, with its pay plan');assert.ok(d.revision>c.revision,'restored as the newest version');
+  const d=await ws();assert.deepEqual([d.obligations,d.cycles],[12,1],'the data from just before starting over, with its pay plan');assert.ok(d.revision>c.revision,'restored as the newest version');
   await app.locator('#sheet').getByRole('button',{name:'Close'}).click().catch(()=>{});
   // 5. Optional: the owner's own workbook into an emptied FundIt (results printed, not asserted)
   if(extra){
