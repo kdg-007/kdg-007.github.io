@@ -316,3 +316,7 @@ html[data-connected-app] #connected-apps-list > a:last-of-type{margin-bottom:5px
 html[data-connected-app] #connected-apps-list > a:last-of-type::after{content:"";position:absolute;left:8px;right:8px;bottom:-4px;border-bottom:1px solid var(--app-line,#ddd8cd)}
 html[data-connected-app] #connected-apps-list > :is(button,.app-appearance-button){border-top:0!important;padding:11px 12px!important}
 html[data-connected-app] #connected-apps-list > .connected-apps-notice{order:99;margin:4px 0 0!important;padding:9px 12px 5px!important}
+/* KI-077 · iPadOS 26 and later blur the strip under the status bar unless an opaque bar is attached to the top
+   of the screen. The note's top bar is made that attached bar, so the system shows its solid colour instead of a
+   blur over the title and buttons. */
+.note-dialog[open]:not(.note-fullscreen) > .note-head{position:sticky;top:0;padding-top:max(5px,env(safe-area-inset-top,0px));background:var(--surface,#f7f7f3)}

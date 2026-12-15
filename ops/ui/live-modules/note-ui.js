@@ -271,6 +271,8 @@ var r = (u, t, i) => {
     if (this.library = this.getLibrary(), !this.library) throw new Error("Choose your library first.");
     this.target = await this.getTarget(), this.shell("Add to KeepIt"), this.mode = "menu", this.dialog.dataset.mode = this.mode, this.body.append(m("Write a note", () => {
       this.newNote().catch((e) => this.error(e));
+    }, "primary"), m("Write by hand", () => {
+      this.newNote({ handwritten: true }).catch((e) => this.error(e));
     }, "primary"));
     let t = await this.workspace.drafts(this.target), i = (await this.workspace.jobs(this.target)).filter((e) => e.state !== "saved");
     if (t.length) {
@@ -298,7 +300,7 @@ var r = (u, t, i) => {
       }
     }
   }
-  async newNote({ itemId: t = crypto.randomUUID(), title: i = "", expectedTarget: e, draftId: s = crypto.randomUUID(), document: startDocument = null } = {}) {
+  async newNote({ itemId: t = crypto.randomUUID(), title: i = "", expectedTarget: e, draftId: s = crypto.randomUUID(), document: startDocument = null, handwritten = false } = {}) {
     // Another app (TravelIt) may start the note with text; only a plain document object is accepted.
     if (startDocument !== null && (typeof startDocument !== "object" || startDocument.type !== "doc" || !Array.isArray(startDocument.content) || JSON.stringify(startDocument).length > 2e6)) throw new Error("Invalid starting note content.");
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(t) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s) || typeof i != "string" || i.length > 1e3) throw new Error("Invalid ThinkIt note identity or title.");
@@ -307,8 +309,11 @@ var r = (u, t, i) => {
     let d = await this.getTarget();
     if (this.getLibrary() !== a || e !== void 0 && d !== e) throw new Error("The selected library changed before creating the note.");
     this.library = a, this.target = d;
-    let n = { id: s, target: d, itemId: t, noteId: t, document: startDocument ? structuredClone(startDocument) : Q(), assets: [], values: { title: i, domain: "", recordType: j(this.getSchema()).find((c) => c.toLowerCase() === "notes"), customFields: [], tags: [], notes: "", source: "", favorite: false }, baseItem: null, revision: 0, rootHandle: a.isFolder && !a.isCloud ? a.root : null };
-    if (await this.editDraft(n, { showDetails: true }), this.session?.error || !this.session || this.session.revision < 1) throw this.session?.error || new Error("The new note draft was not verified on this device.");
+    // A handwritten note starts as a notebook with one blank page in the last paper style used.
+    const book = handwritten && !startDocument ? await (await import("./NOTEBOOK_MODULE.js")).blankNotebook() : null;
+    if (book && !i) i = "Handwritten notes · " + new Date().toLocaleDateString(void 0, { day: "numeric", month: "short", year: "numeric" });
+    let n = { id: s, target: d, itemId: t, noteId: t, document: book ? book.document : startDocument ? structuredClone(startDocument) : Q(), assets: book ? book.assets : [], values: { title: i, domain: "", recordType: j(this.getSchema()).find((c) => c.toLowerCase() === "notes"), customFields: [], tags: [], notes: "", source: "", favorite: false }, baseItem: null, revision: 0, rootHandle: a.isFolder && !a.isCloud ? a.root : null };
+    if (await this.editDraft(n, { showDetails: !book }), this.session?.error || !this.session || this.session.revision < 1) throw this.session?.error || new Error("The new note draft was not verified on this device.");
     return { itemId: t, target: d, state: "draft-saved-locally", repositoryVersion: 0 };
   }
   async migrateThinkIt({ html: t, title: i, target: e, binding: s, library: a }) {
@@ -592,7 +597,8 @@ var r = (u, t, i) => {
     await this.editDraft({ id: crypto.randomUUID(), target: this.target, itemId: this.item.id, noteId: this.note.noteId, baseItem: this.item, baseDocument: this.note.document, baseBlob: this.blob, document: this.note.document, assets: this.note.assets, values: this.item, revision: 0, rootHandle: this.library.isFolder && !this.library.isCloud ? this.library.root : null });
   }
   async editDraft(t, { showDetails = false } = {}) {
-    this.shell(t.baseItem ? "Edit note" : "Write a note"), this.mode = "edit", this.dialog.dataset.mode = this.mode;
+    const byHand = Array.isArray(t.document?.content) && t.document.content.length > 0 && t.document.content.every((o) => o?.type === "figure" && o.attrs?.alt === "KeepIt notebook page.png");
+    this.shell(byHand ? (t.baseItem ? "Edit handwritten note" : "Write by hand") : t.baseItem ? "Edit note" : "Write a note"), this.mode = "edit", this.dialog.dataset.mode = this.mode;
     let i = /* @__PURE__ */ Symbol();
     this.editToken = i;
     let e = new M({ workspace: this.workspace, draft: t, onState: (o) => {
@@ -677,8 +683,11 @@ var r = (u, t, i) => {
     }), s.addEventListener("change", () => {
       A();
     });
-    let { mountNoteEditor: pt } = await import("./chunk-5ZHMQH23.js");
+    // A note made only of notebook pages opens in the notebook (pages only, written by hand).
+    const handwritten = byHand;
+    let { mountNoteEditor: pt } = handwritten ? { mountNoteEditor: (await import("./NOTEBOOK_MODULE.js")).mountNotebook } : await import("./chunk-5ZHMQH23.js");
     if (this.editToken !== i) return;
+    if (handwritten) s.classList.add("note-notebook"), g.setAttribute("aria-label", "Notebook tools");
     this.editor = pt({ element: C, toolbar: g, document: t.document, assets: t.assets, onChange: (o, y) => {
       this.session === e && e.update({ document: o, assets: y, values: N() });
     }, onError: (o) => this.error(o) });
@@ -723,7 +732,7 @@ var r = (u, t, i) => {
         this.editor.draw(image).catch(error=>this.error(error));
       }
     },true);
-    this.saveButton = F, F.title = "Save note (\u2318 S)", F.setAttribute("aria-keyshortcuts", "Meta+S Control+S"), this.actions.append(F), g.prepend(m("Draw", () => this.editor.draw())), this.headerControls({ tools: true, details: true }), this.toolsButton.setAttribute("aria-controls", g.id), this.detailsButton.setAttribute("aria-controls", T.id), this.setMetadata(showDetails || this.display.detailsOpen), this.setTools(this.display.toolsHidden), this.overflowPanel.append(m("Download current draft", async () => {
+    this.saveButton = F, F.title = "Save note (\u2318 S)", F.setAttribute("aria-keyshortcuts", "Meta+S Control+S"), this.actions.append(F), handwritten || g.prepend(m("Draw", () => this.editor.draw())), this.headerControls({ tools: true, details: true }), this.toolsButton.setAttribute("aria-controls", g.id), this.detailsButton.setAttribute("aria-controls", T.id), this.setMetadata(showDetails || !handwritten && this.display.detailsOpen), this.setTools(this.display.toolsHidden), this.overflowPanel.append(m("Download current draft", async () => {
       let o = await this.editor.read();
       U(await X({ noteId: e.draft.noteId || e.draft.itemId, ...o, exportMetadata: { values: x(N()), recovery: true } }), "KeepIt-current-draft.keepitnote");
     })), this.overflowPanel.append(m("Save a copy", () => this.withEditingLock(async () => {
@@ -734,7 +743,7 @@ var r = (u, t, i) => {
         if (await A(), e.error) throw e.error;
         await this.workspace.discard(e.draft.id, e.revision), this.cleanup(), this.dialog.close(), await this.onChange();
       }
-    }))), s.addEventListener("submit", () => F.click()), await A(), a.focus();
+    }))), s.addEventListener("submit", () => F.click()), await A(), handwritten || a.focus();
     if(t.connectedAuto){if(t.thinkItAuto)this.attachThinkItAutosave();else this.attachConnectedAutosave();}
   }
   attachThinkItAutosave() {
