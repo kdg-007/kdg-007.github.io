@@ -361,6 +361,12 @@ try {
         await page.evaluate(() => window.editor.closePanels());
         // With the pencil, a hand resting on the PDF neither starts nor spoils a capture.
         await page.getByRole('button', {name: 'Capture a region onto the page'}).click();
+        // iPad: a pencil touch on the PDF while capturing is kept from scrolling it; a finger still scrolls.
+        assert.deepEqual(await page.evaluate(() => {
+          const sc = document.querySelector('.nb-ref-scroll'), touch = kind => { try { return new TouchEvent('touchstart', {cancelable: true, bubbles: true, changedTouches: [new Touch({identifier: kind === 'stylus' ? 1 : 2, target: sc, touchType: kind})]}); } catch { return null; } };
+          const pen = touch('stylus'), finger = touch('direct'); if (!pen || pen.changedTouches[0].touchType !== 'stylus') return [true, false]; // only Safari knows a stylus touch
+          sc.dispatchEvent(pen); sc.dispatchEvent(finger); return [pen.defaultPrevented, finger.defaultPrevented];
+        }), [true, false]);
         const palm = await page.evaluate(async () => {
           const sc = document.querySelector('.nb-ref-scroll'), v = sc.getBoundingClientRect();
           const slot = [...document.querySelectorAll('.nb-ref-page')].find(x => { const r = x.getBoundingClientRect(); return r.top < v.bottom - 40 && r.bottom > v.top + 40; }), r = slot.getBoundingClientRect();

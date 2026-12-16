@@ -306,11 +306,11 @@ function drawPencil(ctx, s, st, pattern) {
   const w = Math.min(ctx.canvas.width, Math.ceil(Math.max(...corners.map(c => c[0])))) - dx, h = Math.min(ctx.canvas.height, Math.ceil(Math.max(...corners.map(c => c[1])))) - dy;
   if (w <= 0 || h <= 0) return;
   const tones = 6, band = a => Math.min(tones, Math.max(1, Math.round(a * tones)));
-  const used = [...new Set(Array.from({length: p.length / st}, (_, i) => band(st === 4 ? p[i * st + 3] : 1)))].sort((a, b) => b - a);
+  const shapes = toneShapes(s, st, band), used = [...shapes.keys()].sort((a, b) => b - a);
   const local = new DOMMatrix([1, 0, 0, 1, -dx, -dy]).multiply(m);
   const out = buf(0, w, h), done = buf(1, w, h), one = buf(2, w, h);
   for (const t of used) {
-    const shape = strokeOutline(p, st, null, a => band(a) === t);
+    const shape = shapes.get(t);
     one.setTransform(1, 0, 0, 1, 0, 0); one.globalCompositeOperation = 'source-over'; one.clearRect(0, 0, w, h);
     one.setTransform(local); one.fillStyle = pattern; one.fill(shape);
     one.setTransform(1, 0, 0, 1, 0, 0); one.globalCompositeOperation = 'destination-out'; one.drawImage(done.canvas, 0, 0, w, h, 0, 0, w, h);
@@ -318,6 +318,26 @@ function drawPencil(ctx, s, st, pattern) {
     done.setTransform(local); done.fill(shape);
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(out.canvas, 0, 0, w, h, dx, dy, w, h); ctx.restore();
+  // Big buffers (an export of a long stroke) are let go at once: iPad Safari has little canvas memory to spare.
+  if (w * h > 4e6) for (const c of pencilBufs) c.width = c.height = 0;
+}
+// The pencil's shape per tone, kept with the stroke and extended as it is written (like outlineOf).
+const toneCache = new WeakMap();
+function toneShapes(s, st, band) {
+  const p = s.points, n = p.length / st, alpha = i => st === 4 ? p[i * st + 3] : 1;
+  let c = toneCache.get(s);
+  if (!c || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {settled: 0, sum: 0, bands: new Map()};
+  const add = (map, from, to) => {
+    if (n === 1) { map.set(band(alpha(0)), strokeOutline(p, st)); return; }
+    const tones = new Set(); for (let i = from; i <= to; i++) tones.add(band(alpha(i)));
+    for (const t of tones) { const part = strokeOutline(p, st, null, a => band(a) === t, from, to); if (!map.has(t)) map.set(t, new Path2D()); map.get(t).addPath(part); }
+  };
+  const target = Math.max(0, n - 4);
+  if (target > c.settled) { add(c.bands, c.settled, target); c.settled = target; c.sum = checksum(p, target * st); }
+  toneCache.set(s, c);
+  const all = new Map([...c.bands].map(([t, path]) => [t, new Path2D(path)]));
+  add(all, c.settled, n - 1);
+  return all;
 }
 const outlines = new WeakMap();
 const SWEPT = new Set(['pen', 'technical', 'fountain', 'marker', 'highlighter']);
@@ -830,7 +850,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function updateCurrent() {
     const view = scroller.getBoundingClientRect(); let best = current, area = -1;
     entries.forEach((e, i) => { const r = e.view.wrap.getBoundingClientRect(); const a = Math.max(0, Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top)); if (a > area) { area = a; best = i; } });
-    if (best !== current) { current = best; numberPages(); if (ruler && ruler.entry !== entries[current] && !ruler.dragging) placeRuler(entries[current]); }
+    if (best !== current) { current = best; numberPages(); if (ruler && ruler.entry !== entries[current] && !ruler.dragging) placeRuler(entries[current], ruler.kind); }
   }
   function scrollToPage(i) { const e = entries[i]; if (!e) return; current = i; numberPages(); e.view.wrap.scrollIntoView({block: 'start'}); paintVisible(); }
   let scrollFrame = 0;
@@ -975,6 +995,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     let drag = null, lastTap = 0;
     g.addEventListener('pointerdown', ev => {
       if (ev.pointerType === 'pen') return; // the pencil writes along the guide; it never moves it
+      if (inking?.pen) { ev.preventDefault(); ev.stopPropagation(); return; } // nor does a hand resting on it while the pencil writes
       ev.preventDefault(); ev.stopPropagation(); try { g.setPointerCapture(ev.pointerId); } catch {}
       const [x, y] = toMm(ev), now = performance.now();
       if (ev.target === knob) drag = {turn: true, id: ev.pointerId};
@@ -1648,6 +1669,9 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     if (!capturing && marq) { marq.box.remove(); marq = null; }
   }
   let marq = null;
+  // iPad: a pencil drag must select, not scroll the PDF (fingers still scroll). pointerdown alone can't stop the scroll.
+  refScroll.addEventListener('touchstart', ev => { if (capturing && [...ev.changedTouches].some(t => t.touchType === 'stylus')) ev.preventDefault(); }, {passive: false});
+  refScroll.addEventListener('touchmove', ev => { if (marq && [...ev.touches].some(t => t.touchType === 'stylus')) ev.preventDefault(); }, {passive: false});
   refScroll.addEventListener('pointerdown', ev => {
     if (!capturing || !ref) return;
     if (ev.pointerType === 'pen') penSeen = true;
@@ -1715,7 +1739,10 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function pickPicture() {
     const e = entries[current]; if (!e) return;
     if (e.locked) { onError(Error('This page was saved without its ink, so it can only be viewed. Add a page to keep writing.')); return; }
-    const input = el('input'); input.type = 'file'; input.accept = 'image/*'; input.hidden = true; element.append(input);
+    if (!e.page.layers.find(l => l.id === e.layer)?.visible) { onError(Error('The layer you are on is hidden. Show it in Layers, or pick another layer.')); return; }
+    element.querySelectorAll('input.nb-picker').forEach(x => x.remove()); // one left over from a cancelled choice
+    const input = el('input', null, 'nb-picker'); input.type = 'file'; input.accept = 'image/*'; input.hidden = true; element.append(input);
+    input.addEventListener('cancel', () => input.remove());
     input.addEventListener('change', async () => {
       const file = input.files?.[0]; input.remove(); if (!file) return;
       try {
