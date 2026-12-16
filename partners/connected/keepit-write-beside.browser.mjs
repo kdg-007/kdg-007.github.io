@@ -1,4 +1,4 @@
-// Write beside: open a library PDF, start a handwritten note with it alongside, save.
+// Write beside: open a library PDF, start a Journal with it beside the pages, save.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:https';
 import {execFileSync} from 'node:child_process';
@@ -68,45 +68,43 @@ try{
    await page.locator('#item-dialog[open]').waitFor();
    const write=page.getByRole('button',{name:'Write beside',exact:true});
    await write.waitFor({timeout:20000});await write.click();
-   const sketch=page.getByRole('dialog',{name:'Note drawing'});await sketch.waitFor();
-   const reader=sketch.getByRole('region',{name:'PDF beside the note'});
-   await reader.locator('.kd-ref-page canvas').first().waitFor({timeout:20000});
-   assert.equal((await reader.locator('.kd-ref-name').textContent()).trim(),'Course reader');
-   const surface=await sketch.locator('canvas[aria-label^="Drawing surface"]').boundingBox();
+   // KI-079: Write beside starts a Journal with this PDF beside its pages.
+   const journal=page.locator('dialog.note-dialog[open]');await journal.locator('.nb-page').first().waitFor({timeout:30000});
+   const reader=journal.getByRole('region',{name:'PDF beside the page'});
+   await reader.locator('.nb-ref-page canvas').first().waitFor({timeout:20000});
+   assert.equal((await reader.locator('.nb-ref-name').textContent()).trim(),'Course reader');
+   const surface=await journal.locator('.nb-page').first().boundingBox();
    await page.mouse.move(surface.x+40,surface.y+60);await page.mouse.down();await page.mouse.move(surface.x+200,surface.y+120,{steps:8});await page.mouse.up();
    const pageBox=reader.getByRole('spinbutton',{name:'PDF page'});await pageBox.fill('2');await pageBox.press('Enter');
-   await page.waitForFunction(()=>document.querySelector('.kd-ref-pageno').value==='2');
-   await sketch.getByRole('button',{name:'Insert drawing'}).click();
-   const note=page.locator('dialog.note-dialog[open]');
-   await note.locator('figure figcaption').filter({hasText:'Beside Course reader · p. 2'}).waitFor({timeout:20000});
-   await note.locator('.note-status').filter({hasText:/Verified synced to OneDrive|Synced to OneDrive/}).waitFor({timeout:40000});
-   assert.equal(await note.getByRole('textbox',{name:'Subject'}).inputValue().catch(()=>null)??(await note.locator('.note-reader h1').textContent()),'Notes on Course reader');
-   // The caption opens the PDF at that page from the saved note.
-   if(await note.getAttribute('data-mode')==='edit'){await note.getByRole('button',{name:'Close',exact:true}).click();await page.locator('main').getByText('Notes on Course reader').filter({visible:true}).first().click();}
-   const captionLink=page.locator('dialog.note-dialog[open] .note-reader figcaption a');
-   await captionLink.waitFor({timeout:20000});
-   await captionLink.click();
-   await page.locator('#item-dialog[open]').waitFor();
-   await page.locator('#pdf-position').filter({hasText:'Page 2 of 3'}).waitFor({timeout:20000});
-   await page.locator('#close-item').click();
-   // A PDF opened from the device can join the library, so its page links work everywhere.
+   await journal.getByRole('button',{name:'Save',exact:true}).click();
+   await page.locator('main').getByText('Notes on Course reader').filter({visible:true}).first().waitFor({timeout:40000});
+   // A PDF opened from the device can join the library, so it can be chosen again from any Journal.
    if(await page.locator('dialog.note-dialog[open]').count())await page.locator('dialog.note-dialog[open]').getByRole('button',{name:'Close',exact:true}).click().catch(()=>{});
-   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000}).catch(()=>{});
-   await page.locator('#add-files').click();await page.locator('#sketch-note').click();
-   await sketch.waitFor();
-   await sketch.getByRole('button',{name:'PDF beside',exact:true}).click();
+   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000});
+   // Reopened, the saved Journal shows the stroke written beside the PDF.
+   await page.evaluate(()=>{window.__blobs=new Map();const make=URL.createObjectURL;URL.createObjectURL=b=>{const u=make(b);window.__blobs.set(u,b);return u;};});
+   await page.locator('main').getByText('Notes on Course reader').filter({visible:true}).first().click();
+   const reopened=page.locator('dialog.note-dialog[open]');
+   const pageImg=reopened.locator('img[alt="KeepIt notebook page.png"]').first();await pageImg.waitFor({state:'attached',timeout:30000});
+   const strokes=await pageImg.evaluate(async(img,path)=>{const nb=await import(path);const p=await nb.readNotebookPage(window.__blobs.get(img.src));return p?p.strokes.length:-1;},modulePath('keepit-note-notebook'));
+   assert.equal(strokes,1,'the saved Journal page holds the stroke written beside the PDF');
+   if(await reopened.getByRole('button',{name:'Close',exact:true}).count())await reopened.getByRole('button',{name:'Close',exact:true}).click();
+   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000});
+   await page.locator('#add-files').click();await page.locator('#journal').click();
+   const book=page.locator('dialog.note-dialog[open]');await book.locator('.nb-page').first().waitFor({timeout:30000});
+   await book.getByRole('button',{name:'PDF beside the page',exact:true}).click();
    const chooser=page.waitForEvent('filechooser');
-   await page.getByRole('button',{name:'From this device…'}).click();
+   await page.getByRole('button',{name:'Open a PDF from this device'}).click();
    await (await chooser).setFiles({name:'Handout.pdf',mimeType:'application/pdf',buffer:makePdf('Handout')});
-   await reader.locator('.kd-ref-page canvas').first().waitFor({timeout:20000});
-   await reader.getByRole('button',{name:'Add this PDF to your library'}).click();
-   await sketch.locator('.kd-status').filter({hasText:'Added to your library'}).waitFor({timeout:30000});
-   assert.equal(await reader.getByRole('button',{name:'Add this PDF to your library'}).isVisible(),false);
+   const pane=book.getByRole('region',{name:'PDF beside the page'});
+   await pane.locator('.nb-ref-page canvas').first().waitFor({timeout:20000});
+   await pane.getByRole('button',{name:'Add this PDF to your library'}).click();
+   await pane.getByRole('button',{name:'Add this PDF to your library'}).waitFor({state:'hidden',timeout:30000});
    assert.ok((await page.evaluate(()=>globalThis.keepitPdfLibrary.list())).some(item=>item.name==='Handout'),'the device PDF is now in the library');
-   // Add > Scan document: a photo of a page becomes a PDF in the library.
    page.on('dialog',d=>d.accept());
-   await sketch.getByRole('button',{name:'Cancel',exact:true}).click();await sketch.getByRole('button',{name:'Discard changes'}).click().catch(()=>{});await sketch.waitFor({state:'detached',timeout:10000}).catch(()=>{});
-   if(await page.locator('dialog.note-dialog[open]').count())await page.locator('dialog.note-dialog[open]').getByRole('button',{name:'Close',exact:true}).click().catch(()=>{});
+   await book.getByRole('button',{name:'Close',exact:true}).click();
+   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000});
+   // Add > Scan document: a photo of a page becomes a PDF in the library.
    await page.locator('#add-files').click();await page.locator('#scan-document').click();
    const scan=page.getByRole('dialog',{name:'Scan document'});await scan.waitFor();
    await page.evaluate(async()=>{

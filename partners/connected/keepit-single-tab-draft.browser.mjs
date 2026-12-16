@@ -102,27 +102,19 @@ try{
    });
    assert.deepEqual(created,{domain:'Aviation',notes:'Review the apron layout'});
    console.log('KEEPIT_NEW_NOTE_VISIBLE_METADATA_AND_DRAFT_PERSISTENCE_'+engine.name().toUpperCase()+'_PASS');
+   // KI-079: Draw in a typed note opens the Journal's tools on one page of blank paper.
    await dialog.getByRole('button',{name:'Draw',exact:true}).click();
    const drawing=page.getByRole('dialog',{name:'Note drawing'});
-   assert.equal(await drawing.getByLabel('Paper size').inputValue(),'A4');
-   // Sketchbook controls live in compact popovers (paper, layers, ink).
-   await drawing.getByRole('button',{name:'Paper',exact:true}).click();
-   await drawing.getByLabel('Paper guides').selectOption('Grid');
-   await drawing.getByLabel('Paper size').selectOption('A3');
-   await drawing.getByRole('button',{name:'Layers',exact:true}).click();
-   await drawing.getByRole('button',{name:'Add layer',exact:true}).click();
-   await drawing.getByRole('button',{name:'Ink color and size',exact:true}).click();
-   await drawing.getByLabel('Hex ink color').fill('#aa3344');
-   await drawing.getByRole('button',{name:'Ink color and size',exact:true}).click();
-   await drawing.getByRole('button',{name:'Ruler',exact:true}).click();
-   const ruler=drawing.locator('[data-ruler]');
-   await ruler.dblclick();
-   assert.equal(await ruler.locator('span').textContent(),'90°');
-   await drawing.getByRole('button',{name:'Ruler',exact:true}).click();
-   const surface=await drawing.locator('canvas[aria-label^="Drawing surface"]').boundingBox();
-   await page.mouse.move(surface.x+20,surface.y+20);
+   await drawing.locator('.nb-page').first().waitFor({timeout:20000});
+   assert.equal(await drawing.getByRole('button',{name:'Add page',exact:true}).isVisible(),false,'a drawing is one page');
+   await drawing.getByRole('button',{name:'Paper style',exact:true}).click();
+   assert.equal(await drawing.getByRole('button',{name:'Daily planner',exact:true}).count(),0,'planner pages are for the Journal');
+   await drawing.getByRole('button',{name:'Grid',exact:true}).click();
+   await drawing.getByRole('button',{name:'Technical pen',exact:true}).click();
+   const surface=await drawing.locator('.nb-page').first().boundingBox();
+   await page.mouse.move(surface.x+40,surface.y+40);
    await page.mouse.down();
-   await page.mouse.move(surface.x+100,surface.y+60,{steps:6});
+   await page.mouse.move(surface.x+160,surface.y+90,{steps:8});
    await page.mouse.up();
    // Drawn beside a library PDF: the note captions the drawing with the PDF and page.
    await page.evaluate(()=>{
@@ -134,9 +126,9 @@ try{
     const blob=new Blob([out],{type:'application/pdf'});
     globalThis.keepitPdfLibrary={list:async()=>[{id:'r1',name:'Course reader'}],read:async()=>blob};
    });
-   await drawing.getByRole('button',{name:'PDF beside',exact:true}).click();
-   await page.getByRole('button',{name:'Course reader',exact:true}).click();
-   await drawing.locator('.kd-ref-page canvas').first().waitFor({timeout:20000});
+   await drawing.getByRole('button',{name:'PDF beside the page',exact:true}).click();
+   await page.getByRole('button',{name:'Open Course reader'}).click();
+   await drawing.getByRole('region',{name:'PDF beside the page'}).locator('canvas').first().waitFor({timeout:20000});
    await drawing.getByRole('button',{name:'Insert drawing'}).click();
    await dialog.locator('.note-editor figure').waitFor();
    assert.equal((await dialog.locator('.note-editor figure figcaption').textContent()).trim(),'Beside Course reader · p. 1');
@@ -145,6 +137,19 @@ try{
     const result=await ui.editor.read();
     return result.assets.some(asset=>asset.name==='KeepIt drawing.png'&&asset.blob.size>0);
    }),true);
+   // Edit drawing opens the same page again, with its stroke and both layers.
+   await dialog.locator('.note-editor figure img').click();
+   await page.evaluate(()=>window.qaNote.ui.editor.draw());
+   await drawing.locator('.nb-page').first().waitFor({timeout:20000});
+   await page.waitForFunction(()=>document.querySelector('.nb-draw')?.textContent.includes('Edit drawing'));
+   await drawing.getByRole('button',{name:'Layers',exact:true}).click();
+   assert.equal(await drawing.getByRole('button',{name:'Hide Sketch'}).count(),1);
+   assert.equal(await drawing.getByRole('button',{name:'Hide Writing'}).count(),1);
+   await page.waitForTimeout(300);
+   // the stroke drawn earlier is back on a layer canvas (the paper canvas is the first one)
+   assert.ok(await page.evaluate(()=>[...document.querySelectorAll('.nb-draw .nb-page canvas')].slice(1).some(c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;for(let i=3;i<d.length;i+=16)if(d[i])return true;return false;})),'the stroke is back');
+   await drawing.getByRole('button',{name:'Cancel',exact:true}).click();
+   await drawing.waitFor({state:'detached',timeout:10000});
    assert.deepEqual(errors,[]);
    console.log('KEEPIT_SINGLE_TAB_DRAFT_AND_SAFE_COPY_'+engine.name().toUpperCase()+'_PASS');
   }finally{await browser.close();}

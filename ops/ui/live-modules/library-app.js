@@ -1585,7 +1585,7 @@ function j(e) {
   return e.name === "AbortError" ? "Operation cancelled. Existing library files were retained." : Be && ["NotAllowedError", "SecurityError"].includes(e.name) ? "Folder permission is unavailable. Reconnect the folder or choose another one. Files are not saved into browser storage as a fallback." : /quota/i.test(`${e.name} ${e.message}`) ? "Device storage is full. Existing items were retained. Export a backup before making space." : e.name === "OpenFailedError" || e.name === "SecurityError" ? "Browser storage is unavailable. Open in a normal browser tab and allow site storage." : e.message || "The operation stopped. Your existing library is retained.";
 }
 function sn(e) {
-  for (let t of ["add-files", "add-upload", "scan-document", "scan-toolbar", "sketch-note", "write-note", "write-hand", "note-drafts", "take-photo", "empty-add", "capture-close"]) a(t).disabled = !e;
+  for (let t of ["add-files", "add-upload", "scan-document", "scan-toolbar", "journal", "write-note", "note-drafts", "take-photo", "empty-add", "capture-close"]) a(t).disabled = !e;
   a("capture-form").querySelectorAll("button").forEach((t) => t.disabled = !e);
 }
 async function ci() {
@@ -2019,23 +2019,11 @@ a("add-files").onclick = () => {
 a("add-upload").onclick = a("empty-add").onclick = () => {
   a("add-menu").hidden = true, u ? a("file-input").click() : J?.show();
 };
-a("sketch-note").onclick = async () => {
-  a("add-menu").hidden = true;
-  try {
-    const ui=await ce();
-    await ui.newNote({title:"Sketchbook page"});
-    await ui.editor.draw();
-    const page=document.querySelector('dialog[aria-label="Note drawing"][open]');
-    page?.addEventListener("close",()=>{
-      if(page.returnValue==="inserted" && ui.mode==="edit") ui.saveButton?.click();
-    },{once:true});
-  } catch(error){ E(j(error),true); }
-};
 a("write-note").onclick = () => {
   a("add-menu").hidden = true, ce().then((e) => e.newNote()).catch((e) => E(j(e), true));
 };
-// KI-077: a handwritten notebook note, straight from the Add menu.
-a("write-hand").onclick = () => {
+// KI-079: the Journal (pages written and drawn by hand), straight from the Add menu.
+a("journal").onclick = () => {
   a("add-menu").hidden = true, ce().then((e) => e.newNote({ handwritten: true })).catch((e) => E(j(e), true));
 };
 a("note-drafts").onclick = () => {
@@ -2122,7 +2110,7 @@ a("item-form").onsubmit = (e) => {
     T = await u.edit(T.id, T.version, { ...nt(), ...Ce ? { namingChange: Ce } : {} }), Ce = null, Et = nt(), a("item-managed-name").textContent = T.managedName || "Original filename retained", a("item-heading").textContent = T.title, await M({ reload: false }), E("Changes saved.", false, "detail-message");
   }), "detail-message");
 };
-// Write beside: a new sketchbook page with this PDF open next to it.
+// Write beside: a new Journal with this PDF open beside its pages.
 const writeBeside = K("button", "Write beside", "secondary");
 writeBeside.type = "button"; writeBeside.id = "pdf-write-beside"; writeBeside.hidden = true;
 writeBeside.title = "Handwrite a note with this PDF open beside it";
@@ -2134,13 +2122,8 @@ writeBeside.onclick = async () => {
   try {
     a("item-dialog").close();
     const ui = await ce();
-    await ui.newNote({ title: "Notes on " + name });
     globalThis.keepitPdfLibrary.next = { itemId: item.id, name };
-    await ui.editor.draw();
-    const page = document.querySelector('dialog[aria-label="Note drawing"][open]');
-    page?.addEventListener("close", () => {
-      if (page.returnValue === "inserted" && ui.mode === "edit") ui.saveButton?.click();
-    }, { once: true });
+    await ui.newNote({ title: "Notes on " + name, handwritten: true });
   } catch (error) { E(j(error), true); }
   finally { if (globalThis.keepitPdfLibrary) delete globalThis.keepitPdfLibrary.next; }
 };
