@@ -49,7 +49,7 @@ try {
           const nb = window.nb = await import('/' + path);
           const book = await nb.blankNotebook();
           window.changes = 0;
-          window.editor = nb.mountNotebook({element: document.getElementById('ed'), toolbar: document.getElementById('tools'), document: book.document, assets: book.assets, onChange: () => { window.changes++; }});
+          window.editor = nb.mountNotebook({element: document.getElementById('ed'), toolbar: document.getElementById('tools'), document: book.document, assets: book.assets, onChange: (d, assets) => { window.changes++; window.lastAssets = assets; }});
         }, notebookPath);
         await page.locator('.nb-page').first().waitFor();
         // A5 portrait by default, one page, numbered
@@ -62,6 +62,17 @@ try {
           assert.ok(box && box.width >= 36 && box.height >= 36, label + ' is a touch target');
         }
         assert.equal(await page.getByRole('button', {name: 'Pencil', exact: true}).getAttribute('aria-pressed'), 'true', 'the pencil is the first tool');
+        // The colour palette: pens start in charcoal, the highlighter in gold; "All colours" offers all 25.
+        assert.deepEqual(await page.evaluate(() => { const st = window.editor.state().settings; return [st.technical.color, st.highlighter.color]; }), ['#202426', '#e5ac3e']);
+        await page.getByRole('button', {name: 'Technical pen', exact: true}).click();
+        await page.getByRole('button', {name: 'All colours'}).click();
+        const swatches = page.getByRole('dialog', {name: 'All colours'}).locator('.nb-palette button');
+        assert.equal(await swatches.count(), 25);
+        await page.getByRole('dialog', {name: 'All colours'}).getByRole('button', {name: 'Colour Moss'}).click();
+        assert.equal(await page.evaluate(() => window.editor.state().settings.technical.color), '#65776d');
+        assert.equal(await page.getByRole('button', {name: 'All colours'}).getAttribute('aria-pressed'), 'true', 'a colour from the full palette shows on the All colours button');
+        await page.getByRole('button', {name: 'Colour Charcoal'}).click();
+        await page.getByRole('button', {name: 'Pencil', exact: true}).click();
         // Write with the technical pen, then highlight, then erase the highlight as a whole stroke, then undo
         await page.getByRole('button', {name: 'Technical pen', exact: true}).click();
         await stroke(page, 0, [.2, .3], [.7, .32]);
@@ -396,6 +407,12 @@ try {
         assert.equal(await page.evaluate(() => document.querySelector('.nb-ref').hidden), true);
         // Autosave: shortly after writing stops, the pages reach the note's draft
         await page.waitForFunction(() => window.changes > 0, null, {timeout: 8000});
+        // ...as a light draft (150 dpi) while writing; saving makes every page at full quality again (below, 300 dpi)
+        const autosaves = await page.evaluate(() => window.changes);
+        await stroke(page, 0, [.3, .3], [.5, .32]);
+        await page.waitForFunction(n => window.changes > n, autosaves, {timeout: 10000});
+        const draftWidths = await page.evaluate(async () => Promise.all(window.lastAssets.map(async a => (await createImageBitmap(a.blob)).width)));
+        assert.ok(draftWidths.some(w => [148, 210].some(mm => w === Math.round(mm * 150 / 25.4))), 'the page just written was autosaved as a draft: ' + draftWidths);
         // Saving: every page becomes a PNG picture with its ink inside; reopening restores it exactly
         const result = await page.evaluate(async () => {
           const before = window.editor.pages().map(p => JSON.stringify(window.nb.pageRecord(p)));

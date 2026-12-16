@@ -483,10 +483,21 @@ export function drawPicture(ctx, i) {
   if (!i.rot) { ctx.drawImage(i.img, i.x, i.y, i.w, i.h); return; }
   ctx.save(); ctx.translate(i.x + i.w / 2, i.y + i.h / 2); ctx.rotate(i.rot * Math.PI / 180); ctx.drawImage(i.img, -i.w / 2, -i.h / 2, i.w, i.h); ctx.restore();
 }
-export function drawLayer(ctx, page, layerId, {without} = {}) {
-  for (const i of page.images || []) if (layerOf(page, i) === layerId && i.img && !without?.has(i)) drawPicture(ctx, i);
-  for (const s of page.strokes) if (layerOf(page, s) === layerId && !without?.has(s)) drawStroke(ctx, s);
+// `within` ([x0, y0, x1, y1] in mm) skips ink wholly outside the part of the page being drawn (zoomed in).
+export function drawLayer(ctx, page, layerId, {without, within} = {}) {
+  for (const i of page.images || []) if (layerOf(page, i) === layerId && i.img && !without?.has(i) && meets(pictureBox(i), within)) drawPicture(ctx, i);
+  for (const s of page.strokes) if (layerOf(page, s) === layerId && !without?.has(s) && meets(strokeBox(s), within)) drawStroke(ctx, s);
 }
+const boxes = new WeakMap();
+export function strokeBox(s) {
+  const c = boxes.get(s); if (c && c.len === s.points.length) return c.box;
+  const st = strideOf(s), p = s.points; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  let wide = 0; for (let i = 0; i < p.length; i += st) wide = Math.max(wide, p[i + 2]);
+  for (let i = 0; i < p.length; i += st) { const r = wide + 1; x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
+  const box = [x0, y0, x1, y1]; boxes.set(s, {len: p.length, box}); return box;
+}
+const pictureBox = i => { const r = Math.hypot(i.w, i.h) / 2, cx = i.x + i.w / 2, cy = i.y + i.h / 2; return [cx - r, cy - r, cx + r, cy + r]; };
+const meets = (b, w) => !w || (b[0] <= w[2] && b[2] >= w[0] && b[1] <= w[3] && b[3] >= w[1]);
 export async function decodeImages(page) {
   for (const i of page.images || []) if (!i.img) try { i.img = await createImageBitmap(await (await fetch(i.src)).blob()); } catch {}
 }
@@ -515,9 +526,45 @@ export async function renderPage(page, pxPerMm, options) { return renderLayers(p
 const QUALITY_KEY = 'keepit-notebook-quality';
 export function exportDpi() { try { return localStorage.getItem(QUALITY_KEY) === '400' ? 400 : 300; } catch { return 300; } }
 export function setExportDpi(dpi) { try { localStorage.setItem(QUALITY_KEY, String(dpi === 400 ? 400 : 300)); } catch {} }
-export async function pageAsset(page) {
+// While writing, drafts are saved lighter (150 dpi: a quarter of the pixels); every stroke is inside either way, so
+// nothing can be lost. The full-quality page is made when the note is saved or read for keeping.
+export const DRAFT_DPI = 150;
+const AbortRender = Symbol('stale');
+// renderLayers in small slices: it gives the main thread back every few milliseconds, so writing never stalls while a
+// page is being saved, and stops early (returns null) once `stale()` says the page has changed again.
+export async function renderLayersSliced(page, pxPerMm, {base, stale = () => false, slice = 6} = {}) {
+  const w = Math.round(page.mm[0] * pxPerMm), h = Math.round(page.mm[1] * pxPerMm);
+  const paper = document.createElement('canvas'), layer = document.createElement('canvas');
+  paper.width = layer.width = w; paper.height = layer.height = h;
+  const pc = paper.getContext('2d'), lc = layer.getContext('2d');
+  let mark = performance.now();
+  const pause = async () => {
+    if (performance.now() - mark < slice) return;
+    await new Promise(r => setTimeout(r, 0)); mark = performance.now();
+    if (stale()) throw AbortRender;
+  };
+  try {
+    pc.scale(w / page.mm[0], h / page.mm[1]);
+    drawPaper(pc, page);
+    if (base) pc.drawImage(base, 0, 0, page.mm[0], page.mm[1]);
+    pc.setTransform(1, 0, 0, 1, 0, 0);
+    for (const l of page.layers) {
+      if (!l.visible || l.opacity <= 0) continue;
+      lc.setTransform(1, 0, 0, 1, 0, 0); lc.clearRect(0, 0, w, h); lc.setTransform(w / page.mm[0], 0, 0, h / page.mm[1], 0, 0);
+      for (const i of page.images || []) if (layerOf(page, i) === l.id && i.img) { drawPicture(lc, i); await pause(); }
+      for (const st of page.strokes) if (layerOf(page, st) === l.id) { drawStroke(lc, st); await pause(); }
+      pc.globalAlpha = l.opacity; pc.globalCompositeOperation = l.blend === 'normal' ? 'source-over' : l.blend;
+      pc.drawImage(layer, 0, 0);
+    }
+    pc.globalAlpha = 1; pc.globalCompositeOperation = 'source-over';
+    return paper;
+  } catch (e) { if (e === AbortRender) { paper.width = paper.height = 0; return null; } throw e; }
+  finally { layer.width = layer.height = 0; }
+}
+export async function pageAsset(page, {dpi = exportDpi(), stale} = {}) {
   // 300 dpi by default (400 by choice): at least as sharp as the iPad screen, in the reader, exports and print.
-  const canvas = renderLayers(page, exportDpi() / 25.4, {base: page.baseImage});
+  const canvas = stale ? await renderLayersSliced(page, dpi / 25.4, {base: page.baseImage, stale}) : renderLayers(page, dpi / 25.4, {base: page.baseImage});
+  if (!canvas) return null; // the page changed while it was being drawn: it is saved again once writing pauses
   const png = await new Promise((ok, fail) => canvas.toBlob(b => b ? ok(b) : fail(Error('Could not save a notebook page: the device is low on memory. Close other apps, then try again.')), 'image/png'));
   canvas.width = canvas.height = 0; // give the memory back straight away (iPad)
   return makeAsset(await packNotebookPage(png, page), PAGE_ALT);
@@ -584,6 +631,12 @@ const STYLE = `
 .nb-tool{font-size:17px;line-height:1;padding:0 6px!important}
 .nb-swatch{width:36px;padding:0!important;display:inline-grid;place-items:center}
 .nb-swatch i{display:block;width:18px;height:18px;border-radius:50%;background:var(--c);box-shadow:inset 0 0 0 1px #0003}
+.nb-all-colours i{border-radius:4px;box-shadow:inset 0 0 0 1px #0003,0 0 0 2px #fff,0 0 0 3px #84979f}
+.nb-palette{display:grid;grid-template-columns:repeat(5,44px);gap:6px}
+.nb-palette .nb-swatch{min-width:44px!important;min-height:44px!important}
+.nb-palette .nb-swatch i{width:26px;height:26px;margin:auto}
+.nb-other-colour{display:flex;align-items:center;gap:8px;margin-top:10px;font:14px -apple-system,system-ui,sans-serif}
+.nb-other-colour input{width:44px;height:36px;padding:2px;border:0;background:none}
 .nb-range{display:flex;align-items:center;gap:4px;font:600 11px -apple-system,system-ui,sans-serif;color:#5d7380;white-space:nowrap}
 .nb-range input{width:92px;accent-color:#0d7475}
 .nb-count{font:600 12px -apple-system,system-ui,sans-serif;color:#5d7380;padding:0 4px;white-space:nowrap}
@@ -626,8 +679,20 @@ function button(label, onClick, {text = label, cls = '', pressed} = {}) {
 }
 const SVG = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-const PENS = ['#1b2a38', '#1f5fbf', '#c0392b', '#1e8449', '#8e44ad', '#6b4f2a'];
-const HIGHLIGHTS = ['#ffe14d', '#9be37a', '#ff9ad5', '#8fd3ff', '#ffb35c'];
+// The colour palette, row by row as it is shown under "All colours": greys, strong colours, soft tints, muted earth
+// tones and quiet blues and greens. The toolbar keeps a few of them at hand for each kind of tool.
+export const PALETTE = [
+  ['#202426', 'Charcoal'], ['#2f3537', 'Graphite'], ['#667177', 'Slate'], ['#b7bdc0', 'Silver'], ['#f7f8f6', 'Paper white'],
+  ['#0d7475', 'Teal'], ['#e5ac3e', 'Gold'], ['#b84e5c', 'Rose red'], ['#98651c', 'Ochre'], ['#81738e', 'Mauve'],
+  ['#e1e2d8', 'Stone'], ['#d4e9e7', 'Mint mist'], ['#f6e5bf', 'Cream'], ['#f3d9dd', 'Blush'], ['#e5dfec', 'Lilac mist'],
+  ['#7a7f87', 'Steel'], ['#e1dcd2', 'Linen'], ['#b39b83', 'Taupe'], ['#65776d', 'Moss'], ['#c4d3d0', 'Sea glass'],
+  ['#aebbaa', 'Sage'], ['#c4cbae', 'Celery'], ['#c4aa91', 'Sand'], ['#5e7892', 'Denim'], ['#b6ddea', 'Sky'],
+];
+const colourName = c => PALETTE.find(([v]) => v === c)?.[1] || c;
+const PENS = ['#202426', '#0d7475', '#b84e5c', '#5e7892', '#98651c', '#81738e'];
+const HIGHLIGHTS = ['#e5ac3e', '#b6ddea', '#b84e5c', '#aebbaa', '#81738e']; // strong enough to show through a see-through highlighter
+// Colours that were the starting colours before this palette: a tool still on one of them moves to the new start.
+const OLD_DEFAULTS = {ink: '#1b2a38', highlighter: '#ffe14d'};
 // Every tool, its icon and its starting settings. Sizes are millimetres on paper: [default, min, max, step].
 export const TOOLS = {
   pencil: {label: 'Pencil', icon: '✏', size: [.5, .1, 3, .05], opacity: .9, smoothing: .2, pressure: .8, curve: 1, taper: 0, tilt: .7, grain: .6},
@@ -649,6 +714,7 @@ function loadTools() {
     const d = defaults(id), s = saved.settings?.[id] || {};
     set[id] = {...d};
     for (const k of Object.keys(d)) if (k === 'color' ? isColor(s[k]) : k === 'mode' ? typeof s[k] === 'string' : Number.isFinite(s[k])) set[id][k] = s[k];
+    if (set[id].color === (id === 'highlighter' ? OLD_DEFAULTS.highlighter : OLD_DEFAULTS.ink)) set[id].color = d.color;
     if (Array.isArray(TOOLS[id].size)) set[id].size = num(set[id].size, TOOLS[id].size[1], TOOLS[id].size[2], d.size);
   }
   return {settings: set, tool: TOOLS[saved.tool] ? saved.tool : 'pencil'};
@@ -690,7 +756,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const styles = loadStyles(), toolState = loadTools(), settings = toolState.settings;
   let tool = toolState.tool, previousTool = tool === 'eraser' ? 'pencil' : 'eraser', editable = true, destroyed = false, current = 0, zoom = 1, fitWhole = false;
   let finger = (() => { try { const v = localStorage.getItem(FINGER_KEY); return v == null ? matchMedia('(max-width: 700px)').matches : v === '1'; } catch { return false; } })();
-  let penSeen = false, inking = null, ruler = null, sel = null, clipboard = null;
+  let penSeen = false, inking = null, ruler = null, sel = null, clipboard = null, lastInput = 0;
   const MAX_STROKES = 20000, BUDGET = 9e6, history = [], redo = [];
   const saveTools = () => { try { localStorage.setItem(TOOL_KEY, JSON.stringify({settings, tool})); } catch {} };
   const hoverDot = el('div', null, 'nb-hover'); hoverDot.hidden = true; root.append(hoverDot);
@@ -732,17 +798,30 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     for (const [k, b] of Object.entries(toolButtons)) b.setAttribute('aria-pressed', String(k === id));
     renderControls(); renderBar();
   }
+  function palettePanel(anchor) {
+    const set = settings[tool], p = openPanel(anchor, 'All colours'), grid = el('div', null, 'nb-palette');
+    for (const [c, name] of PALETTE) {
+      const b = button('Colour ' + name, () => { setColor(c); closePanels(); }, {text: '', cls: 'nb-swatch', pressed: set.color === c});
+      const dot = el('i'); dot.style.setProperty('--c', c); b.append(dot); b.title = name; grid.append(b);
+    }
+    const other = el('label', null, 'nb-other-colour'), pick = el('input');
+    pick.type = 'color'; pick.value = set.color; pick.setAttribute('aria-label', 'Other colour');
+    pick.addEventListener('change', () => { setColor(pick.value); closePanels(); });
+    other.append(pick, el('span', 'Other colour'));
+    p.append(grid, other);
+  }
   function renderControls() {
     const set = settings[tool], d = TOOLS[tool];
     colorGroup.replaceChildren(); colorGroup.hidden = !(INK.includes(tool) || tool === 'highlighter');
     if (!colorGroup.hidden) {
       for (const c of tool === 'highlighter' ? HIGHLIGHTS : PENS) {
-        const b = button('Colour ' + c, () => setColor(c), {text: '', cls: 'nb-swatch', pressed: set.color === c});
+        const b = button('Colour ' + colourName(c), () => setColor(c), {text: '', cls: 'nb-swatch', pressed: set.color === c});
         const dot = el('i'); dot.style.setProperty('--c', c); b.append(dot); colorGroup.append(b);
       }
-      const pick = el('input'); pick.type = 'color'; pick.value = set.color; pick.setAttribute('aria-label', 'Other colour'); pick.title = 'Other colour';
-      pick.style.cssText = 'width:36px;height:36px;padding:2px;border:0;background:none';
-      pick.addEventListener('change', () => setColor(pick.value)); colorGroup.append(pick);
+      // the colour in use, when it isn't one of the quick ones, followed by the whole palette
+      const quick = tool === 'highlighter' ? HIGHLIGHTS : PENS;
+      const allBtn = button('All colours', () => palettePanel(allBtn), {text: '', cls: 'nb-swatch nb-all-colours', pressed: !quick.includes(set.color)});
+      const cur = el('i'); cur.style.setProperty('--c', set.color); allBtn.append(cur); colorGroup.append(allBtn);
     }
     sizeRange.wrap.hidden = !d.size;
     if (d.size) Object.assign(sizeRange.input, {min: d.size[1], max: d.size[2], step: d.size[3], value: set.size});
@@ -783,7 +862,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function layout() {
     for (const e of entries) {
       const w = Math.round(baseWidth(e.page) * zoom), h = Math.round(w * e.page.mm[1] / e.page.mm[0]);
-      if (e.view.w !== w || e.view.h !== h) { e.view.w = w; e.view.h = h; e.view.wrap.style.width = w + 'px'; e.view.wrap.style.height = h + 'px'; e.view.painted = false; }
+      if (e.view.w !== w || e.view.h !== h) { e.view.w = w; e.view.h = h; e.view.wrap.style.width = w + 'px'; e.view.wrap.style.height = h + 'px'; e.view.painted = false; e.view.repaint = null; }
       e.view.svg.setAttribute('viewBox', `0 0 ${e.page.mm[0]} ${e.page.mm[1]}`); e.view.svg.setAttribute('preserveAspectRatio', 'none');
     }
     zoomLabel.textContent = Math.round(zoom * 100) + '%';
@@ -811,8 +890,8 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const view = scroller.getBoundingClientRect();
     for (const e of entries) {
       const r = e.view.wrap.getBoundingClientRect(), near = r.bottom > view.top - view.height * .6 && r.top < view.bottom + view.height * .6;
-      if (near && !covers(e)) paint(e);
-      else if (!near && e.view.painted) { for (const c of canvasesOf(e)) c.width = c.height = 0; e.view.painted = false; }
+      if (near && !covers(e)) { if (e.view.painted && !inking) repaintSoon(e); else paint(e); }
+      else if (!near && e.view.painted) { e.view.repaint = null; for (const c of canvasesOf(e)) c.width = c.height = 0; if (e.view.live) { e.view.live.width = e.view.live.height = 0; e.view.live.dataset.rect = ''; } e.view.painted = false; }
     }
   }
   function transformFor(e, rect = e.view.rect) { const s = e.view.w / e.page.mm[0] * rect.k; return [s, 0, 0, s, -rect.x * rect.k, -rect.y * rect.k]; }
@@ -832,21 +911,55 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     e.view.painted = false;
   }
   const canvasesOf = e => [e.view.paper, ...e.view.layers.values()];
+  const withinOf = (e, rect) => { if (rect.w === e.view.w && rect.h === e.view.h) return null; const f = e.page.mm[0] / e.view.w; return [rect.x * f, rect.y * f, (rect.x + rect.w) * f, (rect.y + rect.h) * f]; };
   function paint(e, {without} = {}) {
-    const rect = e.view.rect = regionFor(e), T = transformFor(e);
+    e.view.repaint = null; // a newer full paint replaces any redraw still under way
+    const rect = e.view.rect = regionFor(e), T = transformFor(e), within = withinOf(e, rect);
     for (const c of canvasesOf(e)) sizeCanvas(c, rect);
     const pc = e.view.paper.getContext('2d');
     pc.setTransform(...T); drawPaper(pc, e.page); if (e.page.baseImage) pc.drawImage(e.page.baseImage, 0, 0, e.page.mm[0], e.page.mm[1]);
-    for (const l of e.page.layers) { const lc = e.view.layers.get(l.id).getContext('2d'); lc.setTransform(...T); drawLayer(lc, e.page, l.id, {without}); }
+    for (const l of e.page.layers) { const lc = e.view.layers.get(l.id).getContext('2d'); lc.setTransform(...T); drawLayer(lc, e.page, l.id, {without, within}); }
     e.view.painted = true;
+  }
+  // Scrolling past the drawn part of a zoomed page: the new part is drawn in small slices on fresh canvases while the
+  // old ones stay on screen, then swapped in, so scrolling and pinching never stall. Given up if the page changes.
+  function repaintSoon(e) {
+    if (e.view.repaint) return;
+    const job = e.view.repaint = {gen: e.gen || 0, w: e.view.w}, rect = regionFor(e), T = transformFor(e, rect), within = withinOf(e, rect);
+    const fresh = canvasesOf(e).map(old => { const c = el('canvas'); c.style.cssText = old.style.cssText; sizeCanvas(c, rect); return c; });
+    const gone = () => e.view.repaint !== job || (e.gen || 0) !== job.gen || !!inking || destroyed || e.view.w !== job.w;
+    (async () => {
+      let mark = performance.now();
+      const pause = async () => { if (performance.now() - mark < 6) return true; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); mark = performance.now(); return !gone(); };
+      const pc = fresh[0].getContext('2d'); pc.setTransform(...T); drawPaper(pc, e.page); if (e.page.baseImage) pc.drawImage(e.page.baseImage, 0, 0, e.page.mm[0], e.page.mm[1]);
+      let k = 1;
+      for (const l of e.page.layers) {
+        const lc = fresh[k++].getContext('2d'); lc.setTransform(...T);
+        for (const i of e.page.images || []) if (layerOf(e.page, i) === l.id && i.img && meets(pictureBox(i), within)) { drawPicture(lc, i); if (!await pause()) return; }
+        for (const st of e.page.strokes) if (layerOf(e.page, st) === l.id && meets(strokeBox(st), within)) { drawStroke(lc, st); if (!await pause()) return; }
+      }
+      if (gone()) return;
+      const old = canvasesOf(e);
+      old.forEach((c, i) => { c.replaceWith(fresh[i]); c.width = c.height = 0; });
+      e.view.paper = fresh[0]; let j = 1; for (const l of e.page.layers) e.view.layers.set(l.id, fresh[j++]);
+      e.view.rect = rect; e.view.painted = true;
+    })().catch(onError).finally(() => { if (e.view.repaint === job) e.view.repaint = null; else fresh.forEach(c => { if (!c.isConnected) c.width = c.height = 0; }); });
   }
   function inkContext(e) { if (!e.view.painted) paint(e); const c = e.view.layers.get(e.layer).getContext('2d'); c.setTransform(...transformFor(e)); return c; }
   function overlayFor(e) {
     if (!e.view.painted) paint(e);
-    if (!e.view.live) { e.view.live = el('canvas'); e.view.layers.get(e.layer).after(e.view.live); sizeCanvas(e.view.live, e.view.rect); }
-    const ctx = e.view.live.getContext('2d'); ctx.setTransform(...transformFor(e)); return ctx;
+    // One preview canvas per page, kept between strokes (making a page-sized canvas per stroke is slow on iPad).
+    const live = e.view.live || (e.view.live = el('canvas')), layerCanvas = e.view.layers.get(e.layer);
+    if (live.previousSibling !== layerCanvas) layerCanvas.after(live);
+    if (live.dataset.rect !== JSON.stringify(e.view.rect)) { sizeCanvas(live, e.view.rect); live.dataset.rect = JSON.stringify(e.view.rect); live.fresh = true; } // resized: the preview is drawn again in full
+    live.style.display = ''; // (the page's canvas style would override `hidden`)
+    const ctx = live.getContext('2d'); ctx.setTransform(...transformFor(e)); return ctx;
   }
-  function clearOverlay(e) { e.view.live?.remove(); e.view.live = null; }
+  function clearOverlay(e) {
+    const live = e.view.live; if (!live) return;
+    const c = live.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, live.width, live.height);
+    live.style.opacity = ''; live.style.mixBlendMode = ''; live.style.display = 'none';
+  }
   function updateCurrent() {
     const view = scroller.getBoundingClientRect(); let best = current, area = -1;
     entries.forEach((e, i) => { const r = e.view.wrap.getBoundingClientRect(); const a = Math.max(0, Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top)); if (a > area) { area = a; best = i; } });
@@ -1080,7 +1193,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     bar.replaceChildren();
     if (tool !== 'select' || (!sel && !clipCount())) { bar.hidden = true; return; }
     if (sel) {
-      for (const c of PENS.slice(0, 4)) { const b = button('Recolour ' + c, () => recolorSelection(c), {text: '', cls: 'nb-swatch'}); const d = el('i'); d.style.setProperty('--c', c); b.append(d); bar.append(b); }
+      for (const c of PENS.slice(0, 4)) { const b = button('Recolour ' + colourName(c), () => recolorSelection(c), {text: '', cls: 'nb-swatch'}); const d = el('i'); d.style.setProperty('--c', c); b.append(d); bar.append(b); }
       bar.append(button('Turn left 90°', () => turnSelection(-90), {text: '⟲ 90°'}), button('Turn right 90°', () => turnSelection(90), {text: '⟳ 90°'}));
       bar.append(button('Duplicate', () => { copySelection(); pasteClipboard(); }, {text: 'Duplicate'}), button('Copy', () => copySelection(), {text: 'Copy'}),
         button('Cut', () => { copySelection(); applyToSelection(() => null); }, {text: 'Cut'}), button('Delete selection', () => applyToSelection(() => null), {text: 'Delete'}));
@@ -1131,7 +1244,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     };
     wrap.addEventListener('pointermove', hover);
     wrap.addEventListener('pointerleave', () => { hoverDot.hidden = true; });
-    const cancel = () => { if (active && !active.whole) { clearOverlay(entry); paint(entry); } active = null; pointer = null; inking = null; selDrag = null; lasso = null; drawOverlays(); };
+    const cancel = () => { if (active && !active.whole) paint(entry); clearOverlay(entry); active = null; pointer = null; inking = null; selDrag = null; lasso = null; drawOverlays(); };
     function wholeErase(x, y) {
       const r = set().size / 2, removed = [];
       entry.page.strokes = entry.page.strokes.filter((s, i) => { if (layerOf(entry.page, s) === entry.layer && s.tool !== 'erase' && s.tool !== 'blend' && strokeHits(s, x, y, r)) { removed.push({index: i, stroke: s}); return false; } return true; });
@@ -1171,6 +1284,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
         // Only the newest part is drawn each frame, solid; the preview canvas carries the stroke's strength and blend,
         // so it looks as it will when saved and stays quick however long the stroke gets.
         const c = overlayFor(entry), sw = active.s, st = strideOf(sw), n = sw.points.length / st;
+        if (c.canvas.fresh) { c.canvas.fresh = false; if (active.preview) active.preview.upTo = 0; }
         if (!active.preview) { active.preview = {upTo: 0}; c.canvas.style.opacity = String(sw.opacity); if (sw.tool === 'marker' || sw.tool === 'highlighter') c.canvas.style.mixBlendMode = 'multiply'; }
         c.fillStyle = sw.color; c.fill(strokeOutline(sw.points, st, nibFor(sw.tool), null, Math.max(0, active.preview.upTo - 3), n - 1));
         active.preview.upTo = n - 1;
@@ -1179,6 +1293,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       active.from = active.s.points.length / active.stride;
     }
     wrap.addEventListener('pointerdown', ev => {
+      lastInput = performance.now();
       if (!editable) return;
       if (ev.pointerType === 'pen') penSeen = true;
       if (ev.pointerType === 'touch' && (!finger || penSeen || pinch)) return;
@@ -1223,6 +1338,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       entry.view.svg.append(svgEl('polygon', {points: pts.map(p => p.join(',')).join(' '), fill: 'none', stroke: '#0d7475', 'stroke-width': 1.2, 'stroke-dasharray': '5 4', 'vector-effect': 'non-scaling-stroke'}));
     }
     wrap.addEventListener('pointermove', ev => {
+      if (ev.buttons) lastInput = performance.now();
       if (ev.pointerId !== pointer) return;
       ev.preventDefault();
       const merged = ev.getCoalescedEvents?.(), events = merged?.length ? merged : [ev];
@@ -1293,21 +1409,42 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function undo() { const s = history.pop(); if (!s) return; apply(s, true); redo.push(s); refreshHistory(); }
   function redoStep() { const s = redo.pop(); if (!s) return; apply(s, false); history.push(s); refreshHistory(); }
   let timer = 0, syncing = Promise.resolve();
-  function changed(entry) { if (entry) { entry.dirty = true; entry.gen = (entry.gen || 0) + 1; } if (!onChange) return; clearTimeout(timer); timer = setTimeout(() => sync().catch(onError), 1500); }
+  // Autosave waits for a pause in the writing (2.5 s with the pencil up), so it never competes with a stroke.
+  const writingNow = () => !!inking || performance.now() - lastInput < 2500;
+  function changed(entry) {
+    if (entry) { entry.dirty = true; entry.gen = (entry.gen || 0) + 1; }
+    if (!onChange) return;
+    clearTimeout(timer);
+    const later = () => { if (destroyed) return; if (writingNow()) { timer = setTimeout(later, 800); return; } sync().catch(onError); };
+    timer = setTimeout(later, 2500);
+  }
   function documentNow() { return {type: 'doc', content: entries.map(e => ({type: 'figure', attrs: {assetId: e.asset.id, alt: PAGE_ALT, width: 100, align: 'center'}}))}; }
   // A page is marked clean only once its picture was made from exactly the ink it has now. If making the picture fails
   // (an iPad low on memory), the page stays dirty and its last good picture is kept, so nothing is lost or locked.
-  async function flushPages() {
-    for (const [i, e] of entries.entries()) if (e.dirty || !e.asset) {
+  // draft: the autosave while writing (lighter pages, drawn in slices, given up if writing resumes);
+  // otherwise full quality, and pages last saved as drafts are made again at full quality.
+  async function flushPages({draft = false} = {}) {
+    let behind = false;
+    for (const [i, e] of entries.entries()) if (e.dirty || !e.asset || (!draft && e.draftAsset)) {
       const gen = e.gen || 0;
-      try { const asset = await pageAsset(e.page); e.asset = asset; if ((e.gen || 0) === gen) e.dirty = false; }
-      catch (error) { if (!e.asset) throw Error(`Page ${i + 1} could not be saved yet: ${error.message}`); onError(error); }
+      try {
+        const asset = await pageAsset(e.page, draft ? {dpi: DRAFT_DPI, stale: () => (e.gen || 0) !== gen || writingNow() || hiding} : {});
+        if (!asset) { behind = true; continue; }
+        e.asset = asset; e.draftAsset = draft; if ((e.gen || 0) === gen) e.dirty = false;
+      } catch (error) { if (!e.asset) throw Error(`Page ${i + 1} could not be saved yet: ${error.message}`); onError(error); }
     }
-    return {document: documentNow(), assets: entries.map(e => e.asset)};
+    if (behind) changed(); // try again at the next pause
+    return entries.every(e => e.asset) ? {document: documentNow(), assets: entries.map(e => e.asset)} : null;
   }
   function queue(job) { const run = syncing.catch(() => {}).then(job); syncing = run.then(() => {}, () => {}); return run; }
-  function sync() { clearTimeout(timer); return queue(async () => { if (destroyed) return; const r = await flushPages(); if (!destroyed) onChange?.(r.document, r.assets); }); }
-  const onHide = () => { if (document.visibilityState === 'hidden' && entries.some(e => e.dirty)) sync().catch(onError); };
+  function sync({draft = true} = {}) { clearTimeout(timer); return queue(async () => { if (destroyed) return; const r = await flushPages({draft}); if (r && !destroyed) onChange?.(r.document, r.assets); }); }
+  // Leaving the app: any page that is changed or only saved as a draft is saved at full quality now (a draft still
+  // being drawn gives way at once rather than making this wait behind it).
+  let hiding = false;
+  const onHide = () => {
+    hiding = document.visibilityState === 'hidden';
+    if (hiding && entries.some(e => e.dirty || e.draftAsset)) sync({draft: false}).catch(onError);
+  };
   document.addEventListener('visibilitychange', onHide); addEventListener('pagehide', onHide);
 
   // ---- page operations
@@ -1798,7 +1935,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
           const {w, a} = inkPoint(kind, kind === 'eraser' || kind === 'blender' ? set : set, {pointerType: 'pen', pressure: pr, tiltX: 18, tiltY: 10}, dir); s.points.push(x, y, w); if (s.stride === 4) s.points.push(a); px = [x, y]; }
         return s; };
       const ink = el('canvas'); ink.width = preview.width; ink.height = preview.height; const ic = ink.getContext('2d'); ic.setTransform(8, 0, 0, 8, 0, 0);
-      if (id === 'eraser' || id === 'blender') { const base = {...defaults('marker'), color: '#1f5fbf'}; for (let i = 0; i < 4; i++) { const s = {tool: 'marker', color: base.color, opacity: .9, points: [], stride: 3}; for (let x = 10; x <= 120; x += 2) s.points.push(x, 8 + i * 5.5, 3.4); drawStroke(ic, s); } }
+      if (id === 'eraser' || id === 'blender') { const base = {...defaults('marker'), color: '#5e7892'}; for (let i = 0; i < 4; i++) { const s = {tool: 'marker', color: base.color, opacity: .9, points: [], stride: 3}; for (let x = 10; x <= 120; x += 2) s.points.push(x, 8 + i * 5.5, 3.4); drawStroke(ic, s); } }
       drawStroke(ic, wave(id));
       c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(ink, 0, 0);
     }
@@ -1841,7 +1978,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
 
   return {
     // Reading also brings the device draft up to date, so a read never leaves the autosave behind.
-    async read() { await ready; clearTimeout(timer); return queue(async () => { const r = await flushPages(); if (!destroyed) onChange?.(r.document, r.assets); return r; }); },
+    async read() { await ready; clearTimeout(timer); return queue(async () => { const r = await flushPages(); if (!destroyed) onChange?.(r.document, r.assets); return r; }); }, // full quality
     focus() { entries[current]?.view.wrap.focus?.(); },
     closePanels() { return closePanels() || clearSelection(); },
     setEditable(v) { editable = !!v; },
@@ -1894,7 +2031,7 @@ export function fromSketch(old) {
     if (!pts.length) continue;
     const stride = tool === 'pencil' ? 4 : 3, points = [];
     for (const p of pts) { points.push(Math.round(p.x / k * 100) / 100, Math.round(p.y / k * 100) / 100, Math.max(.04, Math.round(p.width / k * 100) / 100)); if (stride === 4) points.push(1); }
-    strokes.push({tool, color: isColor(s.color) ? s.color : '#1b2a38', opacity: Number.isFinite(s.opacity) ? s.opacity : OLD_ALPHA[s.tool] ?? 1, points, ...(stride === 4 ? {stride, grain: .5} : {}), ...(s.layer ? {layer: s.layer} : {})});
+    strokes.push({tool, color: isColor(s.color) ? s.color : '#202426', opacity: Number.isFinite(s.opacity) ? s.opacity : OLD_ALPHA[s.tool] ?? 1, points, ...(stride === 4 ? {stride, grain: .5} : {}), ...(s.layer ? {layer: s.layer} : {})});
   }
   return {version: 1, kind: 'keepit-notebook-page', mm, style, date: todayISO(), layers, images, strokes, reference: old.reference?.itemId ? {...old.reference} : null};
 }

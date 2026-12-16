@@ -424,3 +424,12 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 - Selection: ↻ handle more visible, Turn left/right 90° buttons, pictures now turn too (saved as rot). Selection bar no longer covers the handle.
 - Insert a picture (Photos, camera, Files), scaled to at most 2400 px. Toolbar wraps instead of scrolling sideways; Finger renamed "Draw with finger".
 - Review fixes: a pencil drag on the PDF in capture mode no longer scrolls it on iPad (stylus touches cancelled while capturing); a set square or protractor stays what it is when the page changes; a hand on a guide while the pencil writes doesn't move it; pencil tone shapes are cached and extended as the stroke is written, and large offscreen buffers are released after exports; a cancelled picture choice leaves nothing behind, and pictures aren't added to a hidden layer.
+
+## KI-081 · Journal lag on iPad (Dec 16, 2026)
+- Cause: autosave redrew the whole page at 300 dpi on the main thread 1.5 s after each stroke (about 140 ms on a full page in desktop Chromium, more on iPad), often while the next stroke was being written; zoomed-in scrolling redrew every stroke of the page in one go.
+- Autosave now waits for a 2.5 s pause with the pencil up, saves light drafts (150 dpi; every stroke is inside), draws them in slices and gives up if writing resumes. Saving, closing, leaving the app and the library Save path make full-quality pages again.
+- Zoomed in: only ink near the visible part is drawn, and scrolling past the drawn part redraws in slices on fresh canvases swapped in when ready. The stroke preview canvas is kept between strokes instead of made per stroke.
+- Review fixes: leaving the app also re-saves draft-only pages at full quality, and a draft still being drawn gives way at once; a background redraw is dropped when the zoom changes or the page goes out of range; zoomed drawing keeps a wider margin round each stroke; the stroke preview is redrawn in full if its canvas is resized mid-stroke; a cancelled selection drag leaves no preview behind.
+
+## KI-082 · Journal colour palette (Dec 16, 2026)
+- A 25-colour palette (greys, strong colours, soft tints, earth tones, quiet blues and greens) under "All colours", with names for screen readers and an Other colour picker. Quick colours on the toolbar: six for pens, five stronger ones for the see-through highlighter. Pens start in charcoal, the highlighter in gold; tools still on the old starting colours move to the new ones, chosen colours are kept.

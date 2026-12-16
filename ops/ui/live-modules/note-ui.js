@@ -696,6 +696,8 @@ var r = (u, t, i) => {
     let F = m("Save", () => {
       if (!this.preparing) {
         if (this.nativeAutosave) return this.withEditingLock(async () => {
+          // the Journal autosaves light drafts while writing; Save keeps its pages at full quality
+          if (this.editor && byHand) await e.update(await this.editor.read());
           await this.flush(); await e.flush();
           queueMicrotask(() => this.nativeAutosave?.flush());
         });
