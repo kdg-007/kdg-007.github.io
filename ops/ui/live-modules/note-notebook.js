@@ -62,7 +62,7 @@ const round = v => Math.round(v * 100) / 100;
 export function pageRecord(page) {
   return {version: 1, kind: 'keepit-notebook-page', mm: page.mm.map(round), style: cleanStyle(page.style), date: page.date,
     layers: cleanLayers(page.layers),
-    images: (page.images || []).map(i => ({layer: i.layer, x: round(i.x), y: round(i.y), w: round(i.w), h: round(i.h), src: i.src})),
+    images: (page.images || []).map(i => ({layer: i.layer, x: round(i.x), y: round(i.y), w: round(i.w), h: round(i.h), ...(i.rot ? {rot: Math.round(i.rot * 10) / 10} : {}), src: i.src})),
     strokes: page.strokes.map(s => ({tool: s.tool, color: s.color, opacity: round(s.opacity), points: s.points.map(round), ...(s.layer ? {layer: s.layer} : {}),
       ...(s.stride === 4 ? {stride: 4} : {}), ...(Number.isFinite(s.grain) ? {grain: round(s.grain)} : {}), ...(Number.isFinite(s.strength) ? {strength: round(s.strength)} : {})}))};
 }
@@ -84,7 +84,7 @@ export function validPage(p) {
         && (s.layer === undefined || Number.isInteger(s.layer) && s.layer >= 0)
         && Array.isArray(s.points) && s.points.length >= st && s.points.length % st === 0 && s.points.every(Number.isFinite);
     })
-    && (p.images === undefined || Array.isArray(p.images) && p.images.length <= 200 && p.images.every(i => Number.isInteger(i.layer) && ['x', 'y', 'w', 'h'].every(k => Number.isFinite(i[k])) && i.w > 0 && i.h > 0 && typeof i.src === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(i.src)))
+    && (p.images === undefined || Array.isArray(p.images) && p.images.length <= 200 && p.images.every(i => Number.isInteger(i.layer) && ['x', 'y', 'w', 'h'].every(k => Number.isFinite(i[k])) && i.w > 0 && i.h > 0 && (i.rot === undefined || Number.isFinite(i.rot)) && typeof i.src === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(i.src)))
     && (p.layers === undefined || Array.isArray(p.layers));
 }
 export async function readNotebookPage(png) {
@@ -225,34 +225,146 @@ export function drawPaper(ctx, page) {
 // and the blender work on ink only.
 export const INK_TOOLS = ['pen', 'technical', 'fountain', 'pencil', 'marker', 'highlighter', 'line', 'erase', 'blend'];
 const strideOf = s => s.stride === 4 ? 4 : 3;
-function curveThrough(path, pts) {
-  if (pts.length < 3) { for (const p of pts) path.lineTo(p[0], p[1]); return; }
-  path.lineTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length - 1; i++) path.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
-  path.lineTo(pts.at(-1)[0], pts.at(-1)[1]);
+// ---- How ink is laid down ----------------------------------------------------------------------------------
+// A stroke is the sweep of its nib along a smoothed path: for each step, the outline around the nib at both ends.
+// Every piece winds the same way, so filling them together gives one solid shape with no holes where the stroke
+// turns back on itself, and one fill means a see-through stroke never darkens where it crosses itself.
+const NIBS = {
+  round: null,
+  chisel: {angle: 78 * Math.PI / 180, ratio: .26, power: 6},  // highlighter: a broad flat tip held upright
+  bullet: {angle: 55 * Math.PI / 180, ratio: .62, power: 2.6}, // marker: a firm, slightly flattened rounded tip
+};
+// The nib's outline as a unit polygon (vertices in order around it), more vertices for bigger nibs.
+const nibShapes = new Map();
+function nibShape(nib, r) {
+  const n = Math.max(16, Math.min(72, 2 * Math.ceil(r * 22))), key = (nib ? nib.angle + ':' + nib.ratio : 'round') + ':' + n;
+  let v = nibShapes.get(key);
+  if (v) return v;
+  v = new Float64Array(n * 2);
+  const ca = nib ? Math.cos(nib.angle) : 1, sa = nib ? Math.sin(nib.angle) : 0, e = nib ? 2 / nib.power : 1;
+  for (let k = 0; k < n; k++) {
+    const t = k / n * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
+    const u = Math.sign(c) * Math.pow(Math.abs(c), e), w = (nib ? nib.ratio : 1) * Math.sign(s) * Math.pow(Math.abs(s), e);
+    v[2 * k] = u * ca - w * sa; v[2 * k + 1] = u * sa + w * ca;
+  }
+  nibShapes.set(key, v); return v;
 }
-// The outline of a stroke: left edge forward, a round cap, the right edge back, a round cap.
-export function strokeOutline(p, stride = 3) {
+// One step of the sweep: the back half of the nib at the first point, joined by the two outer edges to the front
+// half of the nib at the next. Vertices are always walked in the same order, so every piece winds the same way.
+function sweepInto(into, nib, x1, y1, r1, x2, y2, r2) {
+  // Each piece is its own small path added to the stroke's: far quicker in browsers than one path of many pieces.
+  const path = new Path2D();
+  const v = nibShape(nib, Math.max(r1, r2)), n = v.length / 2, dx = x2 - x1, dy = y2 - y1;
+  if (Math.hypot(dx, dy) <= Math.abs(r1 - r2) + 1e-6 || (dx === 0 && dy === 0)) {
+    const [x, y, r] = r1 >= r2 ? [x1, y1, r1] : [x2, y2, r2];
+    path.moveTo(x + v[0] * r, y + v[1] * r); for (let k = 1; k < n; k++) path.lineTo(x + v[2 * k] * r, y + v[2 * k + 1] * r); path.closePath(); into.addPath(path); return;
+  }
+  let a = 0, b = 0, best = -Infinity, worst = Infinity;
+  for (let k = 0; k < n; k++) { const s = v[2 * k] * -dy + v[2 * k + 1] * dx; if (s > best) { best = s; a = k; } if (s < worst) { worst = s; b = k; } }
+  const mid = (a + ((b - a + n) % n) / 2) % n | 0;
+  if (v[2 * mid] * dx + v[2 * mid + 1] * dy > 0) [a, b] = [b, a]; // walk the first nib round its back
+  path.moveTo(x1 + v[2 * a] * r1, y1 + v[2 * a + 1] * r1);
+  for (let k = (a + 1) % n; ; k = (k + 1) % n) { path.lineTo(x1 + v[2 * k] * r1, y1 + v[2 * k + 1] * r1); if (k === b) break; }
+  for (let k = b; ; k = (k + 1) % n) { path.lineTo(x2 + v[2 * k] * r2, y2 + v[2 * k + 1] * r2); if (k === a) break; }
+  path.closePath(); into.addPath(path);
+}
+// The written points, with gentle curves (Catmull-Rom) filled in between points that are far apart.
+// Covers the raw points a..b (inclusive).
+function smoothed(p, st, a = 0, b = p.length / st - 1) {
+  const n = p.length / st, X = [], Y = [], R = [], A = [];
+  const at = i => Math.max(0, Math.min(n - 1, i)), x = i => p[at(i) * st], y = i => p[at(i) * st + 1];
+  // widths eased over neighbouring points, so small pressure jitter gives smooth edges rather than ragged ones
+  const w = i => p[at(i) * st + 2] / 2, r = i => Math.max(.01, (w(i - 2) + 2 * w(i - 1) + 3 * w(i) + 2 * w(i + 1) + w(i + 2)) / 9), al = i => st === 4 ? p[at(i) * st + 3] : 1;
+  for (let i = a; i <= b; i++) {
+    X.push(x(i)); Y.push(y(i)); R.push(r(i)); A.push(al(i));
+    if (i === b) break;
+    const len = Math.hypot(x(i + 1) - x(i), y(i + 1) - y(i)), steps = Math.min(8, Math.floor(len / Math.max(.25, Math.min(r(i), r(i + 1)) * .7)));
+    for (let k = 1; k < steps; k++) {
+      const t = k / steps, t2 = t * t, t3 = t2 * t;
+      const cr = (a, b, c, d) => .5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      X.push(cr(x(i - 1), x(i), x(i + 1), x(i + 2))); Y.push(cr(y(i - 1), y(i), y(i + 1), y(i + 2)));
+      R.push(r(i) + (r(i + 1) - r(i)) * t); A.push(al(i) + (al(i + 1) - al(i)) * t);
+    }
+  }
+  return {X, Y, R, A};
+}
+// Pencil: pressure shades the line in a few even tones. Each spot of the stroke takes exactly one tone (the darkest
+// that reaches it), so there are no dark beads where tones meet and the grain stays even.
+const pencilBufs = [];
+function buf(i, w, h) {
+  const c = pencilBufs[i] || (pencilBufs[i] = document.createElement('canvas'));
+  if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); }
+  const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h);
+  return x;
+}
+function drawPencil(ctx, s, st, pattern) {
+  const p = s.points, m = ctx.getTransform();
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < p.length; i += st) { const r = p[i + 2] / 2 + .2; x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
+  const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
+  const dx = Math.max(0, Math.floor(Math.min(...corners.map(c => c[0])))), dy = Math.max(0, Math.floor(Math.min(...corners.map(c => c[1]))));
+  const w = Math.min(ctx.canvas.width, Math.ceil(Math.max(...corners.map(c => c[0])))) - dx, h = Math.min(ctx.canvas.height, Math.ceil(Math.max(...corners.map(c => c[1])))) - dy;
+  if (w <= 0 || h <= 0) return;
+  const tones = 6, band = a => Math.min(tones, Math.max(1, Math.round(a * tones)));
+  const shapes = toneShapes(s, st, band), used = [...shapes.keys()].sort((a, b) => b - a);
+  const local = new DOMMatrix([1, 0, 0, 1, -dx, -dy]).multiply(m);
+  const out = buf(0, w, h), done = buf(1, w, h), one = buf(2, w, h);
+  for (const t of used) {
+    const shape = shapes.get(t);
+    one.setTransform(1, 0, 0, 1, 0, 0); one.globalCompositeOperation = 'source-over'; one.clearRect(0, 0, w, h);
+    one.setTransform(local); one.fillStyle = pattern; one.fill(shape);
+    one.setTransform(1, 0, 0, 1, 0, 0); one.globalCompositeOperation = 'destination-out'; one.drawImage(done.canvas, 0, 0, w, h, 0, 0, w, h);
+    out.globalAlpha = Math.min(1, (.3 + .7 * t / tones) * s.opacity * .85); out.drawImage(one.canvas, 0, 0, w, h, 0, 0, w, h);
+    done.setTransform(local); done.fill(shape);
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(out.canvas, 0, 0, w, h, dx, dy, w, h); ctx.restore();
+  // Big buffers (an export of a long stroke) are let go at once: iPad Safari has little canvas memory to spare.
+  if (w * h > 4e6) for (const c of pencilBufs) c.width = c.height = 0;
+}
+// The pencil's shape per tone, kept with the stroke and extended as it is written (like outlineOf).
+const toneCache = new WeakMap();
+function toneShapes(s, st, band) {
+  const p = s.points, n = p.length / st, alpha = i => st === 4 ? p[i * st + 3] : 1;
+  let c = toneCache.get(s);
+  if (!c || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {settled: 0, sum: 0, bands: new Map()};
+  const add = (map, from, to) => {
+    if (n === 1) { map.set(band(alpha(0)), strokeOutline(p, st)); return; }
+    const tones = new Set(); for (let i = from; i <= to; i++) tones.add(band(alpha(i)));
+    for (const t of tones) { const part = strokeOutline(p, st, null, a => band(a) === t, from, to); if (!map.has(t)) map.set(t, new Path2D()); map.get(t).addPath(part); }
+  };
+  const target = Math.max(0, n - 4);
+  if (target > c.settled) { add(c.bands, c.settled, target); c.settled = target; c.sum = checksum(p, target * st); }
+  toneCache.set(s, c);
+  const all = new Map([...c.bands].map(([t, path]) => [t, new Path2D(path)]));
+  add(all, c.settled, n - 1);
+  return all;
+}
+const outlines = new WeakMap();
+const SWEPT = new Set(['pen', 'technical', 'fountain', 'marker', 'highlighter']);
+const nibFor = tool => tool === 'highlighter' ? NIBS.chisel : tool === 'marker' ? NIBS.bullet : NIBS.round;
+// The swept shape of raw segments from..to-1 (segment i joins point i to i+1), optionally only where keep(alpha).
+export function strokeOutline(p, stride = 3, nib = null, keep = null, from = 0, to = p.length / stride - 1) {
   const path = new Path2D(), n = p.length / stride;
   if (!n) return path;
-  const X = i => p[i * stride], Y = i => p[i * stride + 1], R = i => Math.max(.01, p[i * stride + 2] / 2);
-  let length = 0; for (let i = 1; i < n; i++) length += Math.hypot(X(i) - X(i - 1), Y(i) - Y(i - 1));
-  if (n === 1 || length < .02) { path.arc(X(0), Y(0), R(0), 0, Math.PI * 2); return path; }
-  const r = [], L = [], Rt = [], ang = [];
-  for (let i = 0; i < n; i++) r.push((R(Math.max(0, i - 1)) + 2 * R(i) + R(Math.min(n - 1, i + 1))) / 4);
-  for (let i = 0; i < n; i++) {
-    let a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
-    while (a > 0 && X(a) === X(b) && Y(a) === Y(b)) a--;
-    const tx = X(b) - X(a), ty = Y(b) - Y(a), len = Math.hypot(tx, ty) || 1, nx = -ty / len, ny = tx / len;
-    L.push([X(i) + nx * r[i], Y(i) + ny * r[i]]); Rt.push([X(i) - nx * r[i], Y(i) - ny * r[i]]); ang.push(Math.atan2(ny, nx));
-  }
-  path.moveTo(L[0][0], L[0][1]);
-  curveThrough(path, L);
-  path.arc(X(n - 1), Y(n - 1), r[n - 1], ang[n - 1], ang[n - 1] - Math.PI, true);
-  curveThrough(path, Rt.reverse());
-  path.arc(X(0), Y(0), r[0], ang[0] + Math.PI, ang[0], true);
-  path.closePath();
+  if (n === 1) { sweepInto(path, nib, p[0], p[1], Math.max(.01, p[2] / 2), p[0], p[1], Math.max(.01, p[2] / 2)); return path; }
+  if (to <= from) return path;
+  const {X, Y, R, A} = smoothed(p, stride, from, to), m = X.length;
+  for (let i = 0; i < m - 1; i++) if (!keep || keep((A[i] + A[i + 1]) / 2)) sweepInto(path, nib, X[i], Y[i], R[i], X[i + 1], Y[i + 1], R[i + 1]);
   return path;
+}
+// Strokes keep their shape between draws. While a stroke is being written only its last few points are shaped again
+// (the rest no longer changes), so even a long stroke follows the pen without lag.
+const checksum = (p, k) => { let h = 0; for (let i = 0; i < k; i++) h = (h + p[i] * ((i % 13) + 1)) % 1e9; return h; };
+function outlineOf(s, st, nib) {
+  const p = s.points, n = p.length / st;
+  let c = outlines.get(s);
+  if (!c || c.nib !== nib || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {nib, settled: 0, sum: 0, path: new Path2D()};
+  const target = Math.max(0, n - 4);
+  if (target > c.settled) { c.path.addPath(strokeOutline(p, st, nib, null, c.settled, target)); c.settled = target; c.sum = checksum(p, target * st); }
+  outlines.set(s, c);
+  if (n === 1) return strokeOutline(p, st, nib);
+  const full = new Path2D(c.path); full.addPath(strokeOutline(p, st, nib, null, c.settled, n - 1));
+  return full;
 }
 // Paper grain for the pencil: a fixed noise tile, anchored to the paper so the grain never swims while drawing.
 const grainTiles = new Map();
@@ -329,8 +441,7 @@ export function drawStroke(ctx, s, from = 0, state = {}) {
     case 'pencil': {
       const pattern = ctx.createPattern(grainTile(s.color, s.grain ?? .6), 'repeat');
       pattern.setTransform?.(new DOMMatrix().scale(2.4 / 96)); // a 2.4 mm grain tile, fixed to the paper
-      ctx.fillStyle = pattern;
-      walk(s, from, state, r => r * .35, (x, y, r, a) => { ctx.globalAlpha = Math.min(1, a * s.opacity * .32); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); });
+      drawPencil(ctx, s, st, pattern);
       break;
     }
     case 'erase':
@@ -342,11 +453,11 @@ export function drawStroke(ctx, s, from = 0, state = {}) {
       walk(s, from, state, r => r * .12, (x, y, r, a, px, py) => { if (px !== x || py !== y) smudgeDab(ctx, px, py, x, y, r, Math.min(.6, (s.strength ?? .5) * a * .28)); });
       break;
     case 'highlighter': // behind the writing already on the page, so the ink stays crisp on top
-      ctx.globalCompositeOperation = 'destination-over'; ctx.globalAlpha = s.opacity; ctx.fill(strokeOutline(p, st)); break;
+      ctx.globalCompositeOperation = state.live ? 'multiply' : 'destination-over'; ctx.globalAlpha = s.opacity; ctx.fill(outlineOf(s, st, NIBS.chisel)); break;
     case 'marker': // one shape, so a marker stroke never darkens where it crosses itself
-      ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = s.opacity; ctx.fill(strokeOutline(p, st)); break;
+      ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = s.opacity; ctx.fill(outlineOf(s, st, NIBS.bullet)); break;
     default: // pen, technical pen, fountain pen
-      ctx.globalAlpha = s.opacity; ctx.fill(strokeOutline(p, st));
+      ctx.globalAlpha = s.opacity; ctx.fill(outlineOf(s, st, NIBS.round));
   }
   ctx.restore();
 }
@@ -367,8 +478,13 @@ export function strokeHits(s, x, y, r) {
 // Which layer a stroke or picture is on (a missing or unknown layer means the bottom one).
 export function layerOf(page, item) { const id = item.layer || 0; return page.layers.some(l => l.id === id) ? id : page.layers[0].id; }
 // One layer's pictures, then its strokes. Erasing and blending inside a layer touch that layer only.
+// A picture on the page, turned about its centre when it has been rotated (rot, in degrees).
+export function drawPicture(ctx, i) {
+  if (!i.rot) { ctx.drawImage(i.img, i.x, i.y, i.w, i.h); return; }
+  ctx.save(); ctx.translate(i.x + i.w / 2, i.y + i.h / 2); ctx.rotate(i.rot * Math.PI / 180); ctx.drawImage(i.img, -i.w / 2, -i.h / 2, i.w, i.h); ctx.restore();
+}
 export function drawLayer(ctx, page, layerId, {without} = {}) {
-  for (const i of page.images || []) if (layerOf(page, i) === layerId && i.img && !without?.has(i)) ctx.drawImage(i.img, i.x, i.y, i.w, i.h);
+  for (const i of page.images || []) if (layerOf(page, i) === layerId && i.img && !without?.has(i)) drawPicture(ctx, i);
   for (const s of page.strokes) if (layerOf(page, s) === layerId && !without?.has(s)) drawStroke(ctx, s);
 }
 export async function decodeImages(page) {
@@ -435,7 +551,10 @@ const STYLE = `
 .nb-ref-head{display:flex;gap:4px;align-items:center;padding:4px 6px;flex-wrap:wrap;border-bottom:1px solid #84979f38}
 .nb-ref-head button{min-width:36px;min-height:36px}
 .nb-ref-name{flex:1 1 120px;min-width:0;font:600 13px -apple-system,system-ui,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.nb-ref-head input{width:52px;min-height:32px}
+.nb-ref-head input{width:58px!important;max-width:58px!important;flex:none!important;min-height:32px;padding:2px 6px!important;box-sizing:border-box;font-size:15px}
+.nb-ref-hint{flex-basis:100%;font:13px -apple-system,system-ui,sans-serif;color:#0d6b6c;padding:2px 2px 0}
+.nb-ref-head button[aria-pressed=true]{background:#0d7475!important;color:#fff!important;border-color:#0d7475!important}
+.nb-ref-scroll.nb-capturing.nb-pen-capture{touch-action:pan-x pan-y}
 .nb-ref-scroll{flex:1;min-height:0;overflow:auto;position:relative;overscroll-behavior:contain}
 .nb-ref-scroll.nb-capturing{touch-action:none;cursor:crosshair}
 .nb-ref-page{position:relative;margin:8px auto;background:#fff;box-shadow:0 1px 3px #0003}
@@ -456,7 +575,8 @@ const STYLE = `
 .nb-page svg .nb-ruler{pointer-events:auto;cursor:grab;touch-action:none}
 .nb-page.nb-current{outline:2px solid #0d747566;outline-offset:3px}
 .nb-no{font:12px/1.2 -apple-system,system-ui,sans-serif;color:#5d7380;margin:2px auto 10px}
-.nb-tools{display:flex;align-items:center;gap:6px;width:100%;overflow-x:auto;scrollbar-width:thin;padding:2px 0}
+.nb-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;width:100%;overflow:visible;padding:2px 0}
+.nb-tools .nb-range input{width:96px}
 .nb-group{display:flex;align-items:center;gap:3px;flex:none}
 .nb-group+.nb-group{border-left:1px solid var(--note-line,#84979f38);padding-left:6px}
 .note-toolbar .nb-tools button{min-width:36px;min-height:36px}
@@ -589,14 +709,16 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   tuneGroup.append(sizeRange.wrap, alphaRange.wrap, tuneBtn);
   const undoBtn = button('Undo', () => undo(), {text: '↶'}), redoBtn = button('Redo', () => redoStep(), {text: '↷'});
   const zoomOut = button('Zoom out', () => setZoom(zoom / 1.25), {text: '−'}), zoomLabel = button('Zoom to page width', () => { fitWhole = false; setZoom(1); }, {text: '100%'}), zoomIn = button('Zoom in', () => setZoom(zoom * 1.25), {text: '+'});
-  const rulerBtn = button('Ruler', () => toggleRuler(), {text: '📏', pressed: false}), pdfBtn = button('PDF beside the page', () => pdfPanel(), {text: '📄 PDF', pressed: false});
+  const rulerBtn = button('Guides: ruler, set square, protractor', () => toggleRuler(), {text: '📐', pressed: false}), pdfBtn = button('PDF beside the page', () => pdfPanel(), {text: '📄 PDF', pressed: false});
+  const pictureBtn = button('Insert a picture', () => pickPicture(), {text: '🖼 Picture'});
   const pageCount = el('span', '', 'nb-count'); pageCount.setAttribute('aria-live', 'polite');
   const addBtn = button('Add page', () => addPage(), {text: '+ Page'}), pagesBtn = button('Pages', () => pagesPanel(), {text: 'Pages'}), paperBtn = button('Paper style', () => paperPanel(), {text: 'Paper'}), layersBtn = button('Layers', () => layersPanel(), {text: 'Layers'});
-  const fingerBtn = button('Draw with finger', () => setFinger(!finger), {text: '☝ Finger', pressed: finger});
+  // Off: fingers scroll and zoom and only the pencil writes. On: a finger writes too (for use without a pencil).
+  const fingerBtn = button('Draw with finger', () => setFinger(!finger), {text: '☝ Draw with finger', pressed: finger});
   const fitBtn = button('Show the whole page', () => { fitWhole = !fitWhole; fitBtn.setAttribute('aria-pressed', String(fitWhole)); setZoom(1); scrollToPage(current); }, {text: '⤢ Whole page', pressed: false});
   const group = (...xs) => { const g = el('div', null, 'nb-group'); g.append(...xs); return g; };
   if (single) { pageCount.hidden = addBtn.hidden = pagesBtn.hidden = true; }
-  tools.append(toolGroup, colorGroup, tuneGroup, group(undoBtn, redoBtn), group(zoomOut, zoomLabel, zoomIn, rulerBtn, pdfBtn), group(pageCount, addBtn, pagesBtn, paperBtn, layersBtn), group(fingerBtn, fitBtn));
+  tools.append(toolGroup, colorGroup, tuneGroup, group(undoBtn, redoBtn), group(zoomOut, zoomLabel, zoomIn), group(rulerBtn, pdfBtn, pictureBtn), group(pageCount, addBtn, pagesBtn, paperBtn, layersBtn), group(fingerBtn, fitBtn));
   toolbar.replaceChildren(tools);
   function rangeControl(label, onInput) {
     const wrap = el('label', null, 'nb-range'), text = el('span', label), input = el('input');
@@ -728,7 +850,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function updateCurrent() {
     const view = scroller.getBoundingClientRect(); let best = current, area = -1;
     entries.forEach((e, i) => { const r = e.view.wrap.getBoundingClientRect(); const a = Math.max(0, Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top)); if (a > area) { area = a; best = i; } });
-    if (best !== current) { current = best; numberPages(); if (ruler && ruler.entry !== entries[current] && !ruler.dragging) placeRuler(entries[current]); }
+    if (best !== current) { current = best; numberPages(); if (ruler && ruler.entry !== entries[current] && !ruler.dragging) placeRuler(entries[current], ruler.kind); }
   }
   function scrollToPage(i) { const e = entries[i]; if (!e) return; current = i; numberPages(); e.view.wrap.scrollIntoView({block: 'start'}); paintVisible(); }
   let scrollFrame = 0;
@@ -782,54 +904,111 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const r1 = e.view.wrap.getBoundingClientRect(); scroller.scrollLeft += r1.left + fx * r1.width - at[0]; scroller.scrollTop += r1.top + fy * r1.height - at[1];
   }
 
-  // ---- ruler (Trace-style): drag to move, turn with the round handle (snaps to 15°), double-tap for 90°.
-  // Ink that starts just outside either long edge runs straight along it.
-  function toggleRuler() { if (ruler) { ruler = null; drawOverlays(); } else placeRuler(entries[current]); rulerBtn.setAttribute('aria-pressed', String(!!ruler)); }
-  function placeRuler(e) {
+  // ---- guides: ruler, set square and protractor (Trace-style). Fingers move a guide (drag), turn it (the round handle,
+  // snapping to 15°) or flip it by 90° (double-tap). The pencil never moves a guide: ink started on or just outside an
+  // edge runs exactly along it, straight edges straight and the protractor's arc round.
+  const GUIDES = {ruler: 'Ruler', square: 'Set square', protractor: 'Protractor'};
+  function toggleRuler() { guidesPanel(); }
+  function guidesPanel() {
+    const p = openPanel(rulerBtn, 'Guides'), list = el('div', null, 'nb-list');
+    for (const [kind, label] of Object.entries(GUIDES)) list.append(button(label, () => { showGuide(kind); closePanels(); }, {text: label, pressed: ruler?.kind === kind}));
+    if (ruler) list.append(button('Put the guide away', () => { ruler = null; drawOverlays(); rulerBtn.setAttribute('aria-pressed', 'false'); closePanels(); }, {text: 'Put away'}));
+    p.append(list);
+  }
+  function showGuide(kind) { if (ruler && ruler.kind !== kind) ruler = {...ruler, kind}; else if (!ruler) placeRuler(entries[current], kind); drawOverlays(); rulerBtn.setAttribute('aria-pressed', String(!!ruler)); }
+  function placeRuler(e, kind = 'ruler') {
     if (!e) return;
     const r = e.view.wrap.getBoundingClientRect(), v = scroller.getBoundingClientRect();
     const cy = Math.min(e.page.mm[1] - 20, Math.max(20, ((Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2 - r.top) / r.height * e.page.mm[1]));
-    ruler = {entry: e, cx: e.page.mm[0] / 2, cy, angle: ruler?.angle ?? 0, len: Math.min(160, Math.hypot(...e.page.mm) * .8), h: 14};
+    ruler = {kind, entry: e, cx: e.page.mm[0] / 2, cy, angle: ruler?.angle ?? 0, len: Math.min(160, Math.hypot(...e.page.mm) * .8), h: 14};
     drawOverlays();
+  }
+  // The guide's outline in its own coordinates (millimetres, centred on cx, cy before turning).
+  function guideEdges(g) {
+    if (g.kind === 'square') { const L = 90; return {poly: [[-L / 3, L / 3], [2 * L / 3, L / 3], [-L / 3, -2 * L / 3]]}; }
+    if (g.kind === 'protractor') { const R = 50; return {poly: [[-R, 0], [R, 0]], arc: R}; }
+    const L = g.len / 2, H = g.h / 2; return {poly: [[-L, -H], [L, -H], [L, H], [-L, H]]};
   }
   function rulerSnap(e, x, y) {
     if (!ruler || ruler.entry !== e) return null;
-    const a = ruler.angle * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a), nx = -uy, ny = ux;
-    const dx = x - ruler.cx, dy = y - ruler.cy, along = dx * ux + dy * uy, d = dx * nx + dy * ny;
-    if (Math.abs(along) > ruler.len / 2 + 4 || Math.abs(d) < ruler.h / 2 - 1.5 || Math.abs(d) > ruler.h / 2 + 7) return null;
-    const side = Math.sign(d) || 1;
-    return {ux, uy, nx: nx * side, ny: ny * side, ox: ruler.cx + nx * side * ruler.h / 2, oy: ruler.cy + ny * side * ruler.h / 2};
+    const a = ruler.angle * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+    const lx = (x - ruler.cx) * ca + (y - ruler.cy) * sa, ly = -(x - ruler.cx) * sa + (y - ruler.cy) * ca; // pen in guide coordinates
+    const toPage = (u, v) => [ruler.cx + u * ca - v * sa, ruler.cy + u * sa + v * ca];
+    const {poly, arc} = guideEdges(ruler), reach = 7;
+    let best = null;
+    const consider = (d, make) => { if (d > reach) return; if (!best || Math.abs(d) < Math.abs(best.d)) best = {d, make}; }; // the nearest edge
+    if (arc) { // protractor: the flat base and the round edge
+      const r = Math.hypot(lx, ly), inside = ly <= 0 && r <= arc;
+      if (ly <= 1 && r > arc * .2) consider(r - arc, () => ({circle: true, cx: ruler.cx, cy: ruler.cy, R: arc}));
+      if (Math.abs(lx) <= arc + 2 && (inside || ly > 0)) consider(ly, () => { const [ox, oy] = toPage(0, 0); return {ox, oy, ux: ca, uy: sa, nx: -sa, ny: ca}; });
+      if (!best || (!inside && best.d < -1.5)) return null;
+    } else {
+      const n = poly.length, closed = n > 2; let inside = closed;
+      for (let i = 0; i < n; i++) {
+        const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % n], len = Math.hypot(x1 - x0, y1 - y0), ux = (x1 - x0) / len, uy = (y1 - y0) / len;
+        let nx = uy, ny = -ux; const mx = (x0 + x1) / 2, my = (y0 + y1) / 2; if (nx * -mx + ny * -my > 0) { nx = -nx; ny = -ny; } // outward
+        const d = (lx - x0) * nx + (ly - y0) * ny, along = (lx - x0) * ux + (ly - y0) * uy;
+        if (d > 0) inside = false;
+        if (along < -2 || along > len + 2) continue;
+        consider(d, () => { const [ox, oy] = toPage(x0, y0); return {ox, oy, ux: ux * ca - uy * sa, uy: ux * sa + uy * ca, nx: nx * ca - ny * sa, ny: nx * sa + ny * ca}; });
+      }
+      if (!best || (!inside && best.d < -1.5)) return null; // outside: only within reach of an edge; inside: the nearest edge
+    }
+    return best.make();
   }
   function drawRuler(e) {
-    const g = svgEl('g', {class: 'nb-ruler', transform: `translate(${ruler.cx} ${ruler.cy}) rotate(${ruler.angle})`, 'aria-label': 'Ruler'});
-    const L = ruler.len, H = ruler.h;
-    g.append(svgEl('rect', {x: -L / 2, y: -H / 2, width: L, height: H, rx: 1.2, fill: '#f7fbff', 'fill-opacity': .72, stroke: '#3a6b8a', 'stroke-width': .25}));
-    for (let i = 0; i <= Math.floor(L); i++) {
-      const x = -L / 2 + i, t = i % 10 === 0 ? 3.6 : i % 5 === 0 ? 2.4 : 1.3;
-      g.append(svgEl('line', {x1: x, y1: -H / 2, x2: x, y2: -H / 2 + t, stroke: '#2b4a5e', 'stroke-width': .12}));
-      g.append(svgEl('line', {x1: x, y1: H / 2, x2: x, y2: H / 2 - t, stroke: '#2b4a5e', 'stroke-width': .12}));
-      if (i % 10 === 0 && i) { const t2 = svgEl('text', {x, y: -H / 2 + 6.2, 'font-size': 2.4, 'text-anchor': 'middle', fill: '#2b4a5e', 'font-family': 'system-ui, sans-serif'}); t2.textContent = String(i / 10); g.append(t2); }
+    const g = svgEl('g', {class: 'nb-ruler', transform: `translate(${ruler.cx} ${ruler.cy}) rotate(${ruler.angle})`, 'aria-label': GUIDES[ruler.kind || 'ruler']});
+    const ink = '#2b4a5e', face = {fill: '#f7fbff', 'fill-opacity': .72, stroke: '#3a6b8a', 'stroke-width': .25};
+    const tick = (x1, y1, x2, y2) => g.append(svgEl('line', {x1, y1, x2, y2, stroke: ink, 'stroke-width': .12}));
+    const text = (x, y, t, size = 2.4, rot = 0) => { const n = svgEl('text', {x, y, 'font-size': size, 'text-anchor': 'middle', fill: ink, 'font-family': 'system-ui, sans-serif', ...(rot ? {transform: `rotate(${rot} ${x} ${y})`} : {})}); n.textContent = t; g.append(n); };
+    const {poly, arc} = guideEdges(ruler);
+    let knobAt = [0, 0];
+    if (ruler.kind === 'protractor') {
+      g.append(svgEl('path', {d: `M ${-arc} 0 A ${arc} ${arc} 0 0 1 ${arc} 0 Z`, ...face}));
+      for (let deg = 0; deg <= 180; deg++) {
+        const t = Math.PI - deg * Math.PI / 180, c = Math.cos(t), sn = -Math.sin(t), l = deg % 10 === 0 ? 5 : deg % 5 === 0 ? 3.2 : 1.8;
+        tick(arc * c, arc * sn, (arc - l) * c, (arc - l) * sn);
+        if (deg % 10 === 0) text((arc - 8) * c, (arc - 8) * sn + .9, String(deg), 2.3);
+      }
+      tick(0, 0, 0, -6); tick(-3, 0, 3, 0); knobAt = [0, -arc * .45];
+    } else if (ruler.kind === 'square') {
+      g.append(svgEl('path', {d: 'M ' + poly.map(q => q.join(' ')).join(' L ') + ' Z', ...face}));
+      const [a0, a1, a2] = poly, L = a1[0] - a0[0];
+      for (let i = 0; i <= L - 4; i++) { const t = i % 10 === 0 ? 3.6 : i % 5 === 0 ? 2.4 : 1.3; tick(a0[0] + i, a0[1], a0[0] + i, a0[1] - t); tick(a0[0], a0[1] - i, a0[0] + t, a0[1] - i); if (i % 10 === 0 && i) { text(a0[0] + i, a0[1] - 5.6, String(i / 10)); } }
+      knobAt = [a0[0] + L * .22, a0[1] - L * .22];
+      text(a0[0] + 9, a0[1] - 9, '90°', 2.6); void a2;
+    } else {
+      const L = ruler.len, H = ruler.h;
+      g.append(svgEl('rect', {x: -L / 2, y: -H / 2, width: L, height: H, rx: 1.2, ...face}));
+      for (let i = 0; i <= Math.floor(L); i++) {
+        const x = -L / 2 + i, t = i % 10 === 0 ? 3.6 : i % 5 === 0 ? 2.4 : 1.3;
+        tick(x, -H / 2, x, -H / 2 + t); tick(x, H / 2, x, H / 2 - t);
+        if (i % 10 === 0 && i) text(x, -H / 2 + 6.2, String(i / 10));
+      }
+      knobAt = [L / 2 - 6, 0];
     }
-    const label = svgEl('text', {x: 0, y: 2.2, 'font-size': 3.4, 'text-anchor': 'middle', fill: '#0d7475', 'font-weight': 700, 'font-family': 'system-ui, sans-serif'});
+    const label = svgEl('text', {x: ruler.kind === 'ruler' ? 0 : knobAt[0], y: ruler.kind === 'ruler' ? 2.2 : knobAt[1] + 8, 'font-size': 3.4, 'text-anchor': 'middle', fill: '#0d7475', 'font-weight': 700, 'font-family': 'system-ui, sans-serif'});
     label.textContent = (((Math.round(ruler.angle) % 360) + 360) % 360) + '°'; g.append(label);
-    const knob = svgEl('circle', {cx: L / 2 - 6, cy: 0, r: 3.4, fill: '#0d7475', 'fill-opacity': .9, class: 'nb-ruler-turn', 'aria-label': 'Turn the ruler'});
+    const knob = svgEl('circle', {cx: knobAt[0], cy: knobAt[1], r: 3.4, fill: '#0d7475', 'fill-opacity': .9, class: 'nb-ruler-turn', 'aria-label': 'Turn the guide'});
     g.append(knob); e.view.svg.append(g);
     const toMm = ev => { const r = e.view.wrap.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width * e.page.mm[0], (ev.clientY - r.top) / r.height * e.page.mm[1]]; };
     let drag = null, lastTap = 0;
     g.addEventListener('pointerdown', ev => {
+      if (ev.pointerType === 'pen') return; // the pencil writes along the guide; it never moves it
+      if (inking?.pen) { ev.preventDefault(); ev.stopPropagation(); return; } // nor does a hand resting on it while the pencil writes
       ev.preventDefault(); ev.stopPropagation(); try { g.setPointerCapture(ev.pointerId); } catch {}
       const [x, y] = toMm(ev), now = performance.now();
-      if (ev.target === knob) drag = {turn: true};
-      else { if (now - lastTap < 320) { ruler.angle = (ruler.angle + 90) % 360; drawOverlays(); lastTap = 0; return; } lastTap = now; drag = {dx: x - ruler.cx, dy: y - ruler.cy}; }
+      if (ev.target === knob) drag = {turn: true, id: ev.pointerId};
+      else { if (now - lastTap < 320) { ruler.angle = (ruler.angle + 90) % 360; drawOverlays(); lastTap = 0; return; } lastTap = now; drag = {dx: x - ruler.cx, dy: y - ruler.cy, id: ev.pointerId}; }
       ruler.dragging = true;
     });
     g.addEventListener('pointermove', ev => {
-      if (!drag) return; ev.preventDefault(); const [x, y] = toMm(ev);
-      if (drag.turn) { let a = Math.atan2(y - ruler.cy, x - ruler.cx) * 180 / Math.PI; const snap = Math.round(a / 15) * 15; if (Math.abs(a - snap) < 2.5) a = snap; ruler.angle = a; }
+      if (!drag || ev.pointerId !== drag.id) return; ev.preventDefault(); const [x, y] = toMm(ev);
+      if (drag.turn) { let a = Math.atan2(y - ruler.cy, x - ruler.cx) * 180 / Math.PI - Math.atan2(knobAt[1], knobAt[0]) * 180 / Math.PI; const snap = Math.round(a / 15) * 15; if (Math.abs(a - snap) < 2.5) a = snap; ruler.angle = a; }
       else { ruler.cx = Math.max(0, Math.min(e.page.mm[0], x - drag.dx)); ruler.cy = Math.max(0, Math.min(e.page.mm[1], y - drag.dy)); }
       g.setAttribute('transform', `translate(${ruler.cx} ${ruler.cy}) rotate(${ruler.angle})`); label.textContent = (((Math.round(ruler.angle) % 360) + 360) % 360) + '°';
     });
-    const up = () => { drag = null; if (ruler) ruler.dragging = false; };
+    const up = ev => { if (drag && ev.pointerId !== drag.id) return; drag = null; if (ruler) ruler.dragging = false; };
     g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
   }
 
@@ -839,7 +1018,10 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function boxOf(list, images = []) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const s of list) { const st = s.stride === 4 ? 4 : 3; for (let i = 0; i < s.points.length; i += st) { const r = s.points[i + 2] / 2; x0 = Math.min(x0, s.points[i] - r); y0 = Math.min(y0, s.points[i + 1] - r); x1 = Math.max(x1, s.points[i] + r); y1 = Math.max(y1, s.points[i + 1] + r); } }
-    for (const im of images) { x0 = Math.min(x0, im.x); y0 = Math.min(y0, im.y); x1 = Math.max(x1, im.x + im.w); y1 = Math.max(y1, im.y + im.h); }
+    for (const im of images) {
+      const a = (im.rot || 0) * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a)), hw = (im.w * c + im.h * sn) / 2, hh = (im.w * sn + im.h * c) / 2, cx = im.x + im.w / 2, cy = im.y + im.h / 2;
+      x0 = Math.min(x0, cx - hw); y0 = Math.min(y0, cy - hh); x1 = Math.max(x1, cx + hw); y1 = Math.max(y1, cy + hh);
+    }
     return {x0, y0, x1, y1};
   }
   const makeSel = (e, strokes, images) => strokes.size || images.size ? {entry: e, strokes, images, box: boxOf([...strokes], [...images])} : null;
@@ -855,10 +1037,11 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     for (let i = 0; i < p.length; i += st) { const x = p[i], y = p[i + 1]; p[i] = Math.round((m.a * x + m.c * y + m.e) * 100) / 100; p[i + 1] = Math.round((m.b * x + m.d * y + m.f) * 100) / 100; p[i + 2] = Math.round(p[i + 2] * scale * 100) / 100; }
     return {...s, points: p};
   }
-  // Pictures move and resize with the selection; they stay upright when ink is turned.
+  // Pictures move, resize and turn with the selection.
   function transformImage(im, m, scale) {
     const cx = im.x + im.w / 2, cy = im.y + im.h / 2, nx = m.a * cx + m.c * cy + m.e, ny = m.b * cx + m.d * cy + m.f, w = im.w * scale, h = im.h * scale;
-    return {...im, x: nx - w / 2, y: ny - h / 2, w, h};
+    const rot = ((((im.rot || 0) + Math.atan2(m.b, m.a) * 180 / Math.PI) % 360) + 540) % 360 - 180;
+    return {...im, x: nx - w / 2, y: ny - h / 2, w, h, rot: Math.abs(rot) < .05 ? 0 : rot};
   }
   function replaceStrokes(e, next, label) {
     const before = e.page.strokes;
@@ -887,11 +1070,18 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   }
   const bar = el('div', null, 'nb-bar'); bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selection'); bar.hidden = true;
   (element.closest('dialog') || document.body).append(bar);
+  // Turn the selection about its centre (the ↻ handle above it turns freely, snapping every 15°).
+  function turnSelection(deg) {
+    if (!sel) return;
+    const b = sel.box, cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, m = new DOMMatrix().translate(cx, cy).rotate(deg).translate(-cx, -cy);
+    applyToSelection(s => transformStroke(s, m, 1), im => transformImage(im, m, 1));
+  }
   function renderBar() {
     bar.replaceChildren();
     if (tool !== 'select' || (!sel && !clipCount())) { bar.hidden = true; return; }
     if (sel) {
       for (const c of PENS.slice(0, 4)) { const b = button('Recolour ' + c, () => recolorSelection(c), {text: '', cls: 'nb-swatch'}); const d = el('i'); d.style.setProperty('--c', c); b.append(d); bar.append(b); }
+      bar.append(button('Turn left 90°', () => turnSelection(-90), {text: '⟲ 90°'}), button('Turn right 90°', () => turnSelection(90), {text: '⟳ 90°'}));
       bar.append(button('Duplicate', () => { copySelection(); pasteClipboard(); }, {text: 'Duplicate'}), button('Copy', () => copySelection(), {text: 'Copy'}),
         button('Cut', () => { copySelection(); applyToSelection(() => null); }, {text: 'Cut'}), button('Delete selection', () => applyToSelection(() => null), {text: 'Delete'}));
     }
@@ -903,9 +1093,10 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     if (bar.hidden) return;
     const e = sel?.entry || entries[current]; if (!e) return;
     const r = e.view.wrap.getBoundingClientRect(), k = r.width / e.page.mm[0];
-    const top = sel ? r.top + sel.box.y0 * k - bar.offsetHeight - 10 : Math.max(r.top, scroller.getBoundingClientRect().top) + 8;
+    const top = sel ? r.top + sel.box.y0 * k - bar.offsetHeight - 52 : Math.max(r.top, scroller.getBoundingClientRect().top) + 8;
     const left = sel ? r.left + sel.box.x0 * k : r.left + 8;
-    bar.style.top = Math.max(8, Math.min(innerHeight - bar.offsetHeight - 8, top < 8 && sel ? r.top + sel.box.y1 * k + 10 : top)) + 'px';
+    const roof = scroller.getBoundingClientRect().top + 4; // no room above (under the toolbar): show it below the selection
+    bar.style.top = Math.max(8, Math.min(innerHeight - bar.offsetHeight - 8, top < roof && sel ? r.top + sel.box.y1 * k + 28 : top)) + 'px';
     bar.style.left = Math.max(8, Math.min(innerWidth - bar.offsetWidth - 8, left)) + 'px';
   }
   function drawOverlays() {
@@ -917,7 +1108,9 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
         e.view.svg.append(svgEl('rect', {x: b.x0 - pad, y: b.y0 - pad, width: b.x1 - b.x0 + 2 * pad, height: b.y1 - b.y0 + 2 * pad, fill: '#0d747512', stroke: '#0d7475', 'stroke-width': 1.2, 'stroke-dasharray': '5 4', 'vector-effect': 'non-scaling-stroke'}));
         e.view.svg.append(svgEl('circle', {cx: b.x1 + pad, cy: b.y1 + pad, r: hr, fill: '#fff', stroke: '#0d7475', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke'}));
         e.view.svg.append(svgEl('line', {x1: (b.x0 + b.x1) / 2, y1: b.y0 - pad, x2: (b.x0 + b.x1) / 2, y2: b.y0 - pad - 3 * hr, stroke: '#0d7475', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke'}));
-        e.view.svg.append(svgEl('circle', {cx: (b.x0 + b.x1) / 2, cy: b.y0 - pad - 3 * hr, r: hr, fill: '#0d7475', stroke: '#fff', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke'}));
+        e.view.svg.append(svgEl('circle', {cx: (b.x0 + b.x1) / 2, cy: b.y0 - pad - 3 * hr, r: hr * 1.25, fill: '#0d7475', stroke: '#fff', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke'}));
+        const turn = svgEl('text', {x: (b.x0 + b.x1) / 2, y: b.y0 - pad - 3 * hr + hr * .55, 'font-size': hr * 1.6, 'text-anchor': 'middle', fill: '#fff', 'font-family': 'system-ui, sans-serif', 'pointer-events': 'none'});
+        turn.textContent = '↻'; e.view.svg.append(turn);
       }
     }
   }
@@ -946,7 +1139,8 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     }
     function addPoint(ev) {
       let [x, y] = toMm(ev);
-      if (lock) { const t = (x - lock.ox) * lock.ux + (y - lock.oy) * lock.uy; x = lock.ox + lock.ux * t; y = lock.oy + lock.uy * t; }
+      if (lock?.circle) { const a = Math.atan2(y - lock.cy, x - lock.cx); x = lock.cx + lock.R * Math.cos(a); y = lock.cy + lock.R * Math.sin(a); lock.a = a; }
+      else if (lock) { const t = (x - lock.ox) * lock.ux + (y - lock.oy) * lock.uy; x = lock.ox + lock.ux * t; y = lock.oy + lock.uy * t; }
       const st = active.stride, p = active.points, n = p.length / st;
       if (n) { // smoothing: the drawn point eases toward the pencil, steadier lines at the cost of a little lag
         const sm = lock ? 0 : set().smoothing * .85, lx = p[(n - 1) * st], ly = p[(n - 1) * st + 1];
@@ -955,7 +1149,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       }
       const dir = n ? Math.atan2(y - p[(n - 1) * st + 1], x - p[(n - 1) * st]) : undefined;
       let {w, a} = inkPoint(active.kind, set(), ev, dir);
-      if (lock) { const off = w / 2 + .15; x += lock.nx * off; y += lock.ny * off; }
+      if (lock) { const off = w / 2 + .15; if (lock.circle) { x += Math.cos(lock.a) * off; y += Math.sin(lock.a) * off; } else { x += lock.nx * off; y += lock.ny * off; } }
       const taper = set().taper ? set().size * 8 * set().taper : 0;
       active.dist = (active.dist || 0) + (n ? Math.hypot(x - p[(n - 1) * st], y - p[(n - 1) * st + 1]) : 0);
       if (taper) w *= Math.max(.2, Math.min(1, active.dist / taper));
@@ -972,9 +1166,16 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     function live() {
       frame = 0; if (!active) return;
       const k = active.kind;
-      if (k === 'pencil') drawStroke(overlayFor(entry), active.s, active.from, active.state);
-      else if (k === 'eraser' || k === 'blender') drawStroke(inkContext(entry), active.s, active.from, active.state);
-      else { const c = overlayFor(entry); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); drawStroke(c, {...active.s, tool: k === 'highlighter' ? 'marker' : active.s.tool}); }
+      if (k === 'eraser' || k === 'blender') drawStroke(inkContext(entry), active.s, active.from, active.state);
+      else if (SWEPT.has(active.s.tool)) {
+        // Only the newest part is drawn each frame, solid; the preview canvas carries the stroke's strength and blend,
+        // so it looks as it will when saved and stays quick however long the stroke gets.
+        const c = overlayFor(entry), sw = active.s, st = strideOf(sw), n = sw.points.length / st;
+        if (!active.preview) { active.preview = {upTo: 0}; c.canvas.style.opacity = String(sw.opacity); if (sw.tool === 'marker' || sw.tool === 'highlighter') c.canvas.style.mixBlendMode = 'multiply'; }
+        c.fillStyle = sw.color; c.fill(strokeOutline(sw.points, st, nibFor(sw.tool), null, Math.max(0, active.preview.upTo - 3), n - 1));
+        active.preview.upTo = n - 1;
+      }
+      else { const c = overlayFor(entry); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); drawStroke(c, active.s, 0, {live: true}); }
       active.from = active.s.points.length / active.stride;
     }
     wrap.addEventListener('pointerdown', ev => {
@@ -1015,7 +1216,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     function drawSelDrag() {
       const c = overlayFor(entry);
       c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore();
-      for (const im of sel.images) if (im.img) { const t = transformImage(im, selDrag.m, selDrag.scale); c.drawImage(im.img, t.x, t.y, t.w, t.h); }
+      for (const im of sel.images) if (im.img) drawPicture(c, transformImage(im, selDrag.m, selDrag.scale));
       for (const s of sel.strokes) drawStroke(c, transformStroke(s, selDrag.m, selDrag.scale));
       const b = sel.box, m = selDrag.m, pts = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
       entry.view.svg.replaceChildren(); if (ruler?.entry === entry) drawRuler(entry);
@@ -1335,9 +1536,10 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const refScroll = el('div', null, 'nb-ref-scroll'), refPages = el('div'); refScroll.tabIndex = 0; refScroll.setAttribute('aria-label', 'PDF pages'); refScroll.append(refPages);
   const captureBtn = button('Capture a region onto the page', () => setCapturing(!capturing), {text: '⬚ Capture', pressed: false});
   const keepBtn = button('Add this PDF to your library', () => addToLibrary(), {text: '+ Library'}); keepBtn.hidden = true;
+  const captureHint = el('div', '', 'nb-ref-hint'); captureHint.setAttribute('role', 'status'); captureHint.hidden = true;
   const refHead = el('div', null, 'nb-ref-head');
   refHead.append(refName, refPageNo, refCount, button('Zoom the PDF out', () => setRefZoom(ref.zoom / 1.25), {text: '−'}), button('Zoom the PDF in', () => setRefZoom(ref.zoom * 1.25), {text: '+'}),
-    captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: 'Switch'}), button('Close the PDF', () => closePdf(), {text: '✕'}));
+    captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: 'Switch'}), button('Close the PDF', () => closePdf(), {text: '✕'}), captureHint);
   refPane.append(refHead, refScroll);
   async function pdfPanel() {
     const p = openPanel(pdfBtn, 'PDF beside the page'), list = el('div', null, 'nb-pdf-list');
@@ -1459,10 +1661,22 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   }
   // Capture: drag a box over the PDF; that region is drawn sharply (300 dpi) and placed on the page in use, on the
   // layer in use, at its real size (shrunk to fit if larger than the page). Select can then move or resize it.
-  function setCapturing(on) { capturing = on && !!ref; captureBtn.setAttribute('aria-pressed', String(capturing)); refScroll.classList.toggle('nb-capturing', capturing); }
+  function setCapturing(on) {
+    capturing = on && !!ref; captureBtn.setAttribute('aria-pressed', String(capturing));
+    refScroll.classList.toggle('nb-capturing', capturing); refScroll.classList.toggle('nb-pen-capture', capturing && penSeen);
+    captureHint.hidden = !capturing;
+    captureHint.textContent = penSeen ? 'Drag over the PDF with the pencil to capture that part. Fingers still scroll.' : 'Drag over the PDF to capture that part.';
+    if (!capturing && marq) { marq.box.remove(); marq = null; }
+  }
   let marq = null;
+  // iPad: a pencil drag must select, not scroll the PDF (fingers still scroll). pointerdown alone can't stop the scroll.
+  refScroll.addEventListener('touchstart', ev => { if (capturing && [...ev.changedTouches].some(t => t.touchType === 'stylus')) ev.preventDefault(); }, {passive: false});
+  refScroll.addEventListener('touchmove', ev => { if (marq && [...ev.touches].some(t => t.touchType === 'stylus')) ev.preventDefault(); }, {passive: false});
   refScroll.addEventListener('pointerdown', ev => {
     if (!capturing || !ref) return;
+    if (ev.pointerType === 'pen') penSeen = true;
+    // One drag at a time; once the pencil has been used, a resting hand or finger never starts or spoils a capture.
+    if (marq || (ev.pointerType === 'touch' && penSeen)) return;
     const slotEl = ev.target.closest?.('.nb-ref-page'); if (!slotEl) return;
     ev.preventDefault(); try { refScroll.setPointerCapture(ev.pointerId); } catch {}
     const r = slotEl.getBoundingClientRect(), box = el('div', null, 'nb-marquee'); slotEl.append(box);
@@ -1479,6 +1693,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const m = marq; marq = null; m.box.remove();
     if (m.x1 == null || Math.abs(m.x1 - m.x0) < 6 || Math.abs(m.y1 - m.y0) < 6) return;
     const i = Number(m.slotEl.dataset.page) - 1, sl = ref.slots[i], f = sl.w / m.r.width;
+    captureHint.textContent = 'Capturing…';
     await capture(i, {x: Math.min(m.x0, m.x1) * f, y: Math.min(m.y0, m.y1) * f, w: Math.abs(m.x1 - m.x0) * f, h: Math.abs(m.y1 - m.y0) * f});
     setCapturing(false);
   };
@@ -1503,11 +1718,42 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       }
       octx.putImageData(px, 0, 0);
       const src = out.toDataURL('image/png'); out.width = out.height = 0;
-      let w = rect.w * 25.4 / 72, h = rect.h * 25.4 / 72; const fit = Math.min(1, e.page.mm[0] * .9 / w, e.page.mm[1] * .9 / h); w *= fit; h *= fit;
-      const img = {layer: e.layer, x: (e.page.mm[0] - w) / 2, y: (e.page.mm[1] - h) / 2, w, h, src};
-      try { img.img = await createImageBitmap(await (await fetch(src)).blob()); } catch {}
-      pageOp(e, () => { e.page.images = [...(e.page.images || []), img]; });
+      await placePicture(e, src, rect.w * 25.4 / 72, rect.h * 25.4 / 72, .9);
     } catch (err) { onError(Error(err?.message || 'Could not capture that region.')); }
+  }
+  // A picture goes on the layer in use, in the middle of the part of the page in view, selected so it can be moved,
+  // resized or turned straight away.
+  async function placePicture(e, src, w, h, most) {
+    const fit = Math.min(1, e.page.mm[0] * most / w, e.page.mm[1] * most / h); w *= fit; h *= fit;
+    const img = {layer: e.layer, x: (e.page.mm[0] - w) / 2, y: (e.page.mm[1] - h) / 2, w, h, src};
+    try { img.img = await createImageBitmap(await (await fetch(src)).blob()); } catch {}
+    const r = e.view.wrap.getBoundingClientRect(), v = scroller.getBoundingClientRect(), k = e.page.mm[0] / r.width;
+    const cx = ((Math.max(r.left, v.left) + Math.min(r.right, v.right)) / 2 - r.left) * k, cy = ((Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2 - r.top) * k;
+    if (Number.isFinite(cx) && Number.isFinite(cy) && r.bottom > v.top && r.top < v.bottom) { img.x = Math.max(0, Math.min(e.page.mm[0] - w, cx - w / 2)); img.y = Math.max(0, Math.min(e.page.mm[1] - h, cy - h / 2)); }
+    pageOp(e, () => { e.page.images = [...(e.page.images || []), img]; });
+    setTool('select'); sel = makeSel(e, new Set(), new Set([img])); drawOverlays(); renderBar();
+    return img;
+  }
+  // Insert a picture from Photos, the camera or Files. Large photos are scaled to at most 2400 pixels on their long
+  // side (plenty at 300 dpi for a picture on a page) so notes stay quick to save and sync.
+  function pickPicture() {
+    const e = entries[current]; if (!e) return;
+    if (e.locked) { onError(Error('This page was saved without its ink, so it can only be viewed. Add a page to keep writing.')); return; }
+    if (!e.page.layers.find(l => l.id === e.layer)?.visible) { onError(Error('The layer you are on is hidden. Show it in Layers, or pick another layer.')); return; }
+    element.querySelectorAll('input.nb-picker').forEach(x => x.remove()); // one left over from a cancelled choice
+    const input = el('input', null, 'nb-picker'); input.type = 'file'; input.accept = 'image/*'; input.hidden = true; element.append(input);
+    input.addEventListener('cancel', () => input.remove());
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0]; input.remove(); if (!file) return;
+      try {
+        const bmp = await createImageBitmap(file), f = Math.min(1, 2400 / Math.max(bmp.width, bmp.height)), ratio = bmp.height / bmp.width;
+        const c = el('canvas'); c.width = Math.max(1, Math.round(bmp.width * f)); c.height = Math.max(1, Math.round(bmp.height * f));
+        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
+        const photo = /jpe?g|heic|heif/i.test(file.type), src = c.toDataURL(photo ? 'image/jpeg' : 'image/png', .9); c.width = c.height = 0;
+        await placePicture(e, src, 120, 120 * ratio, .6);
+      } catch { onError(Error('Could not open that picture. Try a JPEG or PNG.')); }
+    });
+    input.click();
   }
 
   // ---- fine tuning for the tool in use, with a live sample stroke
@@ -1604,8 +1850,8 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     ready: () => ready,
     changed: () => history.length > 0,
     reference: () => ref ? {itemId: ref.itemId, name: ref.name, page: Number(refPageNo.value) || 1} : null,
-    state: () => ({tool, zoom, ruler: ruler && {cx: ruler.cx, cy: ruler.cy, angle: ruler.angle, h: ruler.h, page: entries.indexOf(ruler.entry)}, selected: sel ? sel.strokes.size : 0, settings}),
-    setRuler(r) { ruler = {...ruler, ...r, entry: entries[r.page ?? current], len: ruler?.len ?? 150, h: 14}; rulerBtn.setAttribute('aria-pressed', 'true'); drawOverlays(); },
+    state: () => ({tool, zoom, ruler: ruler && {kind: ruler.kind || 'ruler', cx: ruler.cx, cy: ruler.cy, angle: ruler.angle, h: ruler.h, page: entries.indexOf(ruler.entry)}, selected: sel ? sel.strokes.size : 0, selectedPictures: sel ? sel.images.size : 0, settings}),
+    setRuler(r) { ruler = {kind: 'ruler', ...ruler, ...r, entry: entries[r.page ?? current], len: ruler?.len ?? 150, h: 14}; rulerBtn.setAttribute('aria-pressed', 'true'); drawOverlays(); },
     destroy() {
       destroyed = true; clearTimeout(timer); closePanels(); resize.disconnect(); bar.remove(); closePdf(); host?.classList.remove('nb-host'); element.classList.remove('nb-element');
       scroller.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); document.removeEventListener('visibilitychange', onHide); removeEventListener('pagehide', onHide);

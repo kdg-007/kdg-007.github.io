@@ -57,7 +57,7 @@ try {
         assert.ok(Math.abs(ratio - 210 / 148) < .02, 'A5 page');
         assert.match(await page.locator('.nb-no').first().textContent(), /Page 1 of 1/);
         // Every control is a labelled touch-size button
-        for (const label of ['Pencil', 'Technical pen', 'Fountain pen', 'Marker', 'Highlighter', 'Blender', 'Eraser', 'Select', 'Tool settings', 'Undo', 'Redo', 'Zoom in', 'Zoom out', 'Ruler', 'Add page', 'Pages', 'Paper style', 'Draw with finger']) {
+        for (const label of ['Pencil', 'Technical pen', 'Fountain pen', 'Marker', 'Highlighter', 'Blender', 'Eraser', 'Select', 'Tool settings', 'Undo', 'Redo', 'Zoom in', 'Zoom out', 'Guides: ruler, set square, protractor', 'Insert a picture', 'Add page', 'Pages', 'Paper style', 'Draw with finger']) {
           const b = page.getByRole('button', {name: label, exact: true}); await b.scrollIntoViewIfNeeded(); const box = await b.boundingBox();
           assert.ok(box && box.width >= 36 && box.height >= 36, label + ' is a touch target');
         }
@@ -203,7 +203,43 @@ try {
           return {spread: Math.max(...d) - Math.min(...d), len: Math.hypot(s.points.at(-3) - s.points[0], s.points.at(-2) - s.points[1])};
         }, last);
         assert.ok(straight.spread < .05 && straight.len > 70, 'ruled line is straight: ' + JSON.stringify(straight));
-        await page.getByRole('button', {name: 'Ruler', exact: true}).click(); // put the ruler away
+        // The pencil landing on the ruler itself never moves it: the line runs along the nearer edge.
+        const onRuler = await page.evaluate(n => {
+          const ed = window.editor, before = ed.state().ruler, wrap = document.querySelectorAll('.nb-page')[n], sc = document.querySelector('.nb-scroll');
+          const r0 = wrap.getBoundingClientRect(), v = sc.getBoundingClientRect(); sc.scrollTop += r0.top + 60 * r0.width / 148 - (v.top + v.height / 2);
+          const r = wrap.getBoundingClientRect(), k = r.width / 148;
+          const a = 30 * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a), nx = -uy, ny = ux, count = ed.pages()[n].strokes.length;
+          const at = (t, off) => [r.left + (74 + ux * t + nx * off) * k, r.top + (60 + uy * t + ny * off) * k];
+          const fire = (type, [x, y]) => (document.elementFromPoint(x, y) || wrap).dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 92, pointerType: 'pen', pressure: .5, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1}));
+          const target = document.elementFromPoint(...at(-30, 4))?.closest('.nb-ruler');
+          fire('pointerdown', at(-30, 4)); for (let t = -28; t <= 30; t += 2) fire('pointermove', at(t, 4 + Math.sin(t))); fire('pointerup', at(30, 4));
+          const s = ed.pages()[n].strokes.at(-1), d = []; for (let i = 0; i < s.points.length; i += 3) d.push((s.points[i] - 74) * nx + (s.points[i + 1] - 60) * ny);
+          const after = ed.state().ruler;
+          return {landedOnRuler: !!target, moved: after.cx !== before.cx || after.cy !== before.cy || after.angle !== before.angle, added: ed.pages()[n].strokes.length - count, edge: Math.min(...d), spread: Math.max(...d) - Math.min(...d)};
+        }, last);
+        assert.ok(onRuler.landedOnRuler && !onRuler.moved && onRuler.added === 1, 'the pencil on the ruler writes and never moves it: ' + JSON.stringify(onRuler));
+        assert.ok(onRuler.spread < .05 && onRuler.edge > 7, 'it runs along the outside of the nearer edge: ' + JSON.stringify(onRuler));
+        // Set square and protractor: along the long edge of the set square, and round the protractor's arc
+        const guided = await page.evaluate(n => {
+          const ed = window.editor, wrap = document.querySelectorAll('.nb-page')[n], r = wrap.getBoundingClientRect(), k = r.width / 148;
+          const px = (x, y) => [r.left + x * k, r.top + y * k];
+          const fire = (type, [x, y]) => wrap.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 93, pointerType: 'pen', pressure: .5, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1}));
+          const draw = pts => { fire('pointerdown', px(...pts[0])); for (const q of pts.slice(1)) fire('pointermove', px(...q)); fire('pointerup', px(...pts.at(-1))); return ed.pages()[n].strokes.at(-1).points; };
+          ed.setRuler({page: n, kind: 'square', cx: 74, cy: 100, angle: 0});
+          // hypotenuse from (104,110) to (44,50) in page mm; outward normal (1,-1)/√2
+          const hyp = []; for (let t = .1; t <= .9; t += .02) { const x = 104 - 60 * t, y = 110 - 60 * t; hyp.push([x + 2.5 + Math.sin(t * 40) * .8, y - 2.5]); }
+          const p1 = draw(hyp), off = []; for (let i = 0; i < p1.length; i += 3) off.push(((p1[i] - 104) + -(p1[i + 1] - 110)) / Math.SQRT2);
+          ed.setRuler({page: n, kind: 'protractor', cx: 74, cy: 140, angle: 0});
+          const arc = []; for (let t = .2; t <= 2.9; t += .05) arc.push([74 + (52 + Math.sin(t * 9) * .7) * Math.cos(Math.PI + t), 140 + (52 + Math.sin(t * 9) * .7) * Math.sin(Math.PI + t)]);
+          const p2 = draw(arc), rad = []; for (let i = 0; i < p2.length; i += 3) rad.push(Math.hypot(p2[i] - 74, p2[i + 1] - 140));
+          return {square: Math.max(...off) - Math.min(...off), protractor: Math.max(...rad) - Math.min(...rad), radius: rad[3]};
+        }, last);
+        assert.ok(guided.square < .05, 'set square edge is straight: ' + JSON.stringify(guided));
+        assert.ok(guided.protractor < .08 && guided.radius > 50, 'the protractor arc is round: ' + JSON.stringify(guided));
+        if (shots && size === 'IPAD') await page.screenshot({path: `/tmp/sk/guides-${name}.png`});
+        for (let i = 0; i < 3; i++) await page.getByRole('button', {name: 'Undo', exact: true}).click(); // take the three guide lines off again
+        await page.getByRole('button', {name: 'Guides: ruler, set square, protractor'}).click();
+        await page.getByRole('button', {name: 'Put the guide away'}).click();
         // Select (rectangle): pick the straight line and move it 10 mm to the right; undo puts it back
         await page.evaluate(() => { window.editor.state().settings.select.mode = 'rect'; });
         await page.getByRole('button', {name: 'Select', exact: true}).click();
@@ -317,6 +353,44 @@ try {
         await page.waitForFunction(n => window.editor.pages().reduce((k, p) => k + p.images.length, 0) === n + 1, imagesBefore, {timeout: 10000});
         const pic = await page.evaluate(() => { const p = window.editor.pages().find(p => p.images.length); const im = p.images.at(-1); return {layer: im.layer, w: im.w, src: im.src.slice(0, 22), current: p.layers.at(-1).id}; });
         assert.equal(pic.src, 'data:image/png;base64,'); assert.ok(pic.w > 5, 'captured at its real size');
+        // The capture lands selected, ready to move or turn; the turn buttons rotate a picture too.
+        assert.deepEqual(await page.evaluate(() => [window.editor.state().tool, window.editor.state().selectedPictures]), ['select', 1]);
+        await page.getByRole('button', {name: 'Turn right 90°'}).click();
+        assert.equal(await page.evaluate(() => window.editor.pages().flatMap(p => p.images).at(-1).rot), 90, 'the picture turned');
+        if (shots) await page.screenshot({path: `/tmp/sk/capture-turned-${size.toLowerCase()}.png`});
+        await page.evaluate(() => window.editor.closePanels());
+        // With the pencil, a hand resting on the PDF neither starts nor spoils a capture.
+        await page.getByRole('button', {name: 'Capture a region onto the page'}).click();
+        // iPad: a pencil touch on the PDF while capturing is kept from scrolling it; a finger still scrolls.
+        assert.deepEqual(await page.evaluate(() => {
+          const sc = document.querySelector('.nb-ref-scroll'), touch = kind => { try { return new TouchEvent('touchstart', {cancelable: true, bubbles: true, changedTouches: [new Touch({identifier: kind === 'stylus' ? 1 : 2, target: sc, touchType: kind})]}); } catch { return null; } };
+          const pen = touch('stylus'), finger = touch('direct'); if (!pen || pen.changedTouches[0].touchType !== 'stylus') return [true, false]; // only Safari knows a stylus touch
+          sc.dispatchEvent(pen); sc.dispatchEvent(finger); return [pen.defaultPrevented, finger.defaultPrevented];
+        }), [true, false]);
+        const palm = await page.evaluate(async () => {
+          const sc = document.querySelector('.nb-ref-scroll'), v = sc.getBoundingClientRect();
+          const slot = [...document.querySelectorAll('.nb-ref-page')].find(x => { const r = x.getBoundingClientRect(); return r.top < v.bottom - 40 && r.bottom > v.top + 40; }), r = slot.getBoundingClientRect();
+          const at = (fx, fy) => ({clientX: r.left + r.width * fx, clientY: Math.max(v.top + 5, r.top) + Math.min(r.height, v.height - 10) * fy});
+          const fire = (target, type, id, kind, pt) => target.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: id, pointerType: kind, buttons: type === 'pointerup' ? 0 : 1, ...pt}));
+          const before = window.editor.pages().reduce((k, p) => k + p.images.length, 0);
+          fire(slot, 'pointerdown', 31, 'pen', at(.2, .2));
+          fire(slot, 'pointerdown', 32, 'touch', at(.7, .8)); // the palm comes down
+          fire(sc, 'pointermove', 31, 'pen', at(.4, .35)); fire(sc, 'pointermove', 32, 'touch', at(.72, .82));
+          fire(sc, 'pointerup', 32, 'touch', at(.72, .82)); // and lifts before the pencil
+          fire(sc, 'pointermove', 31, 'pen', at(.55, .5)); fire(sc, 'pointerup', 31, 'pen', at(.55, .5));
+          for (let i = 0; i < 100 && window.editor.pages().reduce((k, p) => k + p.images.length, 0) === before; i++) await new Promise(r => setTimeout(r, 50));
+          return {added: window.editor.pages().reduce((k, p) => k + p.images.length, 0) - before, leftover: document.querySelectorAll('.nb-marquee').length};
+        });
+        assert.deepEqual(palm, {added: 1, leftover: 0}, 'the pencil captures despite the palm');
+        // Insert a picture from the device: it lands on the page in view, selected
+        const picsBefore = await page.evaluate(() => window.editor.pages().reduce((k, p) => k + p.images.length, 0));
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', {name: 'Insert a picture'}).click();
+        await (await chooser).setFiles({name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAFklEQVR4XmM8ISfHgA0wYRVlYCBDAgBmJgEMaF/H9wAAAABJRU5ErkJggg==', 'base64')});
+        await page.waitForFunction(n => window.editor.pages().reduce((k, p) => k + p.images.length, 0) === n + 1, picsBefore, {timeout: 10000});
+        const inserted = await page.evaluate(() => { const im = window.editor.pages().flatMap(p => p.images).at(-1); return {ratio: Math.round(im.h / im.w * 100) / 100, selected: window.editor.state().selectedPictures}; });
+        assert.deepEqual(inserted, {ratio: .5, selected: 1}, 'the picture keeps its shape and is selected');
+        await page.evaluate(() => window.editor.closePanels());
         if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-pdf.png`});
         await page.getByRole('button', {name: 'Close the PDF', exact: true}).first().click();
         assert.equal(await page.evaluate(() => document.querySelector('.nb-ref').hidden), true);
@@ -353,6 +427,23 @@ try {
         assert.equal(await page.evaluate(() => window.lockedEditor.pages()[0].strokes.length), 0, 'no writing on a view-only page');
         assert.match(await page.evaluate(() => window.lockedErrors.join(' ')), /can only be viewed/);
         await page.evaluate(() => window.lockedEditor.destroy());
+        // Ink has no holes: a tight back-and-forth scribble (where outlines used to cross themselves) is solid all along
+        // its path, and a see-through stroke is one even tone where it crosses itself.
+        const solid = await page.evaluate(() => {
+          const nb = window.nb, out = {};
+          for (const tool of ['highlighter', 'marker', 'technical']) {
+            // back and forth like scribbling over a word, with the small jitter real pencil input has
+            let seed = 3; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - .5;
+            const pts = []; for (let i = 0; i <= 400; i++) { const t = i / 400, tri = Math.abs(((t * 10) % 2) - 1); pts.push(5 + tri * 35 + rnd() * .3, 15 + t * 8 + rnd() * .3, (tool === 'technical' ? .5 : tool === 'marker' ? 3 : 6) * (1 + rnd() * .4)); }
+            const c = document.createElement('canvas'); c.width = c.height = 600; const x = c.getContext('2d'); x.scale(12, 12);
+            nb.drawStroke(x, {tool, color: '#ff0000', opacity: .5, points: pts});
+            const d = x.getImageData(0, 0, 600, 600).data, alphas = new Set(); let holes = 0;
+            for (let i = 0; i < pts.length; i += 3) { const px = Math.round(pts[i] * 12), py = Math.round(pts[i + 1] * 12), a = d[(py * 600 + px) * 4 + 3]; if (a === 0) holes++; else alphas.add(Math.round(a / 8)); }
+            out[tool] = {holes, tones: alphas.size};
+          }
+          return out;
+        });
+        for (const [tool, r] of Object.entries(solid)) assert.ok(r.holes === 0 && r.tones === 1, tool + ' ink is solid and even: ' + JSON.stringify(solid));
         // KI-079: a drawing from the earlier sketchbook opens in the Journal's drawing window with its layers and strokes,
         // on one page, and saves as a Journal page.
         await page.evaluate(async drawingPath => {
