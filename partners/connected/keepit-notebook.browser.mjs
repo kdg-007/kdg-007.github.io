@@ -131,13 +131,13 @@ try {
           draw([[.2, .85], [.3, .85], [.4, .85]], {pressure: .2}); const light = Math.max(...widths());
           draw([[.2, .88], [.3, .88], [.4, .88]], {pressure: .9}); const heavy = Math.max(...widths());
           const shade = window.editor.pages()[0].strokes.at(-1).points[3];
-          draw([[.2, .8], [.3, .8], [.4, .8]], {pressure: .9, tiltX: 55, tiltY: 20, altitudeAngle: (90 - 58) * Math.PI / 180, azimuthAngle: Math.atan2(20, 55)}); const tilted = window.editor.pages()[0].strokes.at(-1);
+          draw([[.2, .8], [.3, .8], [.4, .8]], {pressure: .9, tiltX: 55, tiltY: 20}); const tilted = window.editor.pages()[0].strokes.at(-1);
           document.querySelector('[aria-label="Fountain pen"]').click();
           // Nib rolled to 180° (flat, like 0°): a horizontal stroke runs along the nib (thin), a vertical one across it (wide)
           draw([[.2, .9], [.3, .9], [.4, .9]], {pressure: .5, twist: 180}); const along = Math.max(...widths().slice(1));
           draw([[.5, .6], [.5, .65], [.5, .7]], {pressure: .5, twist: 180}); const across = Math.max(...widths().slice(1));
           const tool = window.editor.pages()[0].strokes.at(-1).tool;
-          return {hover, light, heavy, along, across, tool, shade, tiltShade: tilted.points[3], tiltWidth: tilted.points[2], carriesTilt: new PointerEvent('pointermove', {pointerType: 'pen', tiltX: 55}).tiltX === 55};
+          return {hover, light, heavy, along, across, tool, shade, tiltShade: tilted.points[3], tiltWidth: tilted.points[2], carriesTilt: new PointerEvent('pointermove', {pointerType: 'pen', pressure: .9, tiltX: 55, tiltY: 20}).tiltX === 55};
         });
         assert.ok(pencil.hover.shown && pencil.hover.width >= 4, 'hover shows where the nib will land');
         assert.ok(pencil.heavy > pencil.light * 1.5, 'pressure makes the pencil heavier');
