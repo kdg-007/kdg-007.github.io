@@ -492,7 +492,8 @@ const boxes = new WeakMap();
 export function strokeBox(s) {
   const c = boxes.get(s); if (c && c.len === s.points.length) return c.box;
   const st = strideOf(s), p = s.points; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let i = 0; i < p.length; i += st) { const r = p[i + 2] / 2 + .5; x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
+  let wide = 0; for (let i = 0; i < p.length; i += st) wide = Math.max(wide, p[i + 2]);
+  for (let i = 0; i < p.length; i += st) { const r = wide + 1; x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
   const box = [x0, y0, x1, y1]; boxes.set(s, {len: p.length, box}); return box;
 }
 const pictureBox = i => { const r = Math.hypot(i.w, i.h) / 2, cx = i.x + i.w / 2, cy = i.y + i.h / 2; return [cx - r, cy - r, cx + r, cy + r]; };
@@ -829,7 +830,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function layout() {
     for (const e of entries) {
       const w = Math.round(baseWidth(e.page) * zoom), h = Math.round(w * e.page.mm[1] / e.page.mm[0]);
-      if (e.view.w !== w || e.view.h !== h) { e.view.w = w; e.view.h = h; e.view.wrap.style.width = w + 'px'; e.view.wrap.style.height = h + 'px'; e.view.painted = false; }
+      if (e.view.w !== w || e.view.h !== h) { e.view.w = w; e.view.h = h; e.view.wrap.style.width = w + 'px'; e.view.wrap.style.height = h + 'px'; e.view.painted = false; e.view.repaint = null; }
       e.view.svg.setAttribute('viewBox', `0 0 ${e.page.mm[0]} ${e.page.mm[1]}`); e.view.svg.setAttribute('preserveAspectRatio', 'none');
     }
     zoomLabel.textContent = Math.round(zoom * 100) + '%';
@@ -858,7 +859,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     for (const e of entries) {
       const r = e.view.wrap.getBoundingClientRect(), near = r.bottom > view.top - view.height * .6 && r.top < view.bottom + view.height * .6;
       if (near && !covers(e)) { if (e.view.painted && !inking) repaintSoon(e); else paint(e); }
-      else if (!near && e.view.painted) { for (const c of canvasesOf(e)) c.width = c.height = 0; if (e.view.live) { e.view.live.width = e.view.live.height = 0; e.view.live.dataset.rect = ''; } e.view.painted = false; }
+      else if (!near && e.view.painted) { e.view.repaint = null; for (const c of canvasesOf(e)) c.width = c.height = 0; if (e.view.live) { e.view.live.width = e.view.live.height = 0; e.view.live.dataset.rect = ''; } e.view.painted = false; }
     }
   }
   function transformFor(e, rect = e.view.rect) { const s = e.view.w / e.page.mm[0] * rect.k; return [s, 0, 0, s, -rect.x * rect.k, -rect.y * rect.k]; }
@@ -892,9 +893,9 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   // old ones stay on screen, then swapped in, so scrolling and pinching never stall. Given up if the page changes.
   function repaintSoon(e) {
     if (e.view.repaint) return;
-    const job = e.view.repaint = {gen: e.gen || 0}, rect = regionFor(e), T = transformFor(e, rect), within = withinOf(e, rect);
+    const job = e.view.repaint = {gen: e.gen || 0, w: e.view.w}, rect = regionFor(e), T = transformFor(e, rect), within = withinOf(e, rect);
     const fresh = canvasesOf(e).map(old => { const c = el('canvas'); c.style.cssText = old.style.cssText; sizeCanvas(c, rect); return c; });
-    const gone = () => e.view.repaint !== job || (e.gen || 0) !== job.gen || !!inking || destroyed;
+    const gone = () => e.view.repaint !== job || (e.gen || 0) !== job.gen || !!inking || destroyed || e.view.w !== job.w;
     (async () => {
       let mark = performance.now();
       const pause = async () => { if (performance.now() - mark < 6) return true; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))); mark = performance.now(); return !gone(); };
@@ -918,7 +919,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     // One preview canvas per page, kept between strokes (making a page-sized canvas per stroke is slow on iPad).
     const live = e.view.live || (e.view.live = el('canvas')), layerCanvas = e.view.layers.get(e.layer);
     if (live.previousSibling !== layerCanvas) layerCanvas.after(live);
-    if (live.dataset.rect !== JSON.stringify(e.view.rect)) { sizeCanvas(live, e.view.rect); live.dataset.rect = JSON.stringify(e.view.rect); }
+    if (live.dataset.rect !== JSON.stringify(e.view.rect)) { sizeCanvas(live, e.view.rect); live.dataset.rect = JSON.stringify(e.view.rect); live.fresh = true; } // resized: the preview is drawn again in full
     live.style.display = ''; // (the page's canvas style would override `hidden`)
     const ctx = live.getContext('2d'); ctx.setTransform(...transformFor(e)); return ctx;
   }
@@ -1211,7 +1212,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     };
     wrap.addEventListener('pointermove', hover);
     wrap.addEventListener('pointerleave', () => { hoverDot.hidden = true; });
-    const cancel = () => { if (active && !active.whole) { clearOverlay(entry); paint(entry); } active = null; pointer = null; inking = null; selDrag = null; lasso = null; drawOverlays(); };
+    const cancel = () => { if (active && !active.whole) paint(entry); clearOverlay(entry); active = null; pointer = null; inking = null; selDrag = null; lasso = null; drawOverlays(); };
     function wholeErase(x, y) {
       const r = set().size / 2, removed = [];
       entry.page.strokes = entry.page.strokes.filter((s, i) => { if (layerOf(entry.page, s) === entry.layer && s.tool !== 'erase' && s.tool !== 'blend' && strokeHits(s, x, y, r)) { removed.push({index: i, stroke: s}); return false; } return true; });
@@ -1251,6 +1252,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
         // Only the newest part is drawn each frame, solid; the preview canvas carries the stroke's strength and blend,
         // so it looks as it will when saved and stays quick however long the stroke gets.
         const c = overlayFor(entry), sw = active.s, st = strideOf(sw), n = sw.points.length / st;
+        if (c.canvas.fresh) { c.canvas.fresh = false; if (active.preview) active.preview.upTo = 0; }
         if (!active.preview) { active.preview = {upTo: 0}; c.canvas.style.opacity = String(sw.opacity); if (sw.tool === 'marker' || sw.tool === 'highlighter') c.canvas.style.mixBlendMode = 'multiply'; }
         c.fillStyle = sw.color; c.fill(strokeOutline(sw.points, st, nibFor(sw.tool), null, Math.max(0, active.preview.upTo - 3), n - 1));
         active.preview.upTo = n - 1;
@@ -1394,7 +1396,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     for (const [i, e] of entries.entries()) if (e.dirty || !e.asset || (!draft && e.draftAsset)) {
       const gen = e.gen || 0;
       try {
-        const asset = await pageAsset(e.page, draft ? {dpi: DRAFT_DPI, stale: () => (e.gen || 0) !== gen || writingNow()} : {});
+        const asset = await pageAsset(e.page, draft ? {dpi: DRAFT_DPI, stale: () => (e.gen || 0) !== gen || writingNow() || hiding} : {});
         if (!asset) { behind = true; continue; }
         e.asset = asset; e.draftAsset = draft; if ((e.gen || 0) === gen) e.dirty = false;
       } catch (error) { if (!e.asset) throw Error(`Page ${i + 1} could not be saved yet: ${error.message}`); onError(error); }
@@ -1404,7 +1406,13 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   }
   function queue(job) { const run = syncing.catch(() => {}).then(job); syncing = run.then(() => {}, () => {}); return run; }
   function sync({draft = true} = {}) { clearTimeout(timer); return queue(async () => { if (destroyed) return; const r = await flushPages({draft}); if (r && !destroyed) onChange?.(r.document, r.assets); }); }
-  const onHide = () => { if (document.visibilityState === 'hidden' && entries.some(e => e.dirty)) sync({draft: false}).catch(onError); };
+  // Leaving the app: any page that is changed or only saved as a draft is saved at full quality now (a draft still
+  // being drawn gives way at once rather than making this wait behind it).
+  let hiding = false;
+  const onHide = () => {
+    hiding = document.visibilityState === 'hidden';
+    if (hiding && entries.some(e => e.dirty || e.draftAsset)) sync({draft: false}).catch(onError);
+  };
   document.addEventListener('visibilitychange', onHide); addEventListener('pagehide', onHide);
 
   // ---- page operations
