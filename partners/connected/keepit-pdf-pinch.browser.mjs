@@ -67,7 +67,7 @@ try{
    await page.locator('main').getByText('Pinch study pack').filter({visible:true}).first().click();
    await page.locator('#item-dialog[open]').waitFor();await page.locator('#pdf-controls:not([hidden])').waitFor({timeout:20000});
    await page.locator('#pdf-zoom-label').filter({hasText:'Fit width'}).waitFor({timeout:20000});
-   if(!await page.evaluate(()=>typeof Touch==='function'&&typeof TouchEvent==='function')){console.log(engine.name()+': no touch events in this engine, pinch not checked');await context.close();continue;}
+   if(!await page.evaluate(()=>{try{new TouchEvent('touchstart',{touches:[new Touch({identifier:1,target:document.body,clientX:1,clientY:1})]});return true;}catch{return false;}})){console.log(engine.name()+': this engine cannot make test touches (WebKit on Linux), pinch not checked');await context.close();continue;}
    // Two fingers on a spot of the page, spreading to 2.5x while travelling 60 px right and 40 px down.
    const result=await page.evaluate(async()=>{
     const surface=document.getElementById('preview'),el=()=>surface.querySelector('.pdf-spread')||surface.querySelector('canvas');
