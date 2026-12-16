@@ -138,6 +138,8 @@ async function endPinch(p) {
   else if (Math.abs(zoom / fitWidth - 1) < .04) zoom = 'fit';
   const fx = p.px / Math.max(1, p.rect.width), fy = p.py / Math.max(1, p.rect.height);
   if (zoom === reader?.zoom || (typeof zoom === 'number' && Math.abs(zoom / p.zoom - 1) < .02)) { clearPinchVisual(); return; }
+  // a page still being drawn finishes first (up to a few seconds), so the pinch isn't thrown away
+  for (let i = 0; i < 60 && updating; i++) await new Promise(r => setTimeout(r, 50));
   if (!readerAvailable() || updating) { clearPinchVisual(); return; }
   lastError = '';
   await action(async () => {
@@ -226,12 +228,13 @@ surface?.addEventListener('touchcancel', () => {
 // Trackpad pinch (Mac, or an iPad with a trackpad) and Ctrl+scroll: the same, about the pointer.
 let wheelPinch = null, wheelTimer = 0;
 surface?.addEventListener('wheel', event => {
-  if (!event.ctrlKey || !readerAvailable()) return;
+  if (!event.ctrlKey || !readerAvailable() || isImmersive()) return; // full screen: the viewer controls handle it
   event.preventDefault();
   const at = {x: event.clientX, y: event.clientY};
   if (!wheelPinch) wheelPinch = startPinch(at, 1);
   if (!wheelPinch) return;
-  wheelPinch.ratio = bound(wheelPinch.ratio * Math.exp(-event.deltaY * .01), .025 / wheelPinch.zoom, 4 / wheelPinch.zoom);
+  const dy = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 800 : 1); // lines or pages to pixels
+  wheelPinch.ratio = bound(wheelPinch.ratio * Math.exp(-dy * .003), .025 / wheelPinch.zoom, 4 / wheelPinch.zoom);
   wheelPinch.center = {x: wheelPinch.start.x, y: wheelPinch.start.y};
   showPinch(wheelPinch);
   clearTimeout(wheelTimer);
@@ -277,8 +280,7 @@ new MutationObserver(()=>{fullControls.sync();fullControls.reveal();}).observe($
         const layout=spreadLayout(bases,width,height,this.zoom,SPREAD_GAP);this.lastPageFitScale=layout.fitWidth;this.lastPageFitAllScale=layout.fitPage;
         const rasterScale=spreadRasterScale(bases,layout.scale,window.devicePixelRatio||1);
         if(!this.spreadHost){this.spreadHost=document.createElement('div');this.spreadHost.className='pdf-spread';this.canvas.before(this.spreadHost);this.spreadHost.append(this.canvas);}
-        const host=this.spreadHost;while(host.children.length<pages.length)host.append(document.createElement('canvas'));
-        while(host.children.length>pages.length){const extra=host.lastElementChild;extra.width=0;extra.height=0;extra.remove();}
+        const host=this.spreadHost;
         // Pages are drawn off-screen and swapped in together, so a zoom or page turn never shows a blank page.
         const drawn=[];
         try{
@@ -289,13 +291,16 @@ new MutationObserver(()=>{fullControls.sync();fullControls.reveal();}).observe($
             this.renderTask=page.render({canvasContext:off.getContext('2d'),viewport});await this.renderTask.promise;
           }
           if(serial!==this.serial)return;
+          // the new pages take the old ones' places (no copying, so no second full-size canvas in memory)
           host.style.width=layout.width+'px';host.style.height=layout.height+'px';
           for(let index=0;index<pages.length;index++){
-            const canvas=host.children[index],off=drawn[index],box=layout.boxes[index];
-            canvas.width=off.width;canvas.height=off.height;canvas.getContext('2d').drawImage(off,0,0);
-            canvas.style.width=box.width+'px';canvas.style.height=box.height+'px';canvas.style.left=box.left+'px';canvas.hidden=false;canvas.setAttribute('aria-label',`PDF page ${numbers[index]} of ${doc.numPages}`);
+            const off=drawn[index],box=layout.boxes[index],old=host.children[index];
+            off.className=old?.className||'';off.style.width=box.width+'px';off.style.height=box.height+'px';off.style.left=box.left+'px';off.setAttribute('aria-label',`PDF page ${numbers[index]} of ${doc.numPages}`);
+            if(old){old.replaceWith(off);if(old===this.canvas)this.canvas=off;old.width=0;old.height=0;}else host.append(off);
+            drawn[index]=null;
           }
-        }finally{for(const off of drawn){off.width=0;off.height=0;}}
+          while(host.children.length>pages.length){const extra=host.lastElementChild;extra.width=0;extra.height=0;extra.remove();}
+        }finally{for(const off of drawn)if(off){off.width=0;off.height=0;}}
         if(serial===this.serial){this.renderTask=null;const limited=rasterScale+.001<layout.scale*Math.min(window.devicePixelRatio||1,2);this.onStatus(limited?'Display detail capped to protect device memory. Download original for finer inspection.':'PDF page ready',this.page,doc.numPages);update();}
       }catch(error){if(serial===this.serial&&error?.name!=='RenderingCancelledException')throw error;}
       finally{for(const page of pages)page.cleanup();}

@@ -297,7 +297,8 @@ function buf(i, w, h) {
   const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h);
   return x;
 }
-function drawPencil(ctx, s, st) {
+// live: while the stroke is being written only its core is drawn (half the work); the grainy fringe joins on lift.
+function drawPencil(ctx, s, st, live = false) {
   const p = s.points, m = ctx.getTransform();
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < p.length; i += st) { const r = p[i + 2] * .65 + .3; x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
@@ -308,7 +309,7 @@ function drawPencil(ctx, s, st) {
   const tones = 6, band = a => Math.min(tones, Math.max(1, Math.round(a * tones)));
   // Each tone has a denser core and a fringe a little wider than the line, where only the paper's high points take
   // graphite, so edges break up into the grain the way a real pencil line does. Darkest first; each spot keeps one.
-  const shapes = toneShapes(s, st, band), parts = [];
+  const shapes = toneShapes(s, st, band, live), parts = [];
   for (const [key, shape] of shapes) { const t = +key.slice(1) / tones; parts.push({shape, tone: key[0] === 'c' ? t : Math.max(.08, t * .55)}); }
   parts.sort((a, b) => b.tone - a.tone);
   const local = new DOMMatrix([1, 0, 0, 1, -dx, -dy]).multiply(m);
@@ -328,14 +329,15 @@ function drawPencil(ctx, s, st) {
 }
 // The pencil's shape per tone, kept with the stroke and extended as it is written (like outlineOf).
 const toneCache = new WeakMap();
-function toneShapes(s, st, band) {
+function toneShapes(s, st, band, live = false) {
   const p = s.points, n = p.length / st, alpha = i => st === 4 ? p[i * st + 3] : 1;
   let c = toneCache.get(s);
-  if (!c || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {settled: 0, sum: 0, bands: new Map()};
+  if (c && c.live !== live) c = null; // the preview's shapes are not the finished stroke's
+  if (!c || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {settled: 0, sum: 0, bands: new Map(), live};
   const add = (map, from, to) => {
-    if (n === 1) { map.set('c' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, .85)); map.set('h' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, 1.12)); return; }
+    if (n === 1) { map.set('c' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, live ? 1 : .85)); if (!live) map.set('h' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, 1.12)); return; }
     const tones = new Set(); for (let i = from; i <= to; i++) tones.add(band(alpha(i)));
-    for (const t of tones) for (const [kind, scale] of [['c', .85], ['h', 1.12]]) {
+    for (const t of tones) for (const [kind, scale] of live ? [['c', 1]] : [['c', .85], ['h', 1.12]]) {
       const part = strokeOutline(p, st, null, a => band(a) === t, from, to, scale), key = kind + t;
       if (!map.has(key)) map.set(key, new Path2D()); map.get(key).addPath(part);
     }
@@ -412,7 +414,7 @@ function pencilTile(color, grain, tone) {
     img.data[k * 4] = r; img.data[k * 4 + 1] = g; img.data[k * 4 + 2] = b; img.data[k * 4 + 3] = Math.round(255 * dep * dark);
   }
   tctx.putImageData(img, 0, 0);
-  if (pencilTiles.size > 120) pencilTiles.clear();
+  if (pencilTiles.size > 60) { for (const t of pencilTiles.values()) t.width = t.height = 0; pencilTiles.clear(); }
   pencilTiles.set(key, tile);
   return tile;
 }
@@ -473,7 +475,7 @@ export function drawStroke(ctx, s, from = 0, state = {}) {
       ctx.beginPath(); ctx.moveTo(p[0], p[1]); for (let i = st; i < p.length; i += st) ctx.lineTo(p[i], p[i + 1]); ctx.stroke(); break;
     }
     case 'pencil': {
-      drawPencil(ctx, s, st);
+      drawPencil(ctx, s, st, state.live);
       break;
     }
     case 'erase':
@@ -1364,7 +1366,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       lock = ['pencil', 'technical', 'fountain', 'marker', 'highlighter'].includes(tool) ? rulerSnap(entry, x, y) : null;
       // With the ruler out, a line started anywhere else runs straight in the ruler's direction, as if a straight edge
       // lay along it there (Trace-style). Put the ruler away to write freely again.
-      if (!lock && ruler?.kind === 'ruler' && ruler.entry === entry) { const a = ruler.angle * Math.PI / 180; lock = {ox: x, oy: y, ux: Math.cos(a), uy: Math.sin(a), nx: 0, ny: 0}; }
+      if (!lock && ruler?.kind === 'ruler' && ruler.entry === entry && ['pencil', 'technical', 'fountain', 'marker', 'highlighter'].includes(tool)) { const a = ruler.angle * Math.PI / 180; lock = {ox: x, oy: y, ux: Math.cos(a), uy: Math.sin(a), nx: 0, ny: 0}; }
       const s = set(), kind = tool;
       const strokeTool = {eraser: 'erase', blender: 'blend'}[kind] || kind;
       active = {kind, stride: kind === 'pencil' ? 4 : 3, state: {}, from: 0, s: {tool: strokeTool, color: kind === 'eraser' || kind === 'blender' ? '#000000' : s.color, opacity: kind === 'blender' ? 1 : s.opacity, points: []}};

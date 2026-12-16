@@ -245,6 +245,19 @@ try {
           return {spread: Math.max(...d) - Math.min(...d), length: Math.max(...along) - Math.min(...along)};
         }, last);
         assert.ok(parallel.spread < .02 && parallel.length > 30, 'a line away from the ruler runs parallel to it: ' + JSON.stringify(parallel));
+        // ...but only for drawing tools: the eraser still goes where the pencil goes.
+        await page.evaluate(() => window.editor.closePanels());
+        const toolBefore = {pencil: 'Pencil', technical: 'Technical pen', fountain: 'Fountain pen', marker: 'Marker', highlighter: 'Highlighter'}[await page.evaluate(() => window.editor.state().tool)];
+        await page.getByRole('button', {name: 'Eraser', exact: true}).click();
+        const erased = await page.evaluate(n => {
+          const ed = window.editor, wrap = document.querySelectorAll('.nb-page')[n], r = wrap.getBoundingClientRect(), k = r.width / 148, before = ed.pages()[n].strokes.length;
+          const fire = (type, x, y) => wrap.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 95, pointerType: 'pen', pressure: .5, clientX: r.left + x * k, clientY: r.top + y * k, buttons: type === 'pointerup' ? 0 : 1}));
+          fire('pointerdown', 30, 130); for (let t = 1; t <= 20; t++) fire('pointermove', 30 + t, 130 + Math.sin(t / 2) * 4); fire('pointerup', 50, 130);
+          const s = ed.pages()[n].strokes.at(-1), ys = []; for (let i = 1; i < s.points.length; i += s.stride || 3) ys.push(s.points[i]);
+          return {tool: s.tool, added: ed.pages()[n].strokes.length - before, wave: Math.max(...ys) - Math.min(...ys)};
+        }, last);
+        assert.ok(erased.tool === 'erase' && erased.wave > 3, 'the eraser is not straightened by the ruler: ' + JSON.stringify(erased));
+        await page.getByRole('button', {name: toolBefore, exact: true}).click();
         // Set square and protractor: along the long edge of the set square, and round the protractor's arc
         const guided = await page.evaluate(n => {
           const ed = window.editor, wrap = document.querySelectorAll('.nb-page')[n], r = wrap.getBoundingClientRect(), k = r.width / 148;
@@ -263,7 +276,7 @@ try {
         assert.ok(guided.square < .05, 'set square edge is straight: ' + JSON.stringify(guided));
         assert.ok(guided.protractor < .08 && guided.radius > 50, 'the protractor arc is round: ' + JSON.stringify(guided));
         if (shots && size === 'IPAD') await page.screenshot({path: `/tmp/sk/guides-${name}.png`});
-        for (let i = 0; i < 4; i++) await page.getByRole('button', {name: 'Undo', exact: true}).click(); // take the four guide lines off again
+        for (let i = 0; i < 5; i++) await page.getByRole('button', {name: 'Undo', exact: true}).click(); // take the guide lines and the erasing off again
         await page.getByRole('button', {name: 'Guides: ruler, set square, protractor'}).click();
         await page.getByRole('button', {name: 'Put the guide away'}).click();
         // Select (rectangle): pick the straight line and move it 10 mm to the right; undo puts it back
