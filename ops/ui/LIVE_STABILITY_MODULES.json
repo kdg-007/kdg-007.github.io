@@ -7,12 +7,12 @@
     "transfer": "assets/keepit-transfer-hosts-6e9b7483e8b2.js",
     "provider": "assets/keepit-graph-provider-a6dfefa333bb.js",
     "connection": "assets/keepit-onedrive-connect-dba725873b05.js",
-    "notebook": "assets/keepit-note-notebook-91873c9cc0ba.js",
-    "drawing": "assets/keepit-note-drawing-01eb7d44af69.js",
-    "editor": "assets/keepit-note-editor-c0aadf39420a.js",
-    "ui": "assets/keepit-note-ui-41d7fd4da0a2.js",
-    "link": "assets/keepit-note-link-f541b03c4780.js",
+    "notebook": "assets/keepit-note-notebook-140c40208e13.js",
+    "drawing": "assets/keepit-note-drawing-80145c9aeb92.js",
+    "editor": "assets/keepit-note-editor-f26c6133b0e7.js",
+    "ui": "assets/keepit-note-ui-d8788752d38b.js",
+    "link": "assets/keepit-note-link-f7b04b6cee92.js",
     "noteWorkspace": "assets/keepit-note-workspace-5ed1d98a3c40.js",
-    "entry": "assets/library-app-5e5a37ad4d2f.js"
+    "entry": "assets/library-app-a91ca0eb795a.js"
   }
 }

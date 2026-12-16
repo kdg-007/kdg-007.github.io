@@ -49,7 +49,7 @@ try {
           const nb = window.nb = await import('/' + path);
           const book = await nb.blankNotebook();
           window.changes = 0;
-          window.editor = nb.mountNotebook({element: document.getElementById('ed'), toolbar: document.getElementById('tools'), document: book.document, assets: book.assets, onChange: () => { window.changes++; }});
+          window.editor = nb.mountNotebook({element: document.getElementById('ed'), toolbar: document.getElementById('tools'), document: book.document, assets: book.assets, onChange: (d, assets) => { window.changes++; window.lastAssets = assets; }});
         }, notebookPath);
         await page.locator('.nb-page').first().waitFor();
         // A5 portrait by default, one page, numbered
@@ -396,6 +396,12 @@ try {
         assert.equal(await page.evaluate(() => document.querySelector('.nb-ref').hidden), true);
         // Autosave: shortly after writing stops, the pages reach the note's draft
         await page.waitForFunction(() => window.changes > 0, null, {timeout: 8000});
+        // ...as a light draft (150 dpi) while writing; saving makes every page at full quality again (below, 300 dpi)
+        const autosaves = await page.evaluate(() => window.changes);
+        await stroke(page, 0, [.3, .3], [.5, .32]);
+        await page.waitForFunction(n => window.changes > n, autosaves, {timeout: 10000});
+        const draftWidths = await page.evaluate(async () => Promise.all(window.lastAssets.map(async a => (await createImageBitmap(a.blob)).width)));
+        assert.ok(draftWidths.some(w => [148, 210].some(mm => w === Math.round(mm * 150 / 25.4))), 'the page just written was autosaved as a draft: ' + draftWidths);
         // Saving: every page becomes a PNG picture with its ink inside; reopening restores it exactly
         const result = await page.evaluate(async () => {
           const before = window.editor.pages().map(p => JSON.stringify(window.nb.pageRecord(p)));
