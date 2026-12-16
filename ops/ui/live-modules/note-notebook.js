@@ -270,11 +270,11 @@ function sweepInto(into, nib, x1, y1, r1, x2, y2, r2) {
 }
 // The written points, with gentle curves (Catmull-Rom) filled in between points that are far apart.
 // Covers the raw points a..b (inclusive).
-function smoothed(p, st, a = 0, b = p.length / st - 1) {
+function smoothed(p, st, a = 0, b = p.length / st - 1, rScale = 1) {
   const n = p.length / st, X = [], Y = [], R = [], A = [];
   const at = i => Math.max(0, Math.min(n - 1, i)), x = i => p[at(i) * st], y = i => p[at(i) * st + 1];
   // widths eased over neighbouring points, so small pressure jitter gives smooth edges rather than ragged ones
-  const w = i => p[at(i) * st + 2] / 2, r = i => Math.max(.01, (w(i - 2) + 2 * w(i - 1) + 3 * w(i) + 2 * w(i + 1) + w(i + 2)) / 9), al = i => st === 4 ? p[at(i) * st + 3] : 1;
+  const w = i => p[at(i) * st + 2] / 2 * rScale, r = i => Math.max(.01, (w(i - 2) + 2 * w(i - 1) + 3 * w(i) + 2 * w(i + 1) + w(i + 2)) / 9), al = i => st === 4 ? p[at(i) * st + 3] : 1;
   for (let i = a; i <= b; i++) {
     X.push(x(i)); Y.push(y(i)); R.push(r(i)); A.push(al(i));
     if (i === b) break;
@@ -297,24 +297,30 @@ function buf(i, w, h) {
   const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h);
   return x;
 }
-function drawPencil(ctx, s, st, pattern) {
+// live: while the stroke is being written only its core is drawn (half the work); the grainy fringe joins on lift.
+function drawPencil(ctx, s, st, live = false) {
   const p = s.points, m = ctx.getTransform();
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let i = 0; i < p.length; i += st) { const r = p[i + 2] / 2 + .2; x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
+  for (let i = 0; i < p.length; i += st) { const r = p[i + 2] * .65 + .3; x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
   const corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
   const dx = Math.max(0, Math.floor(Math.min(...corners.map(c => c[0])))), dy = Math.max(0, Math.floor(Math.min(...corners.map(c => c[1]))));
   const w = Math.min(ctx.canvas.width, Math.ceil(Math.max(...corners.map(c => c[0])))) - dx, h = Math.min(ctx.canvas.height, Math.ceil(Math.max(...corners.map(c => c[1])))) - dy;
   if (w <= 0 || h <= 0) return;
   const tones = 6, band = a => Math.min(tones, Math.max(1, Math.round(a * tones)));
-  const shapes = toneShapes(s, st, band), used = [...shapes.keys()].sort((a, b) => b - a);
+  // Each tone has a denser core and a fringe a little wider than the line, where only the paper's high points take
+  // graphite, so edges break up into the grain the way a real pencil line does. Darkest first; each spot keeps one.
+  const shapes = toneShapes(s, st, band, live), parts = [];
+  for (const [key, shape] of shapes) { const t = +key.slice(1) / tones; parts.push({shape, tone: key[0] === 'c' ? t : Math.max(.08, t * .55)}); }
+  parts.sort((a, b) => b.tone - a.tone);
   const local = new DOMMatrix([1, 0, 0, 1, -dx, -dy]).multiply(m);
   const out = buf(0, w, h), done = buf(1, w, h), one = buf(2, w, h);
-  for (const t of used) {
-    const shape = shapes.get(t);
+  for (const {shape, tone} of parts) {
+    const pat = one.createPattern(pencilTile(s.color, s.grain ?? .6, tone), 'repeat');
+    pat.setTransform?.(new DOMMatrix().scale(TOOTH_MM / TOOTH_PX)); // the paper's tooth, fixed to the page
     one.setTransform(1, 0, 0, 1, 0, 0); one.globalCompositeOperation = 'source-over'; one.clearRect(0, 0, w, h);
-    one.setTransform(local); one.fillStyle = pattern; one.fill(shape);
+    one.setTransform(local); one.fillStyle = pat; one.fill(shape);
     one.setTransform(1, 0, 0, 1, 0, 0); one.globalCompositeOperation = 'destination-out'; one.drawImage(done.canvas, 0, 0, w, h, 0, 0, w, h);
-    out.globalAlpha = Math.min(1, (.3 + .7 * t / tones) * s.opacity * .85); out.drawImage(one.canvas, 0, 0, w, h, 0, 0, w, h);
+    out.globalAlpha = Math.min(1, s.opacity); out.drawImage(one.canvas, 0, 0, w, h, 0, 0, w, h);
     done.setTransform(local); done.fill(shape);
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(out.canvas, 0, 0, w, h, dx, dy, w, h); ctx.restore();
@@ -323,14 +329,18 @@ function drawPencil(ctx, s, st, pattern) {
 }
 // The pencil's shape per tone, kept with the stroke and extended as it is written (like outlineOf).
 const toneCache = new WeakMap();
-function toneShapes(s, st, band) {
+function toneShapes(s, st, band, live = false) {
   const p = s.points, n = p.length / st, alpha = i => st === 4 ? p[i * st + 3] : 1;
   let c = toneCache.get(s);
-  if (!c || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {settled: 0, sum: 0, bands: new Map()};
+  if (c && c.live !== live) c = null; // the preview's shapes are not the finished stroke's
+  if (!c || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {settled: 0, sum: 0, bands: new Map(), live};
   const add = (map, from, to) => {
-    if (n === 1) { map.set(band(alpha(0)), strokeOutline(p, st)); return; }
+    if (n === 1) { map.set('c' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, live ? 1 : .85)); if (!live) map.set('h' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, 1.12)); return; }
     const tones = new Set(); for (let i = from; i <= to; i++) tones.add(band(alpha(i)));
-    for (const t of tones) { const part = strokeOutline(p, st, null, a => band(a) === t, from, to); if (!map.has(t)) map.set(t, new Path2D()); map.get(t).addPath(part); }
+    for (const t of tones) for (const [kind, scale] of live ? [['c', 1]] : [['c', .85], ['h', 1.12]]) {
+      const part = strokeOutline(p, st, null, a => band(a) === t, from, to, scale), key = kind + t;
+      if (!map.has(key)) map.set(key, new Path2D()); map.get(key).addPath(part);
+    }
   };
   const target = Math.max(0, n - 4);
   if (target > c.settled) { add(c.bands, c.settled, target); c.settled = target; c.sum = checksum(p, target * st); }
@@ -343,12 +353,12 @@ const outlines = new WeakMap();
 const SWEPT = new Set(['pen', 'technical', 'fountain', 'marker', 'highlighter']);
 const nibFor = tool => tool === 'highlighter' ? NIBS.chisel : tool === 'marker' ? NIBS.bullet : NIBS.round;
 // The swept shape of raw segments from..to-1 (segment i joins point i to i+1), optionally only where keep(alpha).
-export function strokeOutline(p, stride = 3, nib = null, keep = null, from = 0, to = p.length / stride - 1) {
+export function strokeOutline(p, stride = 3, nib = null, keep = null, from = 0, to = p.length / stride - 1, rScale = 1) {
   const path = new Path2D(), n = p.length / stride;
   if (!n) return path;
-  if (n === 1) { sweepInto(path, nib, p[0], p[1], Math.max(.01, p[2] / 2), p[0], p[1], Math.max(.01, p[2] / 2)); return path; }
+  if (n === 1) { const r = Math.max(.01, p[2] / 2 * rScale); sweepInto(path, nib, p[0], p[1], r, p[0], p[1], r); return path; }
   if (to <= from) return path;
-  const {X, Y, R, A} = smoothed(p, stride, from, to), m = X.length;
+  const {X, Y, R, A} = smoothed(p, stride, from, to, rScale), m = X.length;
   for (let i = 0; i < m - 1; i++) if (!keep || keep((A[i] + A[i + 1]) / 2)) sweepInto(path, nib, X[i], Y[i], R[i], X[i + 1], Y[i + 1], R[i + 1]);
   return path;
 }
@@ -366,20 +376,46 @@ function outlineOf(s, st, nib) {
   const full = new Path2D(c.path); full.addPath(strokeOutline(p, st, nib, null, c.settled, n - 1));
   return full;
 }
-// Paper grain for the pencil: a fixed noise tile, anchored to the paper so the grain never swims while drawing.
-const grainTiles = new Map();
-function grainTile(color, grain) {
-  const key = color + Math.round(grain * 20);
-  if (grainTiles.has(key)) return grainTiles.get(key);
-  const small = document.createElement('canvas'); small.width = small.height = 48;
-  const sctx = small.getContext('2d'), img = sctx.createImageData(48, 48);
+// The paper's tooth for the pencil: a seamless height map (fine bumps, a little fibre along the sheet), anchored to the
+// page so the grain never swims. Graphite catches the high points first: a light touch leaves speckles on the tooth,
+// pressing harder fills the valleys too, until the line is nearly solid. Tiles are kept per colour, grain and tone.
+const TOOTH_PX = 256, TOOTH_MM = 4;
+let tooth = null;
+function toothMap() {
+  if (tooth) return tooth;
+  const N = TOOTH_PX, h = new Float32Array(N * N);
+  let seed = 11; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const layer = (gx, gy, weight) => {
+    const g = Float32Array.from({length: gx * gy}, rand), at = (i, j) => g[((j + gy) % gy) * gx + ((i + gx) % gx)];
+    const ease = t => t * t * t * (t * (t * 6 - 15) + 10);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const fx = x / N * gx, fy = y / N * gy, i = Math.floor(fx), j = Math.floor(fy), u = ease(fx - i), v = ease(fy - j);
+      const a = at(i, j) + (at(i + 1, j) - at(i, j)) * u, b = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * u;
+      h[y * N + x] += (a + (b - a) * v) * weight;
+    }
+  };
+  layer(32, 32, .22); layer(64, 64, .3); layer(128, 128, .3); layer(24, 96, .18); // fine tooth (0.03–0.12 mm), last: fibres
+  // even out the heights (rank order) so "cover a fraction c of the paper" means exactly that
+  const order = Array.from(h.keys()).sort((p, q) => h[p] - h[q]), even = new Float32Array(N * N);
+  order.forEach((k, rank) => { even[k] = rank / (N * N - 1); });
+  return (tooth = even);
+}
+const pencilTiles = new Map();
+function pencilTile(color, grain, tone) {
+  const level = Math.max(1, Math.min(24, Math.round(tone * 24))), key = color + ':' + Math.round(grain * 10) + ':' + level;
+  if (pencilTiles.has(key)) return pencilTiles.get(key);
+  const t = level / 24, H = toothMap(), N = TOOTH_PX;
+  const cover = .3 + .6 * t, edge = .1 + .22 * (1 - grain), dark = .38 + .55 * t, th = 1 - cover; // even pressed hard, a little paper shows
+  const tile = document.createElement('canvas'); tile.width = tile.height = N;
+  const tctx = tile.getContext('2d'), img = tctx.createImageData(N, N);
   const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
-  let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 48 * 48; i++) { const n = rand(); img.data.set([r, g, b, Math.round(255 * Math.max(0, Math.min(1, 1 - grain * Math.pow(n, .8))))], i * 4); }
-  sctx.putImageData(img, 0, 0);
-  const tile = document.createElement('canvas'); tile.width = tile.height = 96;
-  const tctx = tile.getContext('2d'); tctx.imageSmoothingEnabled = true; tctx.drawImage(small, 0, 0, 96, 96);
-  grainTiles.set(key, tile);
+  for (let k = 0; k < N * N; k++) {
+    const d = Math.max(0, Math.min(1, (H[k] - th + edge) / (2 * edge))), dep = d * d * (3 - 2 * d);
+    img.data[k * 4] = r; img.data[k * 4 + 1] = g; img.data[k * 4 + 2] = b; img.data[k * 4 + 3] = Math.round(255 * dep * dark);
+  }
+  tctx.putImageData(img, 0, 0);
+  if (pencilTiles.size > 60) { for (const t of pencilTiles.values()) t.width = t.height = 0; pencilTiles.clear(); }
+  pencilTiles.set(key, tile);
   return tile;
 }
 // Walk along a stroke dropping round dabs every `spacing(r)` millimetres. `state` keeps the leftover distance so a
@@ -439,9 +475,7 @@ export function drawStroke(ctx, s, from = 0, state = {}) {
       ctx.beginPath(); ctx.moveTo(p[0], p[1]); for (let i = st; i < p.length; i += st) ctx.lineTo(p[i], p[i + 1]); ctx.stroke(); break;
     }
     case 'pencil': {
-      const pattern = ctx.createPattern(grainTile(s.color, s.grain ?? .6), 'repeat');
-      pattern.setTransform?.(new DOMMatrix().scale(2.4 / 96)); // a 2.4 mm grain tile, fixed to the paper
-      drawPencil(ctx, s, st, pattern);
+      drawPencil(ctx, s, st, state.live);
       break;
     }
     case 'erase':
@@ -498,8 +532,17 @@ export function strokeBox(s) {
 }
 const pictureBox = i => { const r = Math.hypot(i.w, i.h) / 2, cx = i.x + i.w / 2, cy = i.y + i.h / 2; return [cx - r, cy - r, cx + r, cy + r]; };
 const meets = (b, w) => !w || (b[0] <= w[2] && b[2] >= w[0] && b[1] <= w[3] && b[3] >= w[1]);
+// A picture's data URL as a Blob, read directly: the app's security policy (connect-src) does not allow fetch() of
+// data: URLs, so fetching them made every picture on a page come out blank.
+export function dataUrlBlob(src) {
+  const comma = src.indexOf(','), head = src.slice(5, comma), type = head.split(';')[0] || 'application/octet-stream';
+  const bin = head.includes(';base64') ? atob(src.slice(comma + 1)) : decodeURIComponent(src.slice(comma + 1));
+  const bytes = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+  return new Blob([bytes], {type});
+}
+export const decodePicture = src => createImageBitmap(dataUrlBlob(src));
 export async function decodeImages(page) {
-  for (const i of page.images || []) if (!i.img) try { i.img = await createImageBitmap(await (await fetch(i.src)).blob()); } catch {}
+  for (const i of page.images || []) if (!i.img) try { i.img = await decodePicture(i.src); } catch {}
 }
 // Paper, then each visible layer combined over it with its own opacity and blend mode.
 export function renderLayers(page, pxPerMm, {base} = {}) {
@@ -743,6 +786,7 @@ export function inkPoint(id, set, ev, dir) {
 }
 
 export function mountNotebook({element, toolbar, document: doc, assets = [], onChange, onError = () => {}, pages: givenPages = null, single = false, pdf = null}) {
+  setTimeout(() => { try { toothMap(); } catch {} }, 400); // the pencil's paper, made before the first stroke needs it
   if (!styleAdded) { const s = el('style'); s.textContent = STYLE; document.head.append(s); styleAdded = true; }
   const byId = new Map(assets.map(a => [a.id, a]));
   const root = el('div', null, 'nb'); root.setAttribute('aria-label', 'Notebook pages');
@@ -1320,6 +1364,9 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (entry.page.strokes.length >= MAX_STROKES && !(tool === 'eraser' && set().mode === 'stroke')) { cancel(); onError(Error('This page is full. Add a page to keep writing.')); return; }
       if (tool === 'eraser' && set().mode === 'stroke') { active = {whole: true, removed: []}; wholeErase(x, y); return; }
       lock = ['pencil', 'technical', 'fountain', 'marker', 'highlighter'].includes(tool) ? rulerSnap(entry, x, y) : null;
+      // With the ruler out, a line started anywhere else runs straight in the ruler's direction, as if a straight edge
+      // lay along it there (Trace-style). Put the ruler away to write freely again.
+      if (!lock && ruler?.kind === 'ruler' && ruler.entry === entry && ['pencil', 'technical', 'fountain', 'marker', 'highlighter'].includes(tool)) { const a = ruler.angle * Math.PI / 180; lock = {ox: x, oy: y, ux: Math.cos(a), uy: Math.sin(a), nx: 0, ny: 0}; }
       const s = set(), kind = tool;
       const strokeTool = {eraser: 'erase', blender: 'blend'}[kind] || kind;
       active = {kind, stride: kind === 'pencil' ? 4 : 3, state: {}, from: 0, s: {tool: strokeTool, color: kind === 'eraser' || kind === 'blender' ? '#000000' : s.color, opacity: kind === 'blender' ? 1 : s.opacity, points: []}};
@@ -1863,7 +1910,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   async function placePicture(e, src, w, h, most) {
     const fit = Math.min(1, e.page.mm[0] * most / w, e.page.mm[1] * most / h); w *= fit; h *= fit;
     const img = {layer: e.layer, x: (e.page.mm[0] - w) / 2, y: (e.page.mm[1] - h) / 2, w, h, src};
-    try { img.img = await createImageBitmap(await (await fetch(src)).blob()); } catch {}
+    try { img.img = await decodePicture(src); } catch {}
     const r = e.view.wrap.getBoundingClientRect(), v = scroller.getBoundingClientRect(), k = e.page.mm[0] / r.width;
     const cx = ((Math.max(r.left, v.left) + Math.min(r.right, v.right)) / 2 - r.left) * k, cy = ((Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2 - r.top) * k;
     if (Number.isFinite(cx) && Number.isFinite(cy) && r.bottom > v.top && r.top < v.bottom) { img.x = Math.max(0, Math.min(e.page.mm[0] - w, cx - w / 2)); img.y = Math.max(0, Math.min(e.page.mm[1] - h, cy - h / 2)); }
