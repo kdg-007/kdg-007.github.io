@@ -631,6 +631,12 @@ const STYLE = `
 .nb-tool{font-size:17px;line-height:1;padding:0 6px!important}
 .nb-swatch{width:36px;padding:0!important;display:inline-grid;place-items:center}
 .nb-swatch i{display:block;width:18px;height:18px;border-radius:50%;background:var(--c);box-shadow:inset 0 0 0 1px #0003}
+.nb-all-colours i{border-radius:4px;box-shadow:inset 0 0 0 1px #0003,0 0 0 2px #fff,0 0 0 3px #84979f}
+.nb-palette{display:grid;grid-template-columns:repeat(5,44px);gap:6px}
+.nb-palette .nb-swatch{min-width:44px!important;min-height:44px!important}
+.nb-palette .nb-swatch i{width:26px;height:26px;margin:auto}
+.nb-other-colour{display:flex;align-items:center;gap:8px;margin-top:10px;font:14px -apple-system,system-ui,sans-serif}
+.nb-other-colour input{width:44px;height:36px;padding:2px;border:0;background:none}
 .nb-range{display:flex;align-items:center;gap:4px;font:600 11px -apple-system,system-ui,sans-serif;color:#5d7380;white-space:nowrap}
 .nb-range input{width:92px;accent-color:#0d7475}
 .nb-count{font:600 12px -apple-system,system-ui,sans-serif;color:#5d7380;padding:0 4px;white-space:nowrap}
@@ -673,8 +679,20 @@ function button(label, onClick, {text = label, cls = '', pressed} = {}) {
 }
 const SVG = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
-const PENS = ['#1b2a38', '#1f5fbf', '#c0392b', '#1e8449', '#8e44ad', '#6b4f2a'];
-const HIGHLIGHTS = ['#ffe14d', '#9be37a', '#ff9ad5', '#8fd3ff', '#ffb35c'];
+// The colour palette, row by row as it is shown under "All colours": greys, strong colours, soft tints, muted earth
+// tones and quiet blues and greens. The toolbar keeps a few of them at hand for each kind of tool.
+export const PALETTE = [
+  ['#202426', 'Charcoal'], ['#2f3537', 'Graphite'], ['#667177', 'Slate'], ['#b7bdc0', 'Silver'], ['#f7f8f6', 'Paper white'],
+  ['#0d7475', 'Teal'], ['#e5ac3e', 'Gold'], ['#b84e5c', 'Rose red'], ['#98651c', 'Ochre'], ['#81738e', 'Mauve'],
+  ['#e1e2d8', 'Stone'], ['#d4e9e7', 'Mint mist'], ['#f6e5bf', 'Cream'], ['#f3d9dd', 'Blush'], ['#e5dfec', 'Lilac mist'],
+  ['#7a7f87', 'Steel'], ['#e1dcd2', 'Linen'], ['#b39b83', 'Taupe'], ['#65776d', 'Moss'], ['#c4d3d0', 'Sea glass'],
+  ['#aebbaa', 'Sage'], ['#c4cbae', 'Celery'], ['#c4aa91', 'Sand'], ['#5e7892', 'Denim'], ['#b6ddea', 'Sky'],
+];
+const colourName = c => PALETTE.find(([v]) => v === c)?.[1] || c;
+const PENS = ['#202426', '#0d7475', '#b84e5c', '#5e7892', '#98651c', '#81738e'];
+const HIGHLIGHTS = ['#e5ac3e', '#b6ddea', '#b84e5c', '#aebbaa', '#81738e']; // strong enough to show through a see-through highlighter
+// Colours that were the starting colours before this palette: a tool still on one of them moves to the new start.
+const OLD_DEFAULTS = {ink: '#1b2a38', highlighter: '#ffe14d'};
 // Every tool, its icon and its starting settings. Sizes are millimetres on paper: [default, min, max, step].
 export const TOOLS = {
   pencil: {label: 'Pencil', icon: '✏', size: [.5, .1, 3, .05], opacity: .9, smoothing: .2, pressure: .8, curve: 1, taper: 0, tilt: .7, grain: .6},
@@ -696,6 +714,7 @@ function loadTools() {
     const d = defaults(id), s = saved.settings?.[id] || {};
     set[id] = {...d};
     for (const k of Object.keys(d)) if (k === 'color' ? isColor(s[k]) : k === 'mode' ? typeof s[k] === 'string' : Number.isFinite(s[k])) set[id][k] = s[k];
+    if (set[id].color === (id === 'highlighter' ? OLD_DEFAULTS.highlighter : OLD_DEFAULTS.ink)) set[id].color = d.color;
     if (Array.isArray(TOOLS[id].size)) set[id].size = num(set[id].size, TOOLS[id].size[1], TOOLS[id].size[2], d.size);
   }
   return {settings: set, tool: TOOLS[saved.tool] ? saved.tool : 'pencil'};
@@ -779,17 +798,30 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     for (const [k, b] of Object.entries(toolButtons)) b.setAttribute('aria-pressed', String(k === id));
     renderControls(); renderBar();
   }
+  function palettePanel(anchor) {
+    const set = settings[tool], p = openPanel(anchor, 'All colours'), grid = el('div', null, 'nb-palette');
+    for (const [c, name] of PALETTE) {
+      const b = button('Colour ' + name, () => { setColor(c); closePanels(); }, {text: '', cls: 'nb-swatch', pressed: set.color === c});
+      const dot = el('i'); dot.style.setProperty('--c', c); b.append(dot); b.title = name; grid.append(b);
+    }
+    const other = el('label', null, 'nb-other-colour'), pick = el('input');
+    pick.type = 'color'; pick.value = set.color; pick.setAttribute('aria-label', 'Other colour');
+    pick.addEventListener('change', () => { setColor(pick.value); closePanels(); });
+    other.append(pick, el('span', 'Other colour'));
+    p.append(grid, other);
+  }
   function renderControls() {
     const set = settings[tool], d = TOOLS[tool];
     colorGroup.replaceChildren(); colorGroup.hidden = !(INK.includes(tool) || tool === 'highlighter');
     if (!colorGroup.hidden) {
       for (const c of tool === 'highlighter' ? HIGHLIGHTS : PENS) {
-        const b = button('Colour ' + c, () => setColor(c), {text: '', cls: 'nb-swatch', pressed: set.color === c});
+        const b = button('Colour ' + colourName(c), () => setColor(c), {text: '', cls: 'nb-swatch', pressed: set.color === c});
         const dot = el('i'); dot.style.setProperty('--c', c); b.append(dot); colorGroup.append(b);
       }
-      const pick = el('input'); pick.type = 'color'; pick.value = set.color; pick.setAttribute('aria-label', 'Other colour'); pick.title = 'Other colour';
-      pick.style.cssText = 'width:36px;height:36px;padding:2px;border:0;background:none';
-      pick.addEventListener('change', () => setColor(pick.value)); colorGroup.append(pick);
+      // the colour in use, when it isn't one of the quick ones, followed by the whole palette
+      const quick = tool === 'highlighter' ? HIGHLIGHTS : PENS;
+      const allBtn = button('All colours', () => palettePanel(allBtn), {text: '', cls: 'nb-swatch nb-all-colours', pressed: !quick.includes(set.color)});
+      const cur = el('i'); cur.style.setProperty('--c', set.color); allBtn.append(cur); colorGroup.append(allBtn);
     }
     sizeRange.wrap.hidden = !d.size;
     if (d.size) Object.assign(sizeRange.input, {min: d.size[1], max: d.size[2], step: d.size[3], value: set.size});
@@ -1161,7 +1193,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     bar.replaceChildren();
     if (tool !== 'select' || (!sel && !clipCount())) { bar.hidden = true; return; }
     if (sel) {
-      for (const c of PENS.slice(0, 4)) { const b = button('Recolour ' + c, () => recolorSelection(c), {text: '', cls: 'nb-swatch'}); const d = el('i'); d.style.setProperty('--c', c); b.append(d); bar.append(b); }
+      for (const c of PENS.slice(0, 4)) { const b = button('Recolour ' + colourName(c), () => recolorSelection(c), {text: '', cls: 'nb-swatch'}); const d = el('i'); d.style.setProperty('--c', c); b.append(d); bar.append(b); }
       bar.append(button('Turn left 90°', () => turnSelection(-90), {text: '⟲ 90°'}), button('Turn right 90°', () => turnSelection(90), {text: '⟳ 90°'}));
       bar.append(button('Duplicate', () => { copySelection(); pasteClipboard(); }, {text: 'Duplicate'}), button('Copy', () => copySelection(), {text: 'Copy'}),
         button('Cut', () => { copySelection(); applyToSelection(() => null); }, {text: 'Cut'}), button('Delete selection', () => applyToSelection(() => null), {text: 'Delete'}));
@@ -1903,7 +1935,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
           const {w, a} = inkPoint(kind, kind === 'eraser' || kind === 'blender' ? set : set, {pointerType: 'pen', pressure: pr, tiltX: 18, tiltY: 10}, dir); s.points.push(x, y, w); if (s.stride === 4) s.points.push(a); px = [x, y]; }
         return s; };
       const ink = el('canvas'); ink.width = preview.width; ink.height = preview.height; const ic = ink.getContext('2d'); ic.setTransform(8, 0, 0, 8, 0, 0);
-      if (id === 'eraser' || id === 'blender') { const base = {...defaults('marker'), color: '#1f5fbf'}; for (let i = 0; i < 4; i++) { const s = {tool: 'marker', color: base.color, opacity: .9, points: [], stride: 3}; for (let x = 10; x <= 120; x += 2) s.points.push(x, 8 + i * 5.5, 3.4); drawStroke(ic, s); } }
+      if (id === 'eraser' || id === 'blender') { const base = {...defaults('marker'), color: '#5e7892'}; for (let i = 0; i < 4; i++) { const s = {tool: 'marker', color: base.color, opacity: .9, points: [], stride: 3}; for (let x = 10; x <= 120; x += 2) s.points.push(x, 8 + i * 5.5, 3.4); drawStroke(ic, s); } }
       drawStroke(ic, wave(id));
       c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(ink, 0, 0);
     }
@@ -1999,7 +2031,7 @@ export function fromSketch(old) {
     if (!pts.length) continue;
     const stride = tool === 'pencil' ? 4 : 3, points = [];
     for (const p of pts) { points.push(Math.round(p.x / k * 100) / 100, Math.round(p.y / k * 100) / 100, Math.max(.04, Math.round(p.width / k * 100) / 100)); if (stride === 4) points.push(1); }
-    strokes.push({tool, color: isColor(s.color) ? s.color : '#1b2a38', opacity: Number.isFinite(s.opacity) ? s.opacity : OLD_ALPHA[s.tool] ?? 1, points, ...(stride === 4 ? {stride, grain: .5} : {}), ...(s.layer ? {layer: s.layer} : {})});
+    strokes.push({tool, color: isColor(s.color) ? s.color : '#202426', opacity: Number.isFinite(s.opacity) ? s.opacity : OLD_ALPHA[s.tool] ?? 1, points, ...(stride === 4 ? {stride, grain: .5} : {}), ...(s.layer ? {layer: s.layer} : {})});
   }
   return {version: 1, kind: 'keepit-notebook-page', mm, style, date: todayISO(), layers, images, strokes, reference: old.reference?.itemId ? {...old.reference} : null};
 }

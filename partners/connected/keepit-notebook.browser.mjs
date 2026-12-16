@@ -62,6 +62,17 @@ try {
           assert.ok(box && box.width >= 36 && box.height >= 36, label + ' is a touch target');
         }
         assert.equal(await page.getByRole('button', {name: 'Pencil', exact: true}).getAttribute('aria-pressed'), 'true', 'the pencil is the first tool');
+        // The colour palette: pens start in charcoal, the highlighter in gold; "All colours" offers all 25.
+        assert.deepEqual(await page.evaluate(() => { const st = window.editor.state().settings; return [st.technical.color, st.highlighter.color]; }), ['#202426', '#e5ac3e']);
+        await page.getByRole('button', {name: 'Technical pen', exact: true}).click();
+        await page.getByRole('button', {name: 'All colours'}).click();
+        const swatches = page.getByRole('dialog', {name: 'All colours'}).locator('.nb-palette button');
+        assert.equal(await swatches.count(), 25);
+        await page.getByRole('dialog', {name: 'All colours'}).getByRole('button', {name: 'Colour Moss'}).click();
+        assert.equal(await page.evaluate(() => window.editor.state().settings.technical.color), '#65776d');
+        assert.equal(await page.getByRole('button', {name: 'All colours'}).getAttribute('aria-pressed'), 'true', 'a colour from the full palette shows on the All colours button');
+        await page.getByRole('button', {name: 'Colour Charcoal'}).click();
+        await page.getByRole('button', {name: 'Pencil', exact: true}).click();
         // Write with the technical pen, then highlight, then erase the highlight as a whole stroke, then undo
         await page.getByRole('button', {name: 'Technical pen', exact: true}).click();
         await stroke(page, 0, [.2, .3], [.7, .32]);
