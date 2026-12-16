@@ -11,7 +11,9 @@ const {chromium, webkit} = createRequire(resolve('package.json'))('playwright');
 const root = resolve('.');
 const modules = JSON.parse(readFileSync(resolve(root, 'ops/ui/LIVE_STABILITY_MODULES.json')));
 const notebookPath = modules.paths.notebook;
-const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0">'
+// The app's own limits on what a page may load (as in partners/connected/index.html): data: pictures may be shown
+// but not fetched, so a test that ignores this can't see a blank-picture bug.
+const html = '<!doctype html><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'; img-src \'self\' blob: data:"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="margin:0">'
   + '<div id="tools" class="note-toolbar"></div><div class="note-canvas" style="height:calc(100vh - 60px);overflow:auto;display:flex;flex-direction:column"><div class="note-editor" id="ed"></div></div></body>';
 const server = createServer((req, res) => {
   const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
@@ -230,6 +232,19 @@ try {
         }, last);
         assert.ok(onRuler.landedOnRuler && !onRuler.moved && onRuler.added === 1, 'the pencil on the ruler writes and never moves it: ' + JSON.stringify(onRuler));
         assert.ok(onRuler.spread < .05 && onRuler.edge > 7, 'it runs along the outside of the nearer edge: ' + JSON.stringify(onRuler));
+        // Anywhere else on the page, a line drawn while the ruler is out runs parallel to it.
+        const parallel = await page.evaluate(n => {
+          const ed = window.editor, wrap = document.querySelectorAll('.nb-page')[n], r = wrap.getBoundingClientRect(), k = r.width / 148;
+          const a = 30 * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a), nx = -uy, ny = ux;
+          const at = (t, off) => [r.left + (40 + ux * t + nx * off) * k, r.top + (110 + uy * t + ny * off) * k];
+          const fire = (type, [x, y]) => wrap.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, pointerId: 94, pointerType: 'pen', pressure: .5, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1}));
+          fire('pointerdown', at(0, 0)); for (let t = 1; t <= 40; t++) fire('pointermove', at(t, Math.sin(t / 3) * 2.5)); fire('pointerup', at(40, 1));
+          const s = ed.pages()[n].strokes.at(-1), d = [], along = [];
+          for (let i = 0; i < s.points.length; i += strideOf(s)) { d.push((s.points[i] - 40) * nx + (s.points[i + 1] - 110) * ny); along.push((s.points[i] - 40) * ux + (s.points[i + 1] - 110) * uy); }
+          function strideOf(s) { return s.stride || 3; }
+          return {spread: Math.max(...d) - Math.min(...d), length: Math.max(...along) - Math.min(...along)};
+        }, last);
+        assert.ok(parallel.spread < .02 && parallel.length > 30, 'a line away from the ruler runs parallel to it: ' + JSON.stringify(parallel));
         // Set square and protractor: along the long edge of the set square, and round the protractor's arc
         const guided = await page.evaluate(n => {
           const ed = window.editor, wrap = document.querySelectorAll('.nb-page')[n], r = wrap.getBoundingClientRect(), k = r.width / 148;
@@ -248,7 +263,7 @@ try {
         assert.ok(guided.square < .05, 'set square edge is straight: ' + JSON.stringify(guided));
         assert.ok(guided.protractor < .08 && guided.radius > 50, 'the protractor arc is round: ' + JSON.stringify(guided));
         if (shots && size === 'IPAD') await page.screenshot({path: `/tmp/sk/guides-${name}.png`});
-        for (let i = 0; i < 3; i++) await page.getByRole('button', {name: 'Undo', exact: true}).click(); // take the three guide lines off again
+        for (let i = 0; i < 4; i++) await page.getByRole('button', {name: 'Undo', exact: true}).click(); // take the four guide lines off again
         await page.getByRole('button', {name: 'Guides: ruler, set square, protractor'}).click();
         await page.getByRole('button', {name: 'Put the guide away'}).click();
         // Select (rectangle): pick the straight line and move it 10 mm to the right; undo puts it back
@@ -399,8 +414,8 @@ try {
         await page.getByRole('button', {name: 'Insert a picture'}).click();
         await (await chooser).setFiles({name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAIAAAA8r+mnAAAAFklEQVR4XmM8ISfHgA0wYRVlYCBDAgBmJgEMaF/H9wAAAABJRU5ErkJggg==', 'base64')});
         await page.waitForFunction(n => window.editor.pages().reduce((k, p) => k + p.images.length, 0) === n + 1, picsBefore, {timeout: 10000});
-        const inserted = await page.evaluate(() => { const im = window.editor.pages().flatMap(p => p.images).at(-1); return {ratio: Math.round(im.h / im.w * 100) / 100, selected: window.editor.state().selectedPictures}; });
-        assert.deepEqual(inserted, {ratio: .5, selected: 1}, 'the picture keeps its shape and is selected');
+        const inserted = await page.evaluate(() => { const im = window.editor.pages().flatMap(p => p.images).at(-1); return {ratio: Math.round(im.h / im.w * 100) / 100, selected: window.editor.state().selectedPictures, shown: !!im.img}; });
+        assert.deepEqual(inserted, {ratio: .5, selected: 1, shown: true}, 'the picture keeps its shape, shows and is selected');
         await page.evaluate(() => window.editor.closePanels());
         if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-pdf.png`});
         await page.getByRole('button', {name: 'Close the PDF', exact: true}).first().click();

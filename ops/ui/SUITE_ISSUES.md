@@ -433,3 +433,9 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 
 ## KI-082 · Journal colour palette (Dec 16, 2026)
 - A 25-colour palette (greys, strong colours, soft tints, earth tones, quiet blues and greens) under "All colours", with names for screen readers and an Other colour picker. Quick colours on the toolbar: six for pens, five stronger ones for the see-through highlighter. Pens start in charcoal, the highlighter in gold; tools still on the old starting colours move to the new ones, chosen colours are kept.
+
+## KI-083 · Journal and PDF fixes from iPad use (Dec 16, 2026)
+- Pictures (Insert picture, PDF captures, pictures in old sketches) came out blank in the app: they were loaded with fetch() of data: URLs, which the app's security policy (connect-src) blocks. Now decoded directly. The notebook test page carries the same policy so this can't hide again.
+- Ruler: with the ruler out, a line started anywhere runs straight in the ruler's direction (on or near an edge it still runs along the edge).
+- Pencil: graphite on a paper tooth (fine seamless height map, a little fibre); pressure decides how deep it reaches (light touch speckles the high points, firm fills the valleys, some paper always shows); a denser core and a speckled fringe so edges break up into the grain. The paper is prepared while the Journal opens.
+- KeepIt PDF viewer (ui03-reader, now ui03-reader-821bfb37024b.js): pinch and pan together keep the spot between the fingers under them; the sharp re-draw lands in the same place and snaps to Fit page / Fit width when close; pages are drawn off-screen and swapped in (no blank flash); double-tap zooms in on a spot and back; trackpad pinch and Ctrl+scroll zoom about the pointer; Safari's own page zoom is kept out. New test keepit-pdf-pinch.
