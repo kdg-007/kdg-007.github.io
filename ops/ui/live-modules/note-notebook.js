@@ -288,17 +288,32 @@ function smoothed(p, st, a = 0, b = p.length / st - 1, rScale = 1) {
   }
   return {X, Y, R, A};
 }
-// Pencil: pressure shades the line in a few even tones. Each spot of the stroke takes exactly one tone (the darkest
-// that reaches it), so there are no dark beads where tones meet and the grain stays even.
-const pencilBufs = [];
-function buf(i, w, h) {
-  const c = pencilBufs[i] || (pencilBufs[i] = document.createElement('canvas'));
-  if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); }
-  const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h);
-  return x;
+// Pencil: pressure decides how much of the paper's tooth takes graphite (a light touch catches the high points, a
+// firm one fills the valleys). Within one stroke the specks are solid, so where its tones meet, or where it crosses
+// itself, nothing doubles up; the stroke as a whole then gets its strength from how hard it was pressed, as one layer,
+// so going over an area again still builds the shading up, as graphite does.
+const PENCIL_TONES = 6, pencilBand = a => Math.min(PENCIL_TONES, Math.max(1, Math.round(a * PENCIL_TONES)));
+const strengths = new WeakMap();
+export function pencilStrength(s) {
+  const c = strengths.get(s); if (c && c.len === s.points.length) return c.v;
+  const st = strideOf(s), p = s.points; let sum = 0, n = 0;
+  for (let i = 3; i < p.length; i += st) { sum += st === 4 ? p[i] : 1; n++; }
+  const v = Math.min(1, s.opacity) * (.38 + .58 * (n ? sum / n : 1));
+  strengths.set(s, {len: p.length, v}); return v;
 }
-// live: while the stroke is being written only its core is drawn (half the work); the grainy fringe joins on lift.
-function drawPencil(ctx, s, st, live = false) {
+function pencilFill(ctx, path, color, grain, tone) {
+  const pat = ctx.createPattern(pencilTile(color, grain, tone), 'repeat');
+  pat.setTransform?.(new DOMMatrix().scale(TOOTH_MM / TOOTH_PX)); // the paper's tooth, fixed to the page
+  ctx.fillStyle = pat; ctx.fill(path);
+}
+// the stroke's specks, solid: a denser core and a fringe a little wider where only the high points take graphite
+function pencilSpecks(ctx, s, st, shapes) {
+  for (const [key, shape] of shapes) { const t = +key.slice(1) / PENCIL_TONES; pencilFill(ctx, shape, s.color, s.grain ?? .6, key[0] === 'c' ? t : Math.max(.06, t * .45)); }
+}
+// Drawn once per stroke through one small canvas (at most about 2.5 million pixels; a bigger stroke is drawn a little
+// softer and scaled up), then laid on the page at the stroke's strength.
+let pencilBuf = null;
+function drawPencil(ctx, s, st) {
   const p = s.points, m = ctx.getTransform();
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (let i = 0; i < p.length; i += st) { const r = p[i + 2] * .65 + .3; x0 = Math.min(x0, p[i] - r); y0 = Math.min(y0, p[i + 1] - r); x1 = Math.max(x1, p[i] + r); y1 = Math.max(y1, p[i + 1] + r); }
@@ -306,38 +321,36 @@ function drawPencil(ctx, s, st, live = false) {
   const dx = Math.max(0, Math.floor(Math.min(...corners.map(c => c[0])))), dy = Math.max(0, Math.floor(Math.min(...corners.map(c => c[1]))));
   const w = Math.min(ctx.canvas.width, Math.ceil(Math.max(...corners.map(c => c[0])))) - dx, h = Math.min(ctx.canvas.height, Math.ceil(Math.max(...corners.map(c => c[1])))) - dy;
   if (w <= 0 || h <= 0) return;
-  const tones = 6, band = a => Math.min(tones, Math.max(1, Math.round(a * tones)));
-  // Each tone has a denser core and a fringe a little wider than the line, where only the paper's high points take
-  // graphite, so edges break up into the grain the way a real pencil line does. Darkest first; each spot keeps one.
-  const shapes = toneShapes(s, st, band, live), parts = [];
-  for (const [key, shape] of shapes) { const t = +key.slice(1) / tones; parts.push({shape, tone: key[0] === 'c' ? t : Math.max(.08, t * .55)}); }
-  parts.sort((a, b) => b.tone - a.tone);
-  const local = new DOMMatrix([1, 0, 0, 1, -dx, -dy]).multiply(m);
-  const out = buf(0, w, h), done = buf(1, w, h), one = buf(2, w, h);
-  for (const {shape, tone} of parts) {
-    const pat = one.createPattern(pencilTile(s.color, s.grain ?? .6, tone), 'repeat');
-    pat.setTransform?.(new DOMMatrix().scale(TOOTH_MM / TOOTH_PX)); // the paper's tooth, fixed to the page
-    one.setTransform(1, 0, 0, 1, 0, 0); one.globalCompositeOperation = 'source-over'; one.clearRect(0, 0, w, h);
-    one.setTransform(local); one.fillStyle = pat; one.fill(shape);
-    one.setTransform(1, 0, 0, 1, 0, 0); one.globalCompositeOperation = 'destination-out'; one.drawImage(done.canvas, 0, 0, w, h, 0, 0, w, h);
-    out.globalAlpha = Math.min(1, s.opacity); out.drawImage(one.canvas, 0, 0, w, h, 0, 0, w, h);
-    done.setTransform(local); done.fill(shape);
+  const k = Math.min(1, Math.sqrt(2.5e6 / (w * h))), bw = Math.max(1, Math.ceil(w * k)), bh = Math.max(1, Math.ceil(h * k));
+  const b = pencilBuf || (pencilBuf = document.createElement('canvas'));
+  if (b.width < bw || b.height < bh) { b.width = Math.max(b.width, bw); b.height = Math.max(b.height, bh); }
+  const x = b.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, bw, bh);
+  x.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0]).multiply(new DOMMatrix([1, 0, 0, 1, -dx, -dy])).multiply(m));
+  pencilSpecks(x, s, st, toneShapes(s, st, pencilBand));
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = pencilStrength(s); ctx.drawImage(b, 0, 0, bw, bh, dx, dy, bw / k, bh / k); ctx.restore();
+  if (b.width * b.height > 1.5e6) b.width = b.height = 0; // let a big one go (little canvas memory on iPad)
+}
+// While writing: only the newest part of the line is added to the preview, solid; the preview canvas carries the
+// stroke's strength (see live()).
+export function drawPencilPiece(ctx, s, from) {
+  const st = strideOf(s), p = s.points, n = p.length / st, map = new Map(), tones = new Set();
+  if (n === 1) { const t = pencilBand(st === 4 ? p[3] : 1); map.set('c' + t, strokeOutline(p, st, null, null, 0, 0, .85)); map.set('h' + t, strokeOutline(p, st, null, null, 0, 0, 1.12)); }
+  else {
+    for (let i = from; i <= n - 1; i++) tones.add(pencilBand(st === 4 ? p[i * st + 3] : 1));
+    for (const t of tones) for (const [kind, scale] of [['c', .85], ['h', 1.12]]) map.set(kind + t, strokeOutline(p, st, null, a => pencilBand(a) === t, from, n - 1, scale));
   }
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.drawImage(out.canvas, 0, 0, w, h, dx, dy, w, h); ctx.restore();
-  // Big buffers (an export of a long stroke) are let go at once: iPad Safari has little canvas memory to spare.
-  if (w * h > 4e6) for (const c of pencilBufs) c.width = c.height = 0;
+  pencilSpecks(ctx, s, st, map);
 }
 // The pencil's shape per tone, kept with the stroke and extended as it is written (like outlineOf).
 const toneCache = new WeakMap();
-function toneShapes(s, st, band, live = false) {
+function toneShapes(s, st, band) {
   const p = s.points, n = p.length / st, alpha = i => st === 4 ? p[i * st + 3] : 1;
   let c = toneCache.get(s);
-  if (c && c.live !== live) c = null; // the preview's shapes are not the finished stroke's
-  if (!c || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {settled: 0, sum: 0, bands: new Map(), live};
+  if (!c || c.settled > Math.max(0, n - 1) || checksum(p, c.settled * st) !== c.sum) c = {settled: 0, sum: 0, bands: new Map()};
   const add = (map, from, to) => {
-    if (n === 1) { map.set('c' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, live ? 1 : .85)); if (!live) map.set('h' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, 1.12)); return; }
+    if (n === 1) { map.set('c' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, .85)); map.set('h' + band(alpha(0)), strokeOutline(p, st, null, null, 0, 0, 1.12)); return; }
     const tones = new Set(); for (let i = from; i <= to; i++) tones.add(band(alpha(i)));
-    for (const t of tones) for (const [kind, scale] of live ? [['c', 1]] : [['c', .85], ['h', 1.12]]) {
+    for (const t of tones) for (const [kind, scale] of [['c', .85], ['h', 1.12]]) {
       const part = strokeOutline(p, st, null, a => band(a) === t, from, to, scale), key = kind + t;
       if (!map.has(key)) map.set(key, new Path2D()); map.get(key).addPath(part);
     }
@@ -396,8 +409,11 @@ function toothMap() {
   };
   layer(32, 32, .22); layer(64, 64, .3); layer(128, 128, .3); layer(24, 96, .18); // fine tooth (0.03–0.12 mm), last: fibres
   // even out the heights (rank order) so "cover a fraction c of the paper" means exactly that
-  const order = Array.from(h.keys()).sort((p, q) => h[p] - h[q]), even = new Float32Array(N * N);
-  order.forEach((k, rank) => { even[k] = rank / (N * N - 1); });
+  let lo = Infinity, hi = -Infinity; for (const v of h) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const bins = new Uint32Array(4096), bin = v => Math.min(4095, Math.floor((v - lo) / (hi - lo || 1) * 4096));
+  for (const v of h) bins[bin(v)]++;
+  const cdf = new Float32Array(4096); let run = 0; for (let k = 0; k < 4096; k++) { run += bins[k]; cdf[k] = run / h.length; }
+  const even = new Float32Array(N * N); for (let k = 0; k < h.length; k++) even[k] = cdf[bin(h[k])];
   return (tooth = even);
 }
 const pencilTiles = new Map();
@@ -405,16 +421,17 @@ function pencilTile(color, grain, tone) {
   const level = Math.max(1, Math.min(24, Math.round(tone * 24))), key = color + ':' + Math.round(grain * 10) + ':' + level;
   if (pencilTiles.has(key)) return pencilTiles.get(key);
   const t = level / 24, H = toothMap(), N = TOOTH_PX;
-  const cover = .3 + .6 * t, edge = .1 + .22 * (1 - grain), dark = .38 + .55 * t, th = 1 - cover; // even pressed hard, a little paper shows
+  // how much of the tooth takes graphite (some paper always shows), and how soft each speck's edge is
+  const cover = .22 + .7 * t, edge = .04 + .1 * (1 - grain), th = 1 - cover;
   const tile = document.createElement('canvas'); tile.width = tile.height = N;
   const tctx = tile.getContext('2d'), img = tctx.createImageData(N, N);
   const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
   for (let k = 0; k < N * N; k++) {
     const d = Math.max(0, Math.min(1, (H[k] - th + edge) / (2 * edge))), dep = d * d * (3 - 2 * d);
-    img.data[k * 4] = r; img.data[k * 4 + 1] = g; img.data[k * 4 + 2] = b; img.data[k * 4 + 3] = Math.round(255 * dep * dark);
+    img.data[k * 4] = r; img.data[k * 4 + 1] = g; img.data[k * 4 + 2] = b; img.data[k * 4 + 3] = Math.round(255 * dep);
   }
   tctx.putImageData(img, 0, 0);
-  if (pencilTiles.size > 60) { for (const t of pencilTiles.values()) t.width = t.height = 0; pencilTiles.clear(); }
+  if (pencilTiles.size > 60) { for (const c of pencilTiles.values()) c.width = c.height = 0; pencilTiles.clear(); }
   pencilTiles.set(key, tile);
   return tile;
 }
@@ -475,7 +492,7 @@ export function drawStroke(ctx, s, from = 0, state = {}) {
       ctx.beginPath(); ctx.moveTo(p[0], p[1]); for (let i = st; i < p.length; i += st) ctx.lineTo(p[i], p[i + 1]); ctx.stroke(); break;
     }
     case 'pencil': {
-      drawPencil(ctx, s, st, state.live);
+      drawPencil(ctx, s, st);
       break;
     }
     case 'erase':
@@ -1324,13 +1341,16 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       frame = 0; if (!active) return;
       const k = active.kind;
       if (k === 'eraser' || k === 'blender') drawStroke(inkContext(entry), active.s, active.from, active.state);
-      else if (SWEPT.has(active.s.tool)) {
+      else if (SWEPT.has(active.s.tool) || active.s.tool === 'pencil') {
         // Only the newest part is drawn each frame, solid; the preview canvas carries the stroke's strength and blend,
         // so it looks as it will when saved and stays quick however long the stroke gets.
         const c = overlayFor(entry), sw = active.s, st = strideOf(sw), n = sw.points.length / st;
         if (c.canvas.fresh) { c.canvas.fresh = false; if (active.preview) active.preview.upTo = 0; }
-        if (!active.preview) { active.preview = {upTo: 0}; c.canvas.style.opacity = String(sw.opacity); if (sw.tool === 'marker' || sw.tool === 'highlighter') c.canvas.style.mixBlendMode = 'multiply'; }
-        c.fillStyle = sw.color; c.fill(strokeOutline(sw.points, st, nibFor(sw.tool), null, Math.max(0, active.preview.upTo - 3), n - 1));
+        if (sw.tool === 'pencil') c.canvas.style.opacity = String(pencilStrength(sw)); // follows the pressure so far
+        if (!active.preview) { active.preview = {upTo: 0}; if (sw.tool !== 'pencil') c.canvas.style.opacity = String(sw.opacity); if (sw.tool === 'marker' || sw.tool === 'highlighter') c.canvas.style.mixBlendMode = 'multiply'; }
+        // the pencil adds only what is new (its soft specks would darken if drawn over again)
+        if (sw.tool === 'pencil') drawPencilPiece(c, sw, active.preview.upTo);
+        else { c.fillStyle = sw.color; c.fill(strokeOutline(sw.points, st, nibFor(sw.tool), null, Math.max(0, active.preview.upTo - 3), n - 1)); }
         active.preview.upTo = n - 1;
       }
       else { const c = overlayFor(entry); c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); drawStroke(c, active.s, 0, {live: true}); }
@@ -1394,7 +1414,9 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
         if (d.mode === 'move') { d.m = new DOMMatrix().translate(x - d.x0, y - d.y0); d.scale = 1; }
         else if (d.mode === 'scale') { const f = Math.max(.1, Math.hypot(x - d.ox, y - d.oy) / d.d0); d.m = new DOMMatrix().translate(d.ox, d.oy).scale(f).translate(-d.ox, -d.oy); d.scale = f; }
         else { let a = (Math.atan2(y - d.cy, x - d.cx) - d.a0) * 180 / Math.PI; const snap = Math.round(a / 15) * 15; if (Math.abs(a - snap) < 3) a = snap; d.m = new DOMMatrix().translate(d.cx, d.cy).rotate(a).translate(-d.cx, -d.cy); d.scale = 1; }
-        drawSelDrag(); return;
+        // at most once a frame: pencil strokes are redrawn whole while being moved
+        if (!selDrag.frame) selDrag.frame = requestAnimationFrame(() => { if (selDrag) { selDrag.frame = 0; drawSelDrag(); } });
+        return;
       }
       if (lasso) {
         for (const e of events) lasso.push(toMm(e));
