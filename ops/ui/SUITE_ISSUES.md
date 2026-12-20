@@ -444,3 +444,12 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 ## KI-084 · Journal pencil froze the app on iPad (Dec 18, 2026)
 - Cause: the pencil drew each stroke through three off-screen canvases the size of the stroke on screen, with up to twelve full passes, and the preview redrew the whole stroke every frame: 43–95 ms a frame on desktop when zoomed in, and large canvas memory, enough to freeze Safari on iPad.
 - Now: within a stroke the graphite specks are solid (pressure sets how much of the paper tooth they cover), so nothing doubles up where tones meet; the stroke gets its strength from how hard it was pressed, as one layer, so shading still builds up over earlier strokes. While writing only the new part is added (about 1 ms a frame; the preview canvas carries the strength); a finished stroke is drawn once through one canvas of at most about 2.5 million pixels, released when large. Moving a selection redraws at most once a frame. The paper tooth is prepared without a full sort.
+
+## KI-085 · Watercolour painting in the Journal (Dec 20, 2026)
+- Request: a watercolour brush and a way to mix and blend colours like real paint.
+- Now: a Watercolour brush paints on a paint layer (one is made at the bottom of the page, under the writing, the first time; more can be added from Layers). Paint is kept as pixels at about 200 dpi and saved inside the page as a PNG; ink stays as strokes and never goes on a paint layer (pens, pictures and pasting move to the nearest ink layer).
+- Mixing follows pigment, not light: Kubelka–Munk mixing adapted from spectral.js (MIT, © 2023 Ronald van Wijnen), averaged to 12 bands (within 13/255 of the full model). Blue into wet yellow makes green.
+- Wet and dry: paper stays wet about four seconds. Paint dropped into a wet wash mixes in, blooms and spreads; on dry paint it glazes on top with a crisp edge. Within one stroke the wash stays even; pigment settles in the paper grain (Granulation in Tune) and gathers at the rim as it settles.
+- On a paint layer the Eraser lifts paint and the Blender re-wets and softens it so colours run together. Undo takes off one stroke at a time (only the changed 64-pixel tiles are kept). Paint layers cannot be merged or copied into ink layers; duplicating one copies its paint.
+- Speed: under 1 ms per 25 px of brush travel at a 10 mm brush on desktop Chromium.
+- Test: partners/connected/keepit-watercolour.browser.mjs (synthetic strokes only).
