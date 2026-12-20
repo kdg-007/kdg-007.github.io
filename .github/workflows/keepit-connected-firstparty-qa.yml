@@ -227,6 +227,8 @@ jobs:
         run: TZ=Asia/Manila node --test partners/liveit/tests/calendar-ics.test.mjs
       - name: LiveIt shows and edits connected Outlook and Google calendars, imports and exports calendar files
         run: node partners/design/liveit-calendars.browser.mjs
+      - name: LiveIt days off at a glance (holidays, weekends, own working days)
+        run: node partners/design/liveit-days-off.browser.mjs
       - name: Verify transfer host safety and content-addressed owner imports
         run: node ops/ui/transfer-host-policy.test.mjs
       - name: Verify interrupted note saving, connection renewal and nonoverlapping headers

@@ -459,3 +459,11 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 - Now: while a Journal is open its window becomes a dark studio. The chrome is dark so the paper and colours stand out, with a teal accent. Tools sit in rounded groups, and the active tool is a filled teal tile. All emoji and text glyphs are replaced with one set of line icons drawn for KeepIt (24 px grid, 1.75 px stroke). Sliders are slim; colour swatches show a ring when chosen. Panels (Tune, Layers, Pages, Paper, colours, PDF list) and the selection bar are frosted dark cards. The PDF pane header is one row.
 - Phones: the toolbar is one row that scrolls sideways, giving the page most of the screen. On iPad in landscape, every tool stays visible without scrolling.
 - Accessible names and tooltips are unchanged, so every button still announces its action.
+
+## KI-087 · LiveIt calendar: non-working days at a glance (Dec 20, 2026)
+- Request: non-working days should be clear at a glance, with colour coding, in colours that match the app (muted, not saturated).
+- Now: each day says what kind of day it is. Days off (weekends by default) get a quiet tint from the app's own ground colour. Regular holidays get a soft blush with a filled dot; special non-working days get a soft sand tint with a ring; the special working day is named but stays a working day. Holiday names show in the day. Today has a filled circle. A legend sits under the grid. The tints mix with each appearance's own surface colour, so they suit every scheme, light or dark. The sidebar month shows the same tints.
+- Order inside a day: the date and the kind of day first, then all-day and multi-day items, then timed items in time order with their start time, then tasks due, then "+N more". The day view opens with the kind of day; the counters moved below the schedule. The week view names its weekdays.
+- Days off… sets the working days (any of Mon–Sun) and whether Philippine holidays show. Both are saved in this browser.
+- Holiday data: 2026 (Proclamation No. 1006) and 2027 (Proclamation No. 1427). Eid'l Fitr and Eid'l Adha are added only once proclaimed.
+- Test: partners/design/liveit-days-off.browser.mjs (synthetic events only).

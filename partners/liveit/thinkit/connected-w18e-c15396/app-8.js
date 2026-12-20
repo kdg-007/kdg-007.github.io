@@ -82,6 +82,43 @@
     Object.freeze({id:'thinkit',name:'ThinkIt',description:'Diagrams and ideas',url:'/partners/connected/?connected-app=thinkit'}),
     Object.freeze({id:'travelit',name:'TravelIt',description:'Trips and itineraries',url:'/partners/connected/?connected-app=travelit'})
   ]);
+
+  // ---- Days off: which days are not working days, so they show at a glance in the calendar.
+  // Philippine national holidays from the official proclamations (Proclamation No. 1006 for 2026, No. 1427 for 2027).
+  // Eid'l Fitr and Eid'l Adha are proclaimed separately each year; they are added only once proclaimed, never guessed.
+  // r = regular holiday, s = special (non-working) day, w = special working day (a normal workday).
+  const PH_DAYS={
+    '2026-01-01':['r',"New Year's Day"],'2026-02-17':['s','Chinese New Year'],'2026-02-25':['w','EDSA Anniversary'],'2026-04-02':['r','Maundy Thursday'],'2026-04-03':['r','Good Friday'],'2026-04-04':['s','Black Saturday'],'2026-04-09':['r','Araw ng Kagitingan'],'2026-05-01':['r','Labor Day'],'2026-06-12':['r','Independence Day'],'2026-08-21':['s','Ninoy Aquino Day'],'2026-08-31':['r','National Heroes Day'],'2026-11-01':['s',"All Saints' Day"],'2026-11-02':['s',"All Souls' Day"],'2026-11-30':['r','Bonifacio Day'],'2026-12-08':['s','Immaculate Conception'],'2026-12-24':['s','Christmas Eve'],'2026-12-25':['r','Christmas Day'],'2026-12-30':['r','Rizal Day'],'2026-12-31':['s','Last Day of the Year'],
+    '2027-01-01':['r',"New Year's Day"],'2027-02-06':['s','Chinese New Year'],'2027-02-25':['w','EDSA Anniversary'],'2027-03-25':['r','Maundy Thursday'],'2027-03-26':['r','Good Friday'],'2027-03-27':['s','Black Saturday'],'2027-04-09':['r','Araw ng Kagitingan'],'2027-05-01':['r','Labor Day'],'2027-06-12':['r','Independence Day'],'2027-08-21':['s','Ninoy Aquino Day'],'2027-08-30':['r','National Heroes Day'],'2027-11-01':['s',"All Saints' Day"],'2027-11-02':['s',"All Souls' Day"],'2027-11-30':['r','Bonifacio Day'],'2027-12-08':['s','Immaculate Conception'],'2027-12-24':['s','Christmas Eve'],'2027-12-25':['r','Christmas Day'],'2027-12-30':['r','Rizal Day'],'2027-12-31':['s','Last Day of the Year']
+  };
+  const DAYS_KEY='liveit.calendar.days.v1', WEEKDAY_NAMES=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  // Settings for this browser: which weekdays are working days (0 = Monday) and whether national holidays show.
+  function daysSettings(){try{const v=JSON.parse(localStorage.getItem(DAYS_KEY)||'null');if(v&&Array.isArray(v.work)&&v.work.every(n=>Number.isInteger(n)&&n>=0&&n<7))return {work:[...new Set(v.work)].sort(),holidays:v.holidays==='none'?'none':'ph'};}catch{}return {work:[0,1,2,3,4],holidays:'ph'};}
+  function saveDaysSettings(v){try{localStorage.setItem(DAYS_KEY,JSON.stringify(v));}catch{}}
+  const weekdayIndex=iso=>(new Date(iso+'T12:00:00Z').getUTCDay()+6)%7;
+  // What kind of day this is: a holiday wins over the weekly pattern; a special working day stays a working day.
+  function dayType(iso){
+    const set=daysSettings(), h=set.holidays==='ph'?PH_DAYS[iso]:null, off=!set.work.includes(weekdayIndex(iso));
+    if(h&&h[0]==='r')return {kind:'regular',name:h[1],label:'Regular holiday',off:true};
+    if(h&&h[0]==='s')return {kind:'special',name:h[1],label:'Special non-working day',off:true};
+    if(h&&h[0]==='w')return {kind:'working',name:h[1],label:'Special working day',off:off};
+    return off?{kind:'weekend',name:'',label:'Day off',off:true}:{kind:'work',name:'',label:'',off:false};
+  }
+  const dayMarker=t=>t.kind==='regular'?'<span class="day-marker filled" aria-hidden="true"></span>':t.kind==='special'?'<span class="day-marker ring" aria-hidden="true"></span>':'';
+  function daysOffPanel(){
+    const set=daysSettings();
+    return `<section class="days-off-panel" aria-label="Working days and holidays">
+      <div class="days-off-row"><span class="days-off-label">Working days</span><div class="days-off-days">${WEEKDAY_NAMES.map((d,i)=>`<button type="button" class="day-toggle" data-action="days-work" data-day="${i}" aria-pressed="${set.work.includes(i)}">${d}</button>`).join('')}</div></div>
+      <div class="days-off-row"><span class="days-off-label">Holidays</span><div class="days-off-days"><button type="button" class="day-toggle wide" data-action="days-holidays" data-value="ph" aria-pressed="${set.holidays==='ph'}">Philippines</button><button type="button" class="day-toggle wide" data-action="days-holidays" data-value="none" aria-pressed="${set.holidays==='none'}">None</button></div></div>
+      <p class="muted small">Saved in this browser. Holidays follow the official proclamations; Eid'l Fitr and Eid'l Adha appear once proclaimed.</p></section>`;
+  }
+  function dayLegend(){
+    const set=daysSettings();
+    return `<div class="day-legend" aria-label="Legend">${set.holidays==='ph'?'<span><span class="day-marker filled" aria-hidden="true"></span>Regular holiday</span><span><span class="day-marker ring" aria-hidden="true"></span>Special non-working day</span>':''}<span><span class="legend-swatch off" aria-hidden="true"></span>Day off</span><span><span class="legend-swatch today" aria-hidden="true"></span>Today</span></div>`;
+  }
+  // Items for a day in the order they matter: all-day and multi-day first, then by start time.
+  const dayOrder=(a,b)=>((a.allDay||a.endDate&&a.endDate!==a.date||!a.time)?0:1)-((b.allDay||b.endDate&&b.endDate!==b.date||!b.time)?0:1)||(a.time||'').localeCompare(b.time||'');
+  const shortTime=t=>{if(!t)return '';const [h,m]=t.split(':').map(Number);return (h%12||12)+(m?':'+String(m).padStart(2,'0'):'')+(h<12?'a':'p');};
   const ui = {quickActionsCustomize:false,mobileSearchOpen:false, scope:'work', view:'today', selected:todayDate, calendarMode:'month', query:'', category:'', range:7, journalYear:'all', journalMonth:'all', journalQuery:'', taskKind:'all',taskStream:'all', mobileMore:false, capture:null, detail:null, pendingScope:null, editing:null, recovered:false, captureDetailsOpen:false, ...visualPrefs,...layoutPrefs,appsOpen:false,mobileRightOpen:false};
   function applyAppearance(){
     document.documentElement.dataset.theme=ui.theme;
@@ -218,8 +255,8 @@
     const days = monthGrid(ui.selected);
     const month = new Intl.DateTimeFormat('en',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(ui.selected.slice(0,7)+'-01T12:00:00Z'));
     return `<div class="mini-toolbar"><span class="mini-month">${esc(month)}</span><div><button class="tiny-button" data-action="month" data-offset="-1" aria-label="Previous month">‹</button> <button class="tiny-button" data-action="month" data-offset="1" aria-label="Next month">›</button></div></div>
-    <div class="mini-grid">${['M','T','W','T','F','S','S'].map((s,i)=>`<span class="mini-weekday" aria-label="Weekday ${i+1}">${s}</span>`).join('')}
-    ${days.map(d=>`<button type="button" class="mini-day ${d===ui.selected?'today':''} ${dayCount(d)?'has-records':''} ${d.slice(0,7)===ui.selected.slice(0,7)?'':'other-month'}" data-action="pick-day" data-date="${d}" aria-label="Show ${esc(C.dateLabel(d))}">${Number(d.slice(8))}</button>`).join('')}</div>`;
+    <div class="mini-grid">${['M','T','W','T','F','S','S'].map((s,i)=>`<span class="mini-weekday ${daysSettings().work.includes(i)?'':'off'}" aria-label="Weekday ${i+1}">${s}</span>`).join('')}
+    ${days.map(d=>`<button type="button" class="mini-day day-${dayType(d).kind} ${d===ui.selected?'today':''} ${dayCount(d)?'has-records':''} ${d.slice(0,7)===ui.selected.slice(0,7)?'':'other-month'}" data-action="pick-day" data-date="${d}" aria-label="Show ${esc(C.dateLabel(d))}${dayType(d).name?', '+esc(dayType(d).name):''}">${Number(d.slice(8))}</button>`).join('')}</div>`;
   }
   function sidebar() {
     const unfinished=taskList().filter(x=>!x.complete).sort((a,b)=>(a.dueDate||a.date).localeCompare(b.dueDate||b.date)).slice(0,5);
@@ -337,27 +374,36 @@
     const dues=taskList().filter(x=>x.dueDate===ui.selected);
     const upcoming=[...planned,...dues].sort((a,b)=>(a.time||'').localeCompare(b.time||''));
     const captured=[...actual].sort((a,b)=>(a.time||'').localeCompare(b.time||''));
-    return `<div id="foregroundReminderSlot" aria-live="polite">${foregroundReminderPanel()}</div>${summary()}${dayBriefPanel()}
+    const t=dayType(ui.selected);
+    upcoming.sort(dayOrder);
+    return `${t.kind!=='work'?`<div class="day-banner day-${t.kind}" role="note">${dayMarker(t)}<span>${t.name?`<strong>${esc(t.name)}</strong> · ${esc(t.label)}${t.kind==='working'?' · a normal working day':' · not a working day'}`:'<strong>Day off</strong> · not one of your working days'}</span></div>`:''}<div id="foregroundReminderSlot" aria-live="polite">${foregroundReminderPanel()}</div>
       <section aria-label="Scheduled and due"><div class="timeline-head"><h2 class="section-heading">Scheduled &amp; due</h2>
       <span class="timeline-sub">Plans are not a record of attendance</span></div>
       ${upcoming.length ? upcoming.map(x=>feedCard(x,x.type==='event'?'Planned appointment':'')).join('') : '<p class="muted small">Nothing scheduled or due on this date.</p>'}</section>
       <section aria-label="Captured and recorded"><div class="timeline-head"><h2 class="section-heading">Captured &amp; recorded</h2><button class="text-link" data-action="capture" data-type="journal" data-occurred-on="${esc(ui.selected)}">Record a moment for this day</button></div>
-      ${captured.length ? captured.map(x=>feedCard(x,x.type==='journal'?'Recorded occurrence':'')).join('') : '<p class="muted small">No moments recorded on this date. Capture a thought without filing it.</p>'}</section>`;
+      ${captured.length ? captured.map(x=>feedCard(x,x.type==='journal'?'Recorded occurrence':'')).join('') : '<p class="muted small">No moments recorded on this date. Capture a thought without filing it.</p>'}</section>
+      ${summary()}${dayBriefPanel()}`;
   }
   function calendarCell(iso) {
-    const count=dayCount(iso);
-    const list=eventsOn(iso).slice(0,2);
-    return `<button type="button" data-action="calendar-day" data-date="${iso}" class="calendar-cell ${iso===ui.selected?'selected':''} ${iso.slice(0,7)!==ui.selected.slice(0,7)?'other':''}" aria-label="${esc(C.dateLabel(iso))}, ${count} entries">
-      <span class="calendar-daynum">${ui.calendarMode==='week'?new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'}).format(new Date(iso+'T12:00:00Z'))+' ':''}${Number(iso.slice(8))}</span>${list.map(x=>x.source==='external'?`<span class="calendar-mark external" style="--mark:${esc(x.color)}">● ${esc(x.body.slice(0,23))}</span>`:`<span class="calendar-mark">▣ ${esc(x.body.slice(0,23))}</span>`).join('')}${count>list.length?`<span class="calendar-mark">+ ${count-list.length} more</span>`:''}</button>`;
+    const t=dayType(iso), all=eventsOn(iso).sort(dayOrder), dues=taskList().filter(x=>x.dueDate===iso&&!x.complete).length, count=dayCount(iso);
+    const room=ui.calendarMode==='week'?4:2, list=all.slice(0,room), more=all.length-list.length+activityOn(iso).length;
+    const week=ui.calendarMode==='week', isToday=iso===todayDate;
+    const label=`${C.dateLabel(iso)}${t.name?', '+t.name+' ('+t.label+')':t.kind==='weekend'?', day off':''}${isToday?', today':''}, ${count} ${count===1?'entry':'entries'}`;
+    return `<button type="button" data-action="calendar-day" data-date="${iso}" class="calendar-cell day-${t.kind} ${iso===ui.selected?'selected':''} ${iso.slice(0,7)!==ui.selected.slice(0,7)&&!week?'other':''}" aria-label="${esc(label)}">
+      <span class="calendar-head">${week?`<span class="calendar-wdname">${WEEKDAY_NAMES[weekdayIndex(iso)]}</span>`:''}<span class="calendar-daynum ${isToday?'is-today':''}">${Number(iso.slice(8))}</span>${dayMarker(t)}</span>
+      ${t.name?`<span class="calendar-dayname">${esc(t.name)}</span>`:''}
+      ${list.map(x=>{const multi=x.allDay||x.endDate&&x.endDate!==x.date;return `<span class="calendar-mark ${multi?'span':''} ${x.source==='external'?'external':''}" ${x.source==='external'?`style="--mark:${esc(x.color)}"`:''}>${!multi&&x.time?`<b>${esc(shortTime(x.time))}</b> `:''}${esc(x.body.slice(0,week?40:23))}</span>`;}).join('')}
+      ${dues?`<span class="calendar-mark due">✓ ${dues} due</span>`:''}${more>0?`<span class="calendar-mark more">+${more} more</span>`:''}</button>`;
   }
   function calendar() {
     const mode=ui.calendarMode;
     const dates=mode==='week'?Array.from({length:7},(_,i)=>C.dayAdd(weekStart(ui.selected),i)) : monthGrid(ui.selected);
     const tabs=['day','week','month'].map(s=>`<button data-action="calendar-mode" data-mode="${s}" class="${mode===s?'active':''}" aria-pressed="${mode===s}">${s[0].toUpperCase()+s.slice(1)}</button>`).join('');
-    return `<div class="row-between" style="flex-wrap:wrap"><div class="calendar-view-controls">${tabs}</div><div class="row" style="gap:8px"><button class="button secondary" data-action="calendar-accounts">Calendars…</button><button class="button secondary" data-action="capture" data-type="event">+ Add event</button></div></div>
+    return `<div class="row-between" style="flex-wrap:wrap"><div class="calendar-view-controls">${tabs}</div><div class="row" style="gap:8px"><button class="button secondary" data-action="days-off" aria-expanded="${!!ui.daysOffOpen}">Days off…</button><button class="button secondary" data-action="calendar-accounts">Calendars…</button><button class="button secondary" data-action="capture" data-type="event">+ Add event</button></div></div>
+      ${ui.daysOffOpen?daysOffPanel():''}
       ${mode==='day'?today():`<div class="${mode==='week'?'calendar-week':'calendar-grid'}" style="margin-top:17px">
-      ${mode==='month'?`<div class="calendar-weekdays" aria-label="Days of the week" style="grid-column:1 / -1;display:grid;grid-template-columns:subgrid;gap:inherit">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(day=>`<div class="calendar-wd">${day}</div>`).join('')}</div>`:''}
-      ${dates.map(calendarCell).join('')}</div>
+      ${mode==='month'?`<div class="calendar-weekdays" aria-label="Days of the week" style="grid-column:1 / -1;display:grid;grid-template-columns:subgrid;gap:inherit">${WEEKDAY_NAMES.map((day,i)=>`<div class="calendar-wd ${daysSettings().work.includes(i)?'':'off'}">${day}</div>`).join('')}</div>`:''}
+      ${dates.map(calendarCell).join('')}</div>${dayLegend()}
       <h2 class="section-heading">${esc(C.dateLabel(ui.selected))}</h2>${[...eventsOn(ui.selected),...activityOn(ui.selected)].map(x=>feedCard(x)).join('')||'<p class="muted small">No entries on this date.</p>'}`}`;
   }
   function inbox() {
@@ -1037,6 +1083,9 @@
     if(action==='pick-day') {ui.selected=el.dataset.date;ui.view='today';ui.mobileMore=false;render();return;}
     if(action==='calendar-day') {ui.selected=el.dataset.date;ui.calendarMode='day';render();return;}
     if(action==='calendar-mode') {ui.calendarMode=el.dataset.mode;render();return;}
+    if(action==='days-off') {ui.daysOffOpen=!ui.daysOffOpen;render();return;}
+    if(action==='days-work') {const v=daysSettings(),d=Number(el.dataset.day);v.work=v.work.includes(d)?v.work.filter(x=>x!==d):[...v.work,d].sort();saveDaysSettings(v);render();return;}
+    if(action==='days-holidays') {const v=daysSettings();v.holidays=el.dataset.value==='none'?'none':'ph';saveDaysSettings(v);render();return;}
     if(action==='day-step') {advanceDate(Number(el.dataset.offset));return;}
     if(action==='today') {refreshClock();ui.selected=todayDate;render();return;}
     if(action==='range') {ui.range=Number(el.dataset.days);refreshContent();return;}

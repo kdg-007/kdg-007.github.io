@@ -295,3 +295,50 @@ html[data-theme="light"][data-workspace="personal"]{
 #keepItPicker{margin-top:10px}
 #keepItResults{max-height:210px;overflow:auto}
 .keepit-link-status:empty{display:none}
+
+/* Days off at a glance (KI-087): quiet tints from the app's own palette, each paired with a shape or words. */
+.calendar-cell{position:relative;overflow:hidden}
+.calendar-head{display:flex;align-items:center;gap:5px;width:100%}
+.calendar-wdname{font-size:11px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.calendar-daynum.is-today{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 4px;border-radius:11px;background:var(--teal);color:var(--accent-on)!important;box-sizing:border-box}
+.calendar-dayname{font-size:11px;line-height:1.2;font-weight:600;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.calendar-mark{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.calendar-mark b{font-weight:650;color:var(--ink)}
+.calendar-mark.span{background:var(--accent-soft);color:var(--ink);border-radius:4px;padding:1px 5px;width:100%;box-sizing:border-box}
+.calendar-mark.due,.calendar-mark.more{color:var(--muted);font-weight:600}
+.day-marker{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none;box-sizing:border-box;margin-left:auto}
+.day-marker.filled{background:var(--day-holiday-ink)}
+.day-marker.ring{border:1.5px solid var(--day-special-ink)}
+:root{--day-off-bg:color-mix(in srgb,var(--app-ground,#eef1ef) 75%,var(--app-surface,#fff));--day-holiday-bg:color-mix(in srgb,#c0564a 9%,var(--app-surface,#fff));--day-holiday-ink:#9a4a40;--day-special-bg:color-mix(in srgb,#c08a2e 11%,var(--app-surface,#fff));--day-special-ink:#80602e}
+html:is([data-app-scheme="dark"],[data-app-scheme="midnight"],[data-app-scheme="forest"]){--day-off-bg:color-mix(in srgb,var(--app-ground,#0c1a1d) 70%,var(--app-surface,#122428));--day-holiday-bg:color-mix(in srgb,#d9776b 16%,var(--app-surface,#122428));--day-holiday-ink:#eab0aa;--day-special-bg:color-mix(in srgb,#d6a24e 15%,var(--app-surface,#122428));--day-special-ink:#e2c895}
+.calendar-cell.day-weekend{background:var(--day-off-bg)}
+.calendar-cell.day-weekend .calendar-daynum{color:var(--muted)}
+.calendar-cell.day-regular{background:var(--day-holiday-bg)}
+.calendar-cell.day-regular .calendar-daynum,.calendar-cell.day-regular .calendar-dayname{color:var(--day-holiday-ink)}
+.calendar-cell.day-special{background:var(--day-special-bg)}
+.calendar-cell.day-special .calendar-daynum,.calendar-cell.day-special .calendar-dayname{color:var(--day-special-ink)}
+.calendar-cell.day-working .calendar-dayname{color:var(--muted);font-weight:500}
+.calendar-cell.selected{box-shadow:inset 0 0 0 2px var(--teal);border-color:var(--teal)}
+.calendar-wd.off,.mini-weekday.off{opacity:.6}
+.mini-day.day-weekend:not(.today){color:var(--muted)}
+.mini-day.day-regular:not(.today){background:var(--day-holiday-bg);color:var(--day-holiday-ink);font-weight:650}
+.mini-day.day-special:not(.today){background:var(--day-special-bg);color:var(--day-special-ink);font-weight:650}
+.day-legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 2px 16px;font-size:11px;color:var(--muted)}
+.day-legend>span{display:inline-flex;align-items:center;gap:6px}
+.day-legend .day-marker{margin-left:0}
+.legend-swatch{display:inline-block;width:12px;height:12px;border-radius:4px;border:1px solid var(--line)}
+.legend-swatch.off{background:var(--day-off-bg)}
+.legend-swatch.today{background:var(--teal);border-color:var(--teal);border-radius:6px}
+.day-banner{display:flex;align-items:center;gap:10px;margin:4px 0 14px;padding:10px 14px;border-radius:var(--radius-md,12px);border:1px solid var(--line);background:var(--day-off-bg);font-size:13px;color:var(--ink)}
+.day-banner .day-marker{margin-left:0;width:9px;height:9px}
+.day-banner.day-regular{background:var(--day-holiday-bg)}.day-banner.day-regular strong{color:var(--day-holiday-ink)}
+.day-banner.day-special{background:var(--day-special-bg)}.day-banner.day-special strong{color:var(--day-special-ink)}
+.day-banner.day-working{background:var(--surface-raised)}
+.days-off-panel{margin:12px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-md,12px);background:var(--surface-raised);display:grid;gap:10px}
+.days-off-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.days-off-label{font-size:12px;font-weight:650;color:var(--muted);min-width:96px}
+.days-off-days{display:flex;flex-wrap:wrap;gap:4px}
+.day-toggle{min-width:44px;min-height:36px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--muted);font-weight:650;font-size:12px}
+.day-toggle.wide{padding:0 12px}
+.day-toggle[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--teal);color:var(--teal)}
+@media (max-width:700px){.calendar-dayname{font-size:9px}.calendar-wdname{font-size:9px}.day-marker{width:6px;height:6px}.calendar-daynum.is-today{min-width:18px;height:18px}}
