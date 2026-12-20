@@ -453,3 +453,9 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 - On a paint layer the Eraser lifts paint and the Blender re-wets and softens it so colours run together. Undo takes off one stroke at a time (only the changed 64-pixel tiles are kept). Paint layers cannot be merged or copied into ink layers; duplicating one copies its paint.
 - Speed: under 1 ms per 25 px of brush travel at a 10 mm brush on desktop Chromium.
 - Test: partners/connected/keepit-watercolour.browser.mjs (synthetic strokes only).
+
+## KI-086 · Journal looked dated (Dec 20, 2026)
+- Request: the interface looked old-fashioned, like Windows 95; it should look modern, with modern icons. Journal first; chosen style: dark studio.
+- Now: while a Journal is open its window becomes a dark studio. The chrome is dark so the paper and colours stand out, with a teal accent. Tools sit in rounded groups, and the active tool is a filled teal tile. All emoji and text glyphs are replaced with one set of line icons drawn for KeepIt (24 px grid, 1.75 px stroke). Sliders are slim; colour swatches show a ring when chosen. Panels (Tune, Layers, Pages, Paper, colours, PDF list) and the selection bar are frosted dark cards. The PDF pane header is one row.
+- Phones: the toolbar is one row that scrolls sideways, giving the page most of the screen. On iPad in landscape, every tool stays visible without scrolling.
+- Accessible names and tooltips are unchanged, so every button still announces its action.

@@ -958,16 +958,170 @@ const STYLE = `
 .nb-layer button{min-width:36px;min-height:36px}
 .nb-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .nb-actions button,.nb-pop .nb-btn{min-height:36px;padding:0 12px}
+/* ---- Studio: the Journal's dark workspace. Dark chrome so paper and colour stand out; one line-icon set; teal accent. */
+.nb-icon{display:block;flex:none;pointer-events:none}
+.nb-ib:not([hidden]){display:inline-flex!important;align-items:center;justify-content:center;gap:6px}
+.nb-ib.nb-only{padding:0!important}
+dialog.nb-studio{--surface:#1b1d22;--text:#e9ecef;--note-line:#ffffff14;--accent-soft:#68cfcb24;--st-bg:#111317;--st-bar:#1b1d22;--st-raise:#262a31;--st-raise2:#30353d;--st-line:#ffffff14;--st-dim:#a3abb5;--st-accent:#68cfcb;--st-on-accent:#0c2524;color-scheme:dark;background:var(--st-bg)!important;color:var(--text)}
+dialog.nb-studio,dialog.nb-studio button,dialog.nb-studio input,dialog.nb-studio select{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif}
+dialog.nb-studio .note-body{background:var(--st-bg)}
+dialog.nb-studio .note-head{background:var(--st-bar);border-bottom:1px solid var(--st-line);min-height:52px;padding-left:16px}
+dialog.nb-studio .note-heading h2{font-size:15px;font-weight:650;letter-spacing:-.01em;color:#fff}
+dialog.nb-studio .note-status{color:var(--st-dim)}
+dialog.nb-studio .note-head button,dialog.nb-studio .note-command-menu>summary{background:transparent;border:1px solid transparent;color:var(--text);border-radius:10px;min-height:34px;padding:6px 12px;font-weight:550;transition:background .15s,color .15s}
+dialog.nb-studio .note-head button:hover,dialog.nb-studio .note-command-menu>summary:hover{background:var(--st-raise)}
+dialog.nb-studio .note-head button.primary{background:var(--st-accent);color:var(--st-on-accent);border-color:var(--st-accent);box-shadow:0 0 0 1px #68cfcb33,0 4px 14px #68cfcb2e}
+dialog.nb-studio .note-head button[aria-expanded=true]{background:var(--st-raise2);border-color:var(--st-line)}
+dialog.nb-studio .note-head .note-exit{background:var(--st-raise2);color:#fff;border-color:transparent}
+dialog.nb-studio .note-command-panel{background:var(--st-raise);border:1px solid var(--st-line);border-radius:14px;box-shadow:0 18px 50px #0008}
+dialog.nb-studio .note-toolbar{background:var(--st-bar);border-bottom:1px solid var(--st-line);padding:6px 10px 8px}
+dialog.nb-studio .nb-tools{gap:6px 8px}
+dialog.nb-studio .nb-group{background:#ffffff08;border:1px solid var(--st-line);border-radius:14px;padding:3px;gap:2px}
+dialog.nb-studio .nb-group+.nb-group{border-left:1px solid var(--st-line);padding-left:3px}
+dialog.nb-studio .nb-tools button{background:transparent;border:0;color:var(--st-dim);border-radius:11px;min-width:40px;min-height:40px;padding:0 10px;font-weight:600;font-size:13px;transition:background .15s,color .15s,box-shadow .15s}
+dialog.nb-studio .nb-tools button:hover:not(:disabled){background:var(--st-raise);color:var(--text)}
+dialog.nb-studio .nb-tools button:disabled{opacity:.35}
+dialog.nb-studio .nb-tools button[aria-pressed=true]{background:var(--accent-soft);color:var(--st-accent);border:0;box-shadow:inset 0 0 0 1px #68cfcb59}
+dialog.nb-studio .nb-tools .nb-tool[aria-pressed=true]{background:var(--st-accent);color:var(--st-on-accent);box-shadow:0 4px 14px #68cfcb40}
+dialog.nb-studio .nb-swatch{min-width:34px!important;width:34px}
+dialog.nb-studio .nb-swatch i{width:20px;height:20px;box-shadow:inset 0 0 0 1.5px #ffffff4d}
+dialog.nb-studio .nb-swatch[aria-pressed=true]{background:transparent!important;box-shadow:none!important}
+dialog.nb-studio .nb-swatch[aria-pressed=true] i{box-shadow:0 0 0 2px var(--st-bar),0 0 0 4px #fff}
+dialog.nb-studio .nb-all-colours i{border-radius:50%;background:conic-gradient(#e94f4f,#f2c94c,#6fcf97,#56ccf2,#9b51e0,#e94f4f)!important;box-shadow:inset 0 0 0 1px #ffffff26}
+dialog.nb-studio .nb-range{color:var(--st-dim);font-weight:600;letter-spacing:.02em;text-transform:uppercase;font-size:10px;padding:0 6px}
+dialog.nb-studio .nb-count{color:var(--st-dim)}
+dialog.nb-studio input[type=range]{-webkit-appearance:none;appearance:none;height:22px;background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;accent-color:var(--st-accent)}
+dialog.nb-studio input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--st-accent),#ffffff2e)}
+dialog.nb-studio input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-7px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0009,0 0 0 3px #68cfcb55}
+dialog.nb-studio input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#ffffff2e}
+dialog.nb-studio input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--st-accent)}
+dialog.nb-studio input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0009}
+dialog.nb-studio .note-canvas{background:var(--st-bg)}
+dialog.nb-studio .note-subject{background:var(--st-bg)!important;color:#fff!important;border:0!important;font-weight:700;letter-spacing:-.02em}
+dialog.nb-studio .note-subject::placeholder{color:#6f7782}
+dialog.nb-studio .nb{background:var(--st-bg)}
+dialog.nb-studio .nb-page{box-shadow:0 0 0 1px #0006,0 12px 40px #0009,0 2px 6px #0006;border-radius:2px}
+dialog.nb-studio .nb-page.nb-current{outline:2px solid #68cfcb80;outline-offset:4px}
+dialog.nb-studio .nb-no{color:#6f7782}
+dialog.nb-studio .nb-ref{background:#16181c}
+dialog.nb-studio .nb-ref-head{background:var(--st-bar);border-bottom:1px solid var(--st-line);padding:6px 8px;gap:2px;flex-wrap:nowrap}
+dialog.nb-studio .nb-ref-name{flex:1 1 40px}@media (max-width:600px){dialog.nb-studio .nb-ref-name{display:none}}
+dialog.nb-studio .nb-ref-hint{display:none}
+dialog.nb-studio .nb-ref-head:has(.nb-ref-hint:not([hidden])){flex-wrap:wrap}
+dialog.nb-studio .nb-ref-head:has(.nb-ref-hint:not([hidden])) .nb-ref-hint{display:block}
+dialog.nb-studio .nb-ref-name{color:#fff}
+dialog.nb-studio .nb-ref-head button{background:transparent;border:0;color:var(--st-dim);border-radius:10px;min-height:36px;min-width:36px;padding:0 8px;font-weight:600;flex:none}
+dialog.nb-studio .nb-ref-head button:hover{background:var(--st-raise);color:var(--text)}
+dialog.nb-studio .nb-ref-head button[aria-pressed=true]{background:var(--st-accent)!important;color:var(--st-on-accent)!important}
+dialog.nb-studio .nb-ref-head input{background:var(--st-raise);color:#fff;border:1px solid var(--st-line);border-radius:8px}
+dialog.nb-studio .nb-ref-head span{color:var(--st-dim)}
+dialog.nb-studio .nb-ref-hint{color:var(--st-accent)}
+dialog.nb-studio .nb-ref-page{box-shadow:0 8px 30px #0008}
+dialog.nb-studio .nb-divider{background:var(--st-bar)}
+dialog.nb-studio .nb-divider::after{background:#ffffff3d}
+dialog.nb-studio .nb-pop,dialog.nb-studio .nb-bar{background:#1e2126f2;-webkit-backdrop-filter:blur(20px) saturate(1.4);backdrop-filter:blur(20px) saturate(1.4);color:var(--text);border:1px solid #ffffff1c;box-shadow:0 24px 60px #000a,0 2px 8px #0006}
+dialog.nb-studio .nb-pop{border-radius:18px;padding:16px}
+dialog.nb-studio .nb-bar{border-radius:16px;padding:5px;gap:2px}
+dialog.nb-studio .nb-pop h3{font-size:15px;font-weight:650;color:#fff;margin:0 0 12px}
+dialog.nb-studio .nb-pop h4{color:var(--st-dim);font-size:11px}
+dialog.nb-studio .nb-pop button,dialog.nb-studio .nb-bar button{background:var(--st-raise);color:var(--text);border:1px solid transparent;border-radius:10px;font-weight:600;font-size:13px;transition:background .15s}
+dialog.nb-studio .nb-pop button:hover:not(:disabled),dialog.nb-studio .nb-bar button:hover:not(:disabled){background:var(--st-raise2)}
+dialog.nb-studio .nb-pop button:disabled,dialog.nb-studio .nb-bar button:disabled{opacity:.35}
+dialog.nb-studio .nb-bar button{background:transparent}
+dialog.nb-studio .nb-pop button[aria-pressed=true]{background:var(--accent-soft);color:var(--st-accent);box-shadow:inset 0 0 0 1px #68cfcb59}
+dialog.nb-studio .nb-pop .nb-btn{background:var(--st-raise2)}
+dialog.nb-studio .nb-actions button:first-child{background:var(--st-accent);color:var(--st-on-accent)}
+dialog.nb-studio .nb-pop select,dialog.nb-studio .nb-pop input:not([type=range]):not([type=checkbox]):not([type=color]){background:var(--st-bg);color:var(--text);border:1px solid #ffffff24;border-radius:9px;min-height:36px;padding:0 10px}
+dialog.nb-studio .nb-layer{border:1px solid var(--st-line);border-radius:14px;background:#ffffff06;padding:8px;gap:8px}
+dialog.nb-studio .nb-layer[aria-current=true]{border-color:#68cfcb80;background:var(--accent-soft)}
+dialog.nb-studio .nb-layer .nb-lname{background:none!important;color:#fff;font-size:14px}
+dialog.nb-studio .nb-layer button:not(.nb-lname){background:transparent;color:var(--st-dim)}
+dialog.nb-studio .nb-layer button:not(.nb-lname):hover:not(:disabled){background:var(--st-raise2);color:var(--text)}
+dialog.nb-studio .nb-thumb{border:1px solid var(--st-line);border-radius:12px;background:#ffffff06;color:var(--text)}
+dialog.nb-studio .nb-thumb[aria-current=true]{border-color:#68cfcb80;background:var(--accent-soft)}
+dialog.nb-studio .nb-form{color:var(--text)}
+dialog.nb-studio .nb-form output{color:var(--st-dim)}
+dialog.nb-studio .nb-preview{box-shadow:0 0 0 1px var(--st-line);border-radius:12px}
+dialog.nb-studio .nb-other-colour{color:var(--text)}
+dialog.nb-studio .nb-hover.nb-erase{border-color:#fff}
+dialog.nb-studio .note-metadata{background:var(--st-bar);color:var(--text);border-left:1px solid var(--st-line)}
+dialog.nb-studio .note-metadata select,dialog.nb-studio .note-metadata input,dialog.nb-studio .note-metadata textarea{background:var(--st-bg);color:var(--text);border:1px solid #ffffff24;border-radius:9px}
+@media (prefers-reduced-motion:reduce){dialog.nb-studio *{transition:none!important}}
+@media (max-width:600px){dialog.nb-studio .note-toolbar{padding:6px 0 8px}dialog.nb-studio .nb-tools{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:0 8px;scroll-padding:0 8px}dialog.nb-studio .nb-tools::-webkit-scrollbar{display:none}dialog.nb-studio .nb-group{flex:none}}
 `;
 let styleAdded = false;
 function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
-function button(label, onClick, {text = label, cls = '', pressed} = {}) {
-  const b = el('button', text, cls); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label;
+function button(label, onClick, {text = label, cls = '', pressed, icon: name} = {}) {
+  const m = !name && /^(\S+)(?:\s+(.*))?$/u.exec(text || ''), glyph = m && GLYPH_ICON[m[1]];
+  if (glyph) { name = glyph; text = m[2] || ''; }
+  const b = el('button', null, cls); b.type = 'button'; b.setAttribute('aria-label', label); b.title = label;
+  const svg = name && typeof document !== 'undefined' ? icon(name) : null;
+  if (svg) { b.append(svg); b.classList.add('nb-ib'); if (text) b.append(el('span', text)); else b.classList.add('nb-only'); } else b.textContent = text;
   if (pressed !== undefined) b.setAttribute('aria-pressed', String(pressed));
   b.addEventListener('click', onClick); return b;
 }
 const SVG = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs = {}) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+// ---- Icons: one consistent set of line icons (24 px grid, 1.75 px stroke, round ends), drawn for KeepIt.
+const ICONS = {
+  pencil: 'M4 20l1.2-4.6L15.6 5a2 2 0 012.8 0l.6.6a2 2 0 010 2.8L8.6 18.8z|M13.8 6.8l3.4 3.4|M5.2 15.4l3.4 3.4',
+  technical: 'M14.5 3.5l6 6|M16 5l-8.5 8.5 3 3L19 8|M7.5 13.5L5.5 18.5l5-2|M5.5 18.5L3 21',
+  fountain: 'M12 3c3.2 3 5.2 6 5.2 9.2L12 21l-5.2-8.8C6.8 9 8.8 6 12 3z|M12 21v-6.2|C12 12.6 1.6',
+  marker: 'M9 3h6v5l2 2.5V21H7V10.5L9 8z|M7 14h10|M9 8h6',
+  highlighter: 'M8.5 13.5L16 3l5 3.5-7.5 10.5z|M8.5 13.5l-1.5 4h4l2.5-.5|M4 21h16',
+  blender: 'C9 12 5.5|C15 12 5.5',
+  watercolour: 'M10.2 14.6L19.4 5.4a1.9 1.9 0 00-2.7-2.7L7.4 12|M7.4 12c-2 .2-3 1.6-3.2 3.4C4 17.8 3.4 19.4 2.5 20.5c3.4.4 6.4-.4 7.4-2.8.5-1.2.5-2.3.3-3.1z',
+  eraser: 'M7.5 20h12|M4.6 14.6l8.8-8.8a2 2 0 012.8 0l3 3a2 2 0 010 2.8L12 19.8H9.8z|M9 10.2l5.4 5.4',
+  select: 'D4 7V5a1 1 0 011-1h2|D10 4h4|D17 4h2a1 1 0 011 1v2|D20 10v4|D20 17v2a1 1 0 01-1 1h-2|D14 20h-4|D7 20H5a1 1 0 01-1-1v-2|D4 14v-4',
+  undo: 'M9 14L4 9l5-5|M4 9h10.5a5.5 5.5 0 010 11H11',
+  redo: 'M15 14l5-5-5-5|M20 9H9.5a5.5 5.5 0 000 11H13',
+  minus: 'M5 12h14', plus: 'M12 5v14|M5 12h14',
+  guides: 'M4 20V4l16 16z|M8 16v-4.2l4.2 4.2z|M4 8h2|M4 12h2',
+  split: 'R3 4 8 16 1.5|R13 4 8 16 1.5|M15.5 9h3|M15.5 12h3|M15.5 15h2',
+  picture: 'R3 5 18 14 2|C8.5 10 1.5|M21 16l-5-5-8.5 8',
+  pageAdd: 'M14 3H6.5A1.5 1.5 0 005 4.5v15A1.5 1.5 0 006.5 21h11a1.5 1.5 0 001.5-1.5V8z|M14 3v5h5|M12 11.5v6|M9 14.5h6',
+  pages: 'R4 4 7 7 1.5|R13 4 7 7 1.5|R4 13 7 7 1.5|R13 13 7 7 1.5',
+  paper: 'M6.5 3h11A1.5 1.5 0 0119 4.5v15a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 015 19.5v-15A1.5 1.5 0 016.5 3z|M8 8h8|M8 12h8|M8 16h5',
+  layers: 'M12 3l9 4.8-9 4.8-9-4.8z|M3 12.2l9 4.8 9-4.8|M3 16.4l9 4.8 9-4.8',
+  finger: 'M9 11.5V4.8a1.6 1.6 0 013.2 0v5.7|M12.2 10V8.8a1.6 1.6 0 013.2 0v2|M15.4 10.6a1.6 1.6 0 013.2 0V15a6 6 0 01-6 6h-.8a6 6 0 01-5-2.7L4 15.3a1.6 1.6 0 012.6-1.9L9 15.8',
+  fit: 'M4 9V4h5|M20 9V4h-5|M4 15v5h5|M20 15v5h-5',
+  tune: 'M4 6h9|M17 6h3|C15 6 2|M4 12h3|M11 12h9|C9 12 2|M4 18h11|M19 18h1|C17 18 2',
+  trash: 'M4 7h16|M9.5 7V4.5h5V7|M6.5 7l1 13h9l1-13|M10.5 11v5.5|M13.5 11v5.5',
+  eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z|C12 12 3',
+  eyeOff: 'M3 3l18 18|M10.6 6.1A9.6 9.6 0 0112 5.5C18 5.5 21.5 12 21.5 12a17 17 0 01-2.8 3.6|M6.4 7.4C4 9.1 2.5 12 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1|M9.9 9.9a3 3 0 004.2 4.2',
+  up: 'M12 19V5|M6 11l6-6 6 6', down: 'M12 5v14|M6 13l6 6 6-6', left: 'M19 12H5|M11 6l-6 6 6 6', right: 'M5 12h14|M13 6l6 6-6 6',
+  duplicate: 'R8 8 12 12 2|M16 8V5.5A1.5 1.5 0 0014.5 4h-9A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16H8',
+  merge: 'M12 3v11|M7 9.5l5 5 5-5|M4 20h16',
+  rename: 'M4 20h4L19 9l-4-4L4 16z|M13.5 6.5l4 4',
+  swap: 'M7 4L3 8l4 4|M3 8h14|M17 12l4 4-4 4|M21 16H7',
+  capture: 'M4 8V5a1 1 0 011-1h3|M16 4h3a1 1 0 011 1v3|M20 16v3a1 1 0 01-1 1h-3|M8 20H5a1 1 0 01-1-1v-3|R8.5 8.5 7 7 1',
+  library: 'M5 4h4v16H5z|M11 4h4v16h-4z|M16.5 5.2l3.8-1 3 14.5',
+  close: 'M6 6l12 12|M18 6L6 18',
+  turnLeft: 'M4 4v5h5|M4.5 9A8 8 0 1112 20', turnRight: 'M20 4v5h-5|M19.5 9A8 8 0 1012 20',
+  copy: 'R8 8 12 12 2|M16 8V5.5A1.5 1.5 0 0014.5 4h-9A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16H8',
+  cut: 'C6 18 2.5|C18 18 2.5|M8 16.2L18 4|M16 16.2L6 4',
+  paste: 'R5 5 14 16 2|M9 3h6v4H9z',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  pdf: 'M14 3H6.5A1.5 1.5 0 005 4.5v15A1.5 1.5 0 006.5 21h11a1.5 1.5 0 001.5-1.5V8z|M14 3v5h5|M8.5 13h7|M8.5 16.5h5',
+  paintLayer: 'M12 3l9 4.8-9 4.8-9-4.8z|M3 12.2l9 4.8 9-4.8|M18.5 15.5s2 2.3 2 3.5a2 2 0 01-4 0c0-1.2 2-3.5 2-3.5z',
+};
+// 'M…' path, 'D…' dashed path, 'C x y r' circle, 'R x y w h r' rounded rectangle; parts separated by '|'.
+export function icon(name) {
+  const spec = ICONS[name]; if (!spec) return null;
+  const svg = svgEl('svg', {viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'nb-icon'});
+  for (const part of spec.split('|')) {
+    const kind = part[0], rest = part.slice(1).trim(), n = rest.split(/\s+/).map(Number);
+    if (kind === 'C') svg.append(svgEl('circle', {cx: n[0], cy: n[1], r: n[2]}));
+    else if (kind === 'R') svg.append(svgEl('rect', {x: n[0], y: n[1], width: n[2], height: n[3], rx: n[4] || 0}));
+    else svg.append(svgEl('path', {d: kind === 'D' ? 'M' + rest : part}));
+  }
+  return svg;
+}
+// The glyphs buttons were written with, and the icon each now shows (a word after the glyph stays as its label).
+const GLYPH_ICON = {'↶': 'undo', '↷': 'redo', '−': 'minus', '+': 'plus', '📐': 'guides', '📄': 'pdf', '🖼': 'picture', '☝': 'finger', '⤢': 'fit',
+  '🗑': 'trash', '↑': 'up', '↓': 'down', '←': 'left', '→': 'right', '⧉': 'duplicate', '⤓': 'merge', '✎': 'rename', '⇄': 'swap', '⬚': 'capture',
+  '⟲': 'turnLeft', '⟳': 'turnRight', '✕': 'close', '×': 'close', '👁': 'eye'};
+
 // The colour palette, row by row as it is shown under "All colours": greys, strong colours, soft tints, muted earth
 // tones and quiet blues and greens. The toolbar keeps a few of them at hand for each kind of tool.
 export const PALETTE = [
@@ -1037,6 +1191,7 @@ export function inkPoint(id, set, ev, dir) {
 export function mountNotebook({element, toolbar, document: doc, assets = [], onChange, onError = () => {}, pages: givenPages = null, single = false, pdf = null}) {
   setTimeout(() => { try { toothMap(); } catch {} }, 400); // the pencil's paper, made before the first stroke needs it
   if (!styleAdded) { const s = el('style'); s.textContent = STYLE; document.head.append(s); styleAdded = true; }
+  const studio = (toolbar || element)?.closest?.('dialog'); studio?.classList.add('nb-studio'); // the Journal's dark workspace
   const byId = new Map(assets.map(a => [a.id, a]));
   const root = el('div', null, 'nb'); root.setAttribute('aria-label', 'Notebook pages');
   // The Journal scrolls its own pages, so a PDF can sit beside them (or above them on a phone) without scrolling away.
@@ -1059,22 +1214,22 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const toolButtons = {}, toolGroup = el('div', null, 'nb-group');
   for (const [id, d] of Object.entries(TOOLS)) {
     // Tapping the tool already in use goes back to the previous one: a one-tap pen ⇄ eraser switch.
-    toolButtons[id] = button(d.label, () => setTool(id === tool && previousTool !== id ? previousTool : id), {text: d.icon, cls: 'nb-tool', pressed: id === tool});
+    toolButtons[id] = button(d.label, () => setTool(id === tool && previousTool !== id ? previousTool : id), {text: '', icon: id, cls: 'nb-tool', pressed: id === tool});
     toolGroup.append(toolButtons[id]);
   }
   const colorGroup = el('div', null, 'nb-group'), tuneGroup = el('div', null, 'nb-group');
   const sizeRange = rangeControl('Size', v => { settings[tool].size = v; saveTools(); }), alphaRange = rangeControl('Opacity', v => { settings[tool][tool === 'blender' ? 'strength' : 'opacity'] = v; saveTools(); });
-  const tuneBtn = button('Tool settings', () => tunePanel(), {text: 'Tune'});
+  const tuneBtn = button('Tool settings', () => tunePanel(), {text: '', icon: 'tune'});
   tuneGroup.append(sizeRange.wrap, alphaRange.wrap, tuneBtn);
   const undoBtn = button('Undo', () => undo(), {text: '↶'}), redoBtn = button('Redo', () => redoStep(), {text: '↷'});
   const zoomOut = button('Zoom out', () => setZoom(zoom / 1.25), {text: '−'}), zoomLabel = button('Zoom to page width', () => { fitWhole = false; setZoom(1); }, {text: '100%'}), zoomIn = button('Zoom in', () => setZoom(zoom * 1.25), {text: '+'});
-  const rulerBtn = button('Guides: ruler, set square, protractor', () => toggleRuler(), {text: '📐', pressed: false}), pdfBtn = button('PDF beside the page', () => pdfPanel(), {text: '📄 PDF', pressed: false});
-  const pictureBtn = button('Insert a picture', () => pickPicture(), {text: '🖼 Picture'});
+  const rulerBtn = button('Guides: ruler, set square, protractor', () => toggleRuler(), {text: '📐', pressed: false}), pdfBtn = button('PDF beside the page', () => pdfPanel(), {text: '', icon: 'split', pressed: false});
+  const pictureBtn = button('Insert a picture', () => pickPicture(), {text: '', icon: 'picture'});
   const pageCount = el('span', '', 'nb-count'); pageCount.setAttribute('aria-live', 'polite');
-  const addBtn = button('Add page', () => addPage(), {text: '+ Page'}), pagesBtn = button('Pages', () => pagesPanel(), {text: 'Pages'}), paperBtn = button('Paper style', () => paperPanel(), {text: 'Paper'}), layersBtn = button('Layers', () => layersPanel(), {text: 'Layers'});
+  const addBtn = button('Add page', () => addPage(), {text: '', icon: 'pageAdd'}), pagesBtn = button('Pages', () => pagesPanel(), {text: '', icon: 'pages'}), paperBtn = button('Paper style', () => paperPanel(), {text: '', icon: 'paper'}), layersBtn = button('Layers', () => layersPanel(), {text: '', icon: 'layers'});
   // Off: fingers scroll and zoom and only the pencil writes. On: a finger writes too (for use without a pencil).
-  const fingerBtn = button('Draw with finger', () => setFinger(!finger), {text: '☝ Draw with finger', pressed: finger});
-  const fitBtn = button('Show the whole page', () => { fitWhole = !fitWhole; fitBtn.setAttribute('aria-pressed', String(fitWhole)); setZoom(1); scrollToPage(current); }, {text: '⤢ Whole page', pressed: false});
+  const fingerBtn = button('Draw with finger', () => setFinger(!finger), {text: '', icon: 'finger', pressed: finger});
+  const fitBtn = button('Show the whole page', () => { fitWhole = !fitWhole; fitBtn.setAttribute('aria-pressed', String(fitWhole)); setZoom(1); scrollToPage(current); }, {text: '', icon: 'fit', pressed: false});
   const group = (...xs) => { const g = el('div', null, 'nb-group'); g.append(...xs); return g; };
   if (single) { pageCount.hidden = addBtn.hidden = pagesBtn.hidden = true; }
   tools.append(toolGroup, colorGroup, tuneGroup, group(undoBtn, redoBtn), group(zoomOut, zoomLabel, zoomIn), group(rulerBtn, pdfBtn, pictureBtn), group(pageCount, addBtn, pagesBtn, paperBtn, layersBtn), group(fingerBtn, fitBtn));
@@ -1489,12 +1644,12 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     if (tool !== 'select' || (!sel && !clipCount())) { bar.hidden = true; return; }
     if (sel) {
       for (const c of PENS.slice(0, 4)) { const b = button('Recolour ' + colourName(c), () => recolorSelection(c), {text: '', cls: 'nb-swatch'}); const d = el('i'); d.style.setProperty('--c', c); b.append(d); bar.append(b); }
-      bar.append(button('Turn left 90°', () => turnSelection(-90), {text: '⟲ 90°'}), button('Turn right 90°', () => turnSelection(90), {text: '⟳ 90°'}));
-      bar.append(button('Duplicate', () => { copySelection(); pasteClipboard(); }, {text: 'Duplicate'}), button('Copy', () => copySelection(), {text: 'Copy'}),
-        button('Cut', () => { copySelection(); applyToSelection(() => null); }, {text: 'Cut'}), button('Delete selection', () => applyToSelection(() => null), {text: 'Delete'}));
+      bar.append(button('Turn left 90°', () => turnSelection(-90), {text: '', icon: 'turnLeft'}), button('Turn right 90°', () => turnSelection(90), {text: '', icon: 'turnRight'}));
+      bar.append(button('Duplicate', () => { copySelection(); pasteClipboard(); }, {text: '', icon: 'duplicate'}), button('Copy', () => copySelection(), {text: '', icon: 'copy'}),
+        button('Cut', () => { copySelection(); applyToSelection(() => null); }, {text: '', icon: 'cut'}), button('Delete selection', () => applyToSelection(() => null), {text: '', icon: 'trash'}));
     }
-    if (clipCount()) bar.append(button('Paste', () => pasteClipboard(), {text: 'Paste'}));
-    if (sel) bar.append(button('Done', () => clearSelection(), {text: 'Done'}));
+    if (clipCount()) bar.append(button('Paste', () => pasteClipboard(), {text: '', icon: 'paste'}));
+    if (sel) bar.append(button('Done', () => clearSelection(), {text: 'Done', icon: 'check'}));
     bar.hidden = false; positionBar();
   }
   function positionBar() {
@@ -2000,7 +2155,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     const p = openPanel(layersBtn, `Layers on page ${current + 1}`), list = el('div', null, 'nb-layers');
     for (const l of [...e.page.layers].reverse()) {
       const row = el('div', null, 'nb-layer'); row.setAttribute('aria-current', String(l.id === e.layer));
-      const eye = button((l.visible ? 'Hide ' : 'Show ') + l.name, () => { setLayerProp(e, l.id, 'visible', !l.visible); layersPanel(); }, {text: l.visible ? '👁' : '◌', pressed: l.visible});
+      const eye = button((l.visible ? 'Hide ' : 'Show ') + l.name, () => { setLayerProp(e, l.id, 'visible', !l.visible); layersPanel(); }, {text: '', icon: l.visible ? 'eye' : 'eyeOff', pressed: l.visible});
       const name = button('Draw on ' + l.name, () => { setLayer(e, l.id); layersPanel(); }, {text: l.name, cls: 'nb-lname'});
       const ren = button('Rename ' + l.name, () => { const v = prompt('Layer name', l.name); if (v != null && v.trim()) { setLayerProp(e, l.id, 'name', v.trim().slice(0, 60)); layersPanel(); } }, {text: '✎'});
       const op = el('input'); op.type = 'range'; op.min = '0'; op.max = '1'; op.step = '.05'; op.value = String(l.opacity); op.setAttribute('aria-label', l.name + ' opacity');
@@ -2014,7 +2169,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       const down = button('Move ' + l.name + ' down', () => { moveLayer(e, l.id, -1); layersPanel(); }, {text: '↓'}); down.disabled = idx === 0;
       const dup = button('Duplicate ' + l.name, () => { duplicateLayer(e, l.id); layersPanel(); }, {text: '⧉'});
       const merge = button('Merge ' + l.name + ' down', () => { mergeDown(e, l.id); layersPanel(); }, {text: '⤓'}); merge.disabled = idx === 0 || isPaintLayer(l) || isPaintLayer(e.page.layers[idx - 1]);
-      const copy = button('Copy ' + l.name, () => { copyLayer(e, l.id); layersPanel(); }, {text: 'Copy'}); copy.disabled = isPaintLayer(l);
+      const copy = button('Copy ' + l.name, () => { copyLayer(e, l.id); layersPanel(); }, {text: '', icon: 'copy'}); copy.disabled = isPaintLayer(l);
       if (isPaintLayer(l)) name.prepend(el('span', '🎨 '));
       const del = button('Delete ' + l.name, () => { deleteLayer(e, l.id); layersPanel(); }, {text: '🗑'}); del.disabled = e.page.layers.length === 1;
       const tools = el('div', null, 'nb-lrow'); tools.append(op, blend, up, down, dup, merge, copy, del);
@@ -2022,8 +2177,8 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     }
     p.append(list);
     const acts = el('div', null, 'nb-actions');
-    acts.append(button('Add a layer', () => { addLayer(e); layersPanel(); }, {text: '+ Layer', cls: 'nb-btn'}),
-      button('Add a paint layer (for watercolour)', () => { addLayer(e, 'paint'); layersPanel(); }, {text: '+ Paint layer', cls: 'nb-btn'}));
+    acts.append(button('Add a layer', () => { addLayer(e); layersPanel(); }, {text: 'Layer', icon: 'plus', cls: 'nb-btn'}),
+      button('Add a paint layer (for watercolour)', () => { addLayer(e, 'paint'); layersPanel(); }, {text: 'Paint layer', icon: 'paintLayer', cls: 'nb-btn'}));
     if (layerClipboard) acts.append(button('Paste layer', () => { pasteLayer(e); layersPanel(); }, {text: 'Paste layer', cls: 'nb-btn'}));
     p.append(acts);
   }
@@ -2039,12 +2194,12 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   refPageNo.type = 'number'; refPageNo.min = '1'; refPageNo.inputMode = 'numeric'; refPageNo.setAttribute('aria-label', 'PDF page');
   refPageNo.addEventListener('change', () => goToRefPage(Number(refPageNo.value)));
   const refScroll = el('div', null, 'nb-ref-scroll'), refPages = el('div'); refScroll.tabIndex = 0; refScroll.setAttribute('aria-label', 'PDF pages'); refScroll.append(refPages);
-  const captureBtn = button('Capture a region onto the page', () => setCapturing(!capturing), {text: '⬚ Capture', pressed: false});
-  const keepBtn = button('Add this PDF to your library', () => addToLibrary(), {text: '+ Library'}); keepBtn.hidden = true;
+  const captureBtn = button('Capture a region onto the page', () => setCapturing(!capturing), {text: 'Capture', icon: 'capture', pressed: false});
+  const keepBtn = button('Add this PDF to your library', () => addToLibrary(), {text: 'Library', icon: 'library'}); keepBtn.hidden = true;
   const captureHint = el('div', '', 'nb-ref-hint'); captureHint.setAttribute('role', 'status'); captureHint.hidden = true;
   const refHead = el('div', null, 'nb-ref-head');
   refHead.append(refName, refPageNo, refCount, button('Zoom the PDF out', () => setRefZoom(ref.zoom / 1.25), {text: '−'}), button('Zoom the PDF in', () => setRefZoom(ref.zoom * 1.25), {text: '+'}),
-    captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: 'Switch'}), button('Close the PDF', () => closePdf(), {text: '✕'}), captureHint);
+    captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: '', icon: 'pdf'}), button('Close the PDF', () => closePdf(), {text: '✕'}), captureHint);
   refPane.append(refHead, refScroll);
   async function pdfPanel() {
     const p = openPanel(pdfBtn, 'PDF beside the page'), list = el('div', null, 'nb-pdf-list');
@@ -2366,7 +2521,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     state: () => ({tool, zoom, ruler: ruler && {kind: ruler.kind || 'ruler', cx: ruler.cx, cy: ruler.cy, angle: ruler.angle, h: ruler.h, page: entries.indexOf(ruler.entry)}, selected: sel ? sel.strokes.size : 0, selectedPictures: sel ? sel.images.size : 0, settings}),
     setRuler(r) { ruler = {kind: 'ruler', ...ruler, ...r, entry: entries[r.page ?? current], len: ruler?.len ?? 150, h: 14}; rulerBtn.setAttribute('aria-pressed', 'true'); drawOverlays(); },
     destroy() {
-      destroyed = true; clearTimeout(timer); closePanels(); resize.disconnect(); bar.remove(); closePdf(); host?.classList.remove('nb-host'); element.classList.remove('nb-element');
+      destroyed = true; studio?.classList.remove('nb-studio'); clearTimeout(timer); closePanels(); resize.disconnect(); bar.remove(); closePdf(); host?.classList.remove('nb-host'); element.classList.remove('nb-element');
       scroller.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); document.removeEventListener('visibilitychange', onHide); removeEventListener('pagehide', onHide);
       for (const e of entries) for (const c of canvasesOf(e)) c.width = c.height = 0;
       element.replaceChildren(); toolbar.replaceChildren();
