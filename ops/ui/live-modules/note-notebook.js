@@ -620,7 +620,7 @@ function paintUrl(l) {
 // it. Wet paper mixes the new colour into what is there like pigment and lets it spread; dry paper takes the new
 // colour as a glaze over the old with a crisp edge. Pigment settles in the paper's tooth (granulation) and gathers at
 // the rim of a wet wash, which dries darker there. Paper stays wet about four seconds after the brush leaves it.
-const PAINT_TILE = 64, PAINT_MAX_A = 235, WET_SECONDS = 4;
+const PAINT_TILE = 64, PAINT_MAX_A = 210, WET_SECONDS = 4;
 export function paintBegin(s, mode) {
   s.cov = s.cov || new Uint8Array(s.w * s.h); s.before = new Map(); s.box = null; s.dirtyBox = null; s.mode = mode; s.last = null;
 }
@@ -647,21 +647,21 @@ export function tilePut(s, tx, ty, px) {
 // mode: 'paint', 'erase' (lifts paint off) or 'blend' (re-wets and softens what is there, so colours run together).
 export function paintDab(s, cx, cy, r, amt, pg, grain = .5) {
   const d = s.data.data, wet = s.wet, cov = s.cov, W = s.w, T = toothMap(), mode = s.mode; // paper texture ~1 mm across
-  const ci = Math.max(0, Math.min(s.h - 1, Math.round(cy))) * W + Math.max(0, Math.min(W - 1, Math.round(cx)));
-  const soaked = mode === 'paint' && wet[ci] > 90 && !cov[ci]; if (soaked) r *= 1.2; // on paper still wet from before, the dab blooms outward
-  const edge = soaked ? 2 : 4; // and its edge is softer
-  const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(W - 1, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(s.h - 1, Math.ceil(cy + r));
+  // On paper still wet from an earlier stroke the paint blooms outward with a softer edge.
+  const R = mode === 'paint' ? r * 1.2 : r;
+  const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(W - 1, Math.ceil(cx + R)), y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(s.h - 1, Math.ceil(cy + R));
   if (x0 > x1 || y0 > y1) return;
   keepTiles(s, x0, y0, x1, y1); s.box = growBox(s.box, x0, y0, x1, y1); s.dirtyBox = growBox(s.dirtyBox, x0, y0, x1, y1); s.painted = true;
   if (mode !== 'erase') s.wetBox = growBox(s.wetBox, x0, y0, x1, y1);
   const pr = pg?.rgb;
   for (let y = y0; y <= y1; y++) {
-    const trow = (y & (TOOTH_PX - 1)) * TOOTH_PX;
+    const trow = ((y >> 1) & (TOOTH_PX - 1)) * TOOTH_PX;
     for (let x = x0; x <= x1; x++) {
-      const dist = Math.hypot(x - cx, y - cy); if (dist >= r) continue;
-      const g = T[trow + (x & (TOOTH_PX - 1))], i = y * W + x, o = i * 4;
+      const dist = Math.hypot(x - cx, y - cy); if (dist >= R) continue;
+      const i = y * W + x, o = i * 4, soaked = mode === 'paint' && wet[i] > 90 && !cov[i], rr = soaked ? R : r; if (dist >= rr) continue;
+      const g = T[trow + ((x >> 1) & (TOOTH_PX - 1))];
       // the rim is ragged where the paper's high points stay dry; pigment sinks into the low points
-      let f = Math.min(1, (1 - dist / r) * edge - (1 - g) * grain * .35); if (f <= 0) continue;
+      let f = Math.min(1, (1 - dist / rr) * (soaked ? 2 : 4) - (1 - g) * grain * .35); if (f <= 0) continue;
       const a = amt * f * (1 - grain * .22 + grain * .45 * (1 - g));
       if (mode === 'erase') { d[o + 3] = Math.round(d[o + 3] * (1 - Math.min(1, a))); continue; }
       if (mode === 'blend') { blendPixel(s, x, y, Math.min(1, a)); wet[i] = 255; continue; }
@@ -671,7 +671,7 @@ export function paintDab(s, cx, cy, r, amt, pg, grain = .5) {
       if (D < .004) { d[o] = pr[0]; d[o + 1] = pr[1]; d[o + 2] = pr[2]; d[o + 3] = Math.round(add * 255); }
       else {
         if (Math.abs(d[o] - pr[0]) + Math.abs(d[o + 1] - pr[1]) + Math.abs(d[o + 2] - pr[2]) > 6) kmMixInto(d, o, pg, add / ((wet[i] ? D : D * .5) + add)); // a glaze on dry paint sits on top and counts for more
-        d[o + 3] = Math.min(PAINT_MAX_A, d[o + 3] + Math.round(add * 255 * (thinned ? .7 : 1)));
+        d[o + 3] = Math.min(PAINT_MAX_A, d[o + 3] + Math.round(add * 255 * (thinned ? .5 : 1)));
       }
       wet[i] = 255;
     }
@@ -992,7 +992,7 @@ export const TOOLS = {
   marker: {label: 'Marker', icon: '▮', size: [2.5, .5, 8, .1], opacity: .75, smoothing: .4, pressure: .2, curve: 1, taper: 0},
   highlighter: {label: 'Highlighter', icon: '▍', size: [5, 2, 12, .5], opacity: .4, smoothing: .5, pressure: 0, curve: 1, taper: 0},
   blender: {label: 'Blender', icon: '☁', size: [4, 1, 15, .5], strength: .5, smoothing: .2, pressure: .5, curve: 1},
-  watercolour: {label: 'Watercolour', icon: '💧', size: [8, 1, 40, .5], opacity: .55, smoothing: .2, pressure: .6, curve: 1, grain: .5},
+  watercolour: {label: 'Watercolour', icon: '💧', size: [8, 1, 40, .5], opacity: .4, smoothing: .2, pressure: .6, curve: 1, grain: .5},
   eraser: {label: 'Eraser', icon: '⌫', size: [3, .5, 20, .5], opacity: 1, smoothing: .1, pressure: .3, curve: 1, mode: 'partial'},
   select: {label: 'Select', icon: '⬚', mode: 'lasso'},
 };
