@@ -146,6 +146,15 @@ try {
         window.nb.paintEnd(sf); return a / 40;
       });
       assert.ok(ms < 12, 'a frame of painting stays quick: ' + ms.toFixed(2) + ' ms per 25 px of brush travel');
+      // overlapping washes stay smooth: no dab pattern or speckle where one crosses another
+      const rough = await page.evaluate(() => {
+        const W = 400, H = 200, sf = {w: W, h: H, ppm: 11, data: {data: new Uint8ClampedArray(W * H * 4)}, wet: new Uint8Array(W * H)}, nb = window.nb;
+        for (const [c, y] of [['#2a3f9e', 90], ['#c2305a', 110]]) { nb.paintBegin(sf, 'paint'); for (let x = 40; x <= 360; x += 3) nb.paintTo(sf, x, y, 30, .45, nb.kmPigment(c), .5); nb.paintEnd(sf); }
+        let worst = 0; const d = sf.data.data;
+        for (let x = 120; x < 280; x++) for (let ch = 0; ch < 4; ch++) worst = Math.max(worst, Math.abs(d[(100 * W + x) * 4 + ch] - d[(100 * W + x + 1) * 4 + ch]));
+        return worst;
+      });
+      assert.ok(rough <= 10, 'neighbouring pixels in an overlap differ by at most 10/255: ' + rough);
       assert.deepEqual(errors, []);
       console.log(`KEEPIT_WATERCOLOUR_${name}_PASS dab=${ms.toFixed(2)}ms`);
       await page.close();

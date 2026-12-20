@@ -59,7 +59,7 @@ try {
         assert.ok(Math.abs(ratio - 210 / 148) < .02, 'A5 page');
         assert.match(await page.locator('.nb-no').first().textContent(), /Page 1 of 1/);
         // Every control is a labelled touch-size button
-        for (const label of ['Pencil', 'Technical pen', 'Fountain pen', 'Marker', 'Highlighter', 'Blender', 'Eraser', 'Select', 'Tool settings', 'Undo', 'Redo', 'Zoom in', 'Zoom out', 'Guides: ruler, set square, protractor', 'Insert a picture', 'Add page', 'Pages', 'Paper style', 'Draw with finger']) {
+        for (const label of ['Pencil', 'Technical pen', 'Fountain pen', 'Marker', 'Highlighter', 'Blender', 'Eraser', 'Select', 'Tool settings', 'Undo', 'Redo', 'View: zoom, whole page, finger drawing', 'Guides: ruler, set square, protractor', 'Insert a picture', 'Add page', 'Pages', 'Paper style', 'Layers']) {
           const b = page.getByRole('button', {name: label, exact: true}); await b.scrollIntoViewIfNeeded(); const box = await b.boundingBox();
           assert.ok(box && box.width >= 36 && box.height >= 36, label + ' is a touch target');
         }
@@ -92,7 +92,11 @@ try {
         assert.equal(await page.evaluate(() => window.editor.pages()[0].strokes.length), 3, 'undo brings it back');
         // The technical pen keeps its set width, in millimetres on paper
         const w = await page.evaluate(() => window.editor.pages()[0].strokes[0].points.filter((_, i) => i % 3 === 2));
-        assert.ok(w.every(x => Math.abs(x - .35) < .01), 'technical pen width ' + w.slice(0, 3));
+        assert.ok(w.every(x => Math.abs(x - .3) < .01), 'technical pen width ' + w.slice(0, 3));
+        // and comes in calibrated widths, one tap each
+        await page.getByRole('button', {name: 'Technical pen', exact: true}).click();
+        for (const mm of ['0.3', '0.5', '0.8', '1.2']) assert.ok(await page.getByRole('button', {name: `Pen width ${mm} mm`, exact: true}).isVisible(), mm + ' mm on the toolbar');
+        assert.equal(await page.getByRole('button', {name: 'Pen width 0.3 mm', exact: true}).getAttribute('aria-pressed'), 'true');
         if (shots) await page.screenshot({path: `/tmp/sk/notebook-${size.toLowerCase()}-writing.png`});
         // A second page, as a daily planner for a set date
         await page.getByRole('button', {name: 'Technical pen', exact: true}).click();
@@ -299,11 +303,14 @@ try {
         await page.getByRole('button', {name: 'Undo', exact: true}).click();
         await page.getByRole('button', {name: 'Pencil', exact: true}).click();
         // Zoom: pages are redrawn from the ink lines, so pixels per screen point stay at full sharpness when zoomed in
+        await page.getByRole('button', {name: 'View: zoom, whole page, finger drawing', exact: true}).click();
         await page.getByRole('button', {name: 'Zoom in', exact: true}).click(); await page.getByRole('button', {name: 'Zoom in', exact: true}).click();
         assert.equal(await page.getByRole('button', {name: 'Zoom to page width'}).textContent(), '156%');
         const sharp = await page.evaluate(() => { const c = [...document.querySelectorAll('.nb-page canvas:nth-of-type(2)')].find(x => x.width > 0); return c.width / parseFloat(c.style.width) / Math.min(3, devicePixelRatio); });
         assert.ok(sharp > .99, 'ink drawn at full screen resolution when zoomed: ' + sharp);
         await page.getByRole('button', {name: 'Zoom to page width'}).click();
+        assert.equal(await page.getByRole('button', {name: 'View: zoom, whole page, finger drawing', exact: true}).textContent(), '100%', 'the zoom shows on the toolbar');
+        await page.keyboard.press('Escape');
         // Fine tuning: a setting changed in Tune is kept for next time
         await page.getByRole('button', {name: 'Tool settings', exact: true}).click();
         await page.getByLabel('Smoothing').fill('0.6');

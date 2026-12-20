@@ -585,7 +585,7 @@ export function kmMix(a, b, t) { const d = new Uint8ClampedArray([...kmPigment(a
 
 // A paint layer's surface: its colours and how much paint (alpha), how wet each spot is, and a canvas showing it.
 export const SURF = Symbol('paint surface');
-const PAINT_PPM = 8, PAINT_MAX_PX = 4.2e6, PAINT_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+const PAINT_PPM = 11, PAINT_MAX_PX = 6.2e6, PAINT_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 function paintSize(page) {
   const area = page.mm[0] * page.mm[1], ppm = Math.min(PAINT_PPM, Math.sqrt(PAINT_MAX_PX / area));
   return {w: Math.max(1, Math.round(page.mm[0] * ppm)), h: Math.max(1, Math.round(page.mm[1] * ppm))};
@@ -622,7 +622,7 @@ function paintUrl(l) {
 // the rim of a wet wash, which dries darker there. Paper stays wet about four seconds after the brush leaves it.
 const PAINT_TILE = 64, PAINT_MAX_A = 210, WET_SECONDS = 4;
 export function paintBegin(s, mode) {
-  s.cov = s.cov || new Uint8Array(s.w * s.h); s.before = new Map(); s.box = null; s.dirtyBox = null; s.mode = mode; s.last = null;
+  s.cov = s.cov || new Uint8Array(s.w * s.h); s.pre = s.pre || new Uint8Array(s.w * s.h); s.before = new Map(); s.box = null; s.dirtyBox = null; s.mode = mode; s.last = null;
 }
 const growBox = (b, x0, y0, x1, y1) => b ? [Math.min(b[0], x0), Math.min(b[1], y0), Math.max(b[2], x1), Math.max(b[3], y1)] : [x0, y0, x1, y1];
 function keepTiles(s, x0, y0, x1, y1) {
@@ -631,6 +631,12 @@ function keepTiles(s, x0, y0, x1, y1) {
     const key = ty * nx + tx; if (s.before.has(key)) continue;
     s.before.set(key, tileCopy(s, tx, ty));
   }
+}
+// A pixel as it was before the stroke began (its tile was kept when the stroke first reached it).
+function beforePixel(s, x, y) {
+  const tx = Math.floor(x / PAINT_TILE), ty = Math.floor(y / PAINT_TILE), t = s.before.get(ty * Math.ceil(s.w / PAINT_TILE) + tx);
+  const w = Math.min(PAINT_TILE, s.w - tx * PAINT_TILE), o = ((y - ty * PAINT_TILE) * w + x - tx * PAINT_TILE) * 4;
+  return [t[o], t[o + 1], t[o + 2], t[o + 3]];
 }
 function tileRect(s, tx, ty) { const x = tx * PAINT_TILE, y = ty * PAINT_TILE; return [x, y, Math.min(PAINT_TILE, s.w - x), Math.min(PAINT_TILE, s.h - y)]; }
 function tileCopy(s, tx, ty) {
@@ -645,8 +651,20 @@ export function tilePut(s, tx, ty, px) {
 }
 // One dab at (cx, cy) in surface pixels, radius r, giving up to `amt` (0..1) of paint `pg` (from kmPigment).
 // mode: 'paint', 'erase' (lifts paint off) or 'blend' (re-wets and softens what is there, so colours run together).
+// The paper's grain for paint: the tooth, softened, so pigment settles in gentle patches a couple of millimetres
+// across rather than in pixel-sized specks.
+let grainCache = null;
+function grainField() {
+  if (grainCache) return grainCache;
+  const T = toothMap(), N = TOOTH_PX, r = 4, a = new Float32Array(N * N), b = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let t = 0; for (let k = -r; k <= r; k++) t += T[y * N + ((x + k + N) & (N - 1))]; a[y * N + x] = t / (2 * r + 1); }
+  let lo = 1, hi = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let t = 0; for (let k = -r; k <= r; k++) t += a[((y + k + N) & (N - 1)) * N + x]; b[y * N + x] = t / (2 * r + 1); lo = Math.min(lo, b[y * N + x]); hi = Math.max(hi, b[y * N + x]); }
+  for (let i = 0; i < N * N; i++) b[i] = (b[i] - lo) / (hi - lo || 1);
+  return grainCache = b;
+}
 export function paintDab(s, cx, cy, r, amt, pg, grain = .5) {
-  const d = s.data.data, wet = s.wet, cov = s.cov, W = s.w, T = toothMap(), mode = s.mode; // paper texture ~1 mm across
+  const d = s.data.data, wet = s.wet, cov = s.cov, pre = s.pre, W = s.w, T = grainField(), mode = s.mode;
   // On paper still wet from an earlier stroke the paint blooms outward with a softer edge.
   const R = mode === 'paint' ? r * 1.2 : r;
   const x0 = Math.max(0, Math.floor(cx - R)), x1 = Math.min(W - 1, Math.ceil(cx + R)), y0 = Math.max(0, Math.floor(cy - R)), y1 = Math.min(s.h - 1, Math.ceil(cy + R));
@@ -655,23 +673,26 @@ export function paintDab(s, cx, cy, r, amt, pg, grain = .5) {
   if (mode !== 'erase') s.wetBox = growBox(s.wetBox, x0, y0, x1, y1);
   const pr = pg?.rgb;
   for (let y = y0; y <= y1; y++) {
-    const trow = ((y >> 1) & (TOOTH_PX - 1)) * TOOTH_PX;
+    const trow = (((y * .36) | 0) & (TOOTH_PX - 1)) * TOOTH_PX;
     for (let x = x0; x <= x1; x++) {
       const dist = Math.hypot(x - cx, y - cy); if (dist >= R) continue;
       const i = y * W + x, o = i * 4, soaked = mode === 'paint' && wet[i] > 90 && !cov[i], rr = soaked ? R : r; if (dist >= rr) continue;
-      const g = T[trow + ((x >> 1) & (TOOTH_PX - 1))];
-      // the rim is ragged where the paper's high points stay dry; pigment sinks into the low points
-      let f = Math.min(1, (1 - dist / rr) * (soaked ? 2 : 4) - (1 - g) * grain * .35); if (f <= 0) continue;
-      const a = amt * f * (1 - grain * .22 + grain * .45 * (1 - g));
+      const g = T[trow + (((x * .36) | 0) & (TOOTH_PX - 1))];
+      // a softly uneven rim, and pigment settling a little more where the paper is low
+      let f = Math.min(1, (1 - dist / rr) * (soaked ? 1.8 : 3) - (1 - g) * grain * .12); if (f <= 0) continue;
+      const a = amt * f * (1 + grain * .5 * (.5 - g));
       if (mode === 'erase') { d[o + 3] = Math.round(d[o + 3] * (1 - Math.min(1, a))); continue; }
       if (mode === 'blend') { blendPixel(s, x, y, Math.min(1, a)); wet[i] = 255; continue; }
       const c = cov[i] / 255; if (a <= c + .004) continue;
-      const add = a - c; cov[i] = Math.min(255, Math.round(a * 255));
-      const D = d[o + 3] / 255, thinned = wet[i] > 0 && !c; // paint dropped into an earlier wet wash spreads thinner
-      if (D < .004) { d[o] = pr[0]; d[o + 1] = pr[1]; d[o + 2] = pr[2]; d[o + 3] = Math.round(add * 255); }
+      if (!c) pre[i] = wet[i] ? 2 : 1;
+      cov[i] = Math.min(255, Math.round(a * 255));
+      // Worked out from the paper as it was before this stroke, never step by step, so overlapping dabs leave no pattern.
+      const [r0, g0, b0, a0] = beforePixel(s, x, y), D = a0 / 255, wasWet = pre[i] === 2;
+      if (D < .004) { d[o] = pr[0]; d[o + 1] = pr[1]; d[o + 2] = pr[2]; d[o + 3] = Math.round(a * 255); }
       else {
-        if (Math.abs(d[o] - pr[0]) + Math.abs(d[o + 1] - pr[1]) + Math.abs(d[o + 2] - pr[2]) > 6) kmMixInto(d, o, pg, add / ((wet[i] ? D : D * .5) + add)); // a glaze on dry paint sits on top and counts for more
-        d[o + 3] = Math.min(PAINT_MAX_A, d[o + 3] + Math.round(add * 255 * (thinned ? .5 : 1)));
+        d[o] = r0; d[o + 1] = g0; d[o + 2] = b0;
+        if (Math.abs(r0 - pr[0]) + Math.abs(g0 - pr[1]) + Math.abs(b0 - pr[2]) > 6) kmMixInto(d, o, pg, a / ((wasWet ? D : D * .5) + a)); // a glaze on dry paint sits on top and counts for more
+        d[o + 3] = Math.min(PAINT_MAX_A, a0 + Math.round(a * 255 * (wasWet ? .85 : 1))); // paint dropped into a wet wash spreads a little thinner
       }
       wet[i] = 255;
     }
@@ -699,7 +720,7 @@ export function paintTo(s, x, y, r, amt, pg, grain) {
 export function paintEnd(s) {
   const tiles = [];
   if (s.box && s.mode === 'paint') settleWash(s);
-  if (s.box) { const [x0, y0, x1, y1] = s.box; for (let y = y0; y <= y1; y++) s.cov.fill(0, y * s.w + x0, y * s.w + x1 + 1); }
+  if (s.box) { const [x0, y0, x1, y1] = s.box; for (let y = y0; y <= y1; y++) { s.cov.fill(0, y * s.w + x0, y * s.w + x1 + 1); s.pre.fill(0, y * s.w + x0, y * s.w + x1 + 1); } }
   const nx = Math.ceil(s.w / PAINT_TILE);
   for (const [key, before] of s.before) { const tx = key % nx, ty = Math.floor(key / nx); tiles.push({tx, ty, before, after: tileCopy(s, tx, ty)}); }
   s.before = null; s.box = null; s.last = null; s.dirty = true;
@@ -722,13 +743,22 @@ function settleWash(s) {
       d[o + 3] = Math.round(next);
     }
   }
-  // the rim: where the wash is denser than its surroundings (blurred over ~0.5 mm), it gets denser still
+  // where this paint dries it will gather at its rim (done once the whole wet patch dries, so washes that run into
+  // each other while wet dry as one, without a seam between them)
+  s.rims = s.rims || new Uint8Array(s.w * s.h);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const i = y * W + x; if (wet[i]) s.rims[i] = 1; }
+}
+// The rim: where a dried wash is denser than its surroundings (blurred over ~0.7 mm), it gets denser still.
+function dryRims(s, b) {
+  if (!s.rims) return;
+  const x0 = b[0], y0 = b[1], x1 = b[2], y1 = b[3], bw = x1 - x0 + 1, bh = y1 - y0 + 1, d = s.data.data, W = s.w, A = new Float32Array(bw * bh);
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) A[y * bw + x] = d[((y + y0) * W + x + x0) * 4 + 3];
   const R = Math.max(2, Math.round(s.ppm * .7)), B = boxBlur(A, bw, bh, R);
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
-    const i = (y + y0) * W + x + x0; if (!wet[i]) continue;
-    const k = y * bw + x, rim = A[k] - B[k]; if (rim > 0) d[i * 4 + 3] = Math.min(PAINT_MAX_A, Math.round(A[k] + rim * 1.6));
+    const i = (y + y0) * W + x + x0; if (!s.rims[i]) continue; s.rims[i] = 0;
+    const k = y * bw + x, rim = A[k] - B[k]; if (rim > 0) d[i * 4 + 3] = Math.min(PAINT_MAX_A, Math.round(A[k] + rim * .7));
   }
+  s.dirtyBox = growBox(s.dirtyBox, x0, y0, x1, y1);
 }
 function boxBlur(src, w, h, r) {
   const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
@@ -737,11 +767,37 @@ function boxBlur(src, w, h, r) {
   return out;
 }
 // Drying: called a few times a second while any of the surface is wet. Returns false once it is all dry.
+// While the paper is wet, paint keeps flowing a little between wet neighbours, so colours dropped into each other
+// melt together smoothly. Colour moves with the paint (weighted by how much paint each spot holds).
+function paintFlow(s, k) {
+  const b = s.wetBox, d = s.data.data, wet = s.wet, W = s.w, x0 = Math.max(1, b[0]), y0 = Math.max(1, b[1]), x1 = Math.min(W - 2, b[2]), y1 = Math.min(s.h - 2, b[3]);
+  if (x0 > x1 || y0 > y1) return;
+  const bw = x1 - x0 + 3, bh = y1 - y0 + 3, src = new Uint8ClampedArray(bw * bh * 4);
+  for (let y = 0; y < bh; y++) src.set(d.subarray(((y + y0 - 1) * W + x0 - 1) * 4, ((y + y0 - 1) * W + x1 + 2) * 4), y * bw * 4);
+  let touched = false;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const i = y * W + x; if (!wet[i]) continue;
+    const q = ((y - y0 + 1) * bw + x - x0 + 1) * 4, me = src[q + 3];
+    let r = src[q] * me, g = src[q + 1] * me, bl = src[q + 2] * me, a = me, n = 1;
+    for (const [dq, dj] of [[-4, -1], [4, 1], [-bw * 4, -W], [bw * 4, W]]) {
+      if (!wet[i + dj]) continue; const o = q + dq, w = src[o + 3];
+      r += src[o] * w; g += src[o + 1] * w; bl += src[o + 2] * w; a += w; n++;
+    }
+    if (n === 1) continue;
+    const m = k * wet[i] / 255, avg = a / n, o = i * 4, na = me + (avg - me) * m;
+    if (a > 0 && Math.abs(na - me) + (me ? 0 : 1) > .3) {
+      const t = me ? m * .5 : 1; d[o] += (r / a - d[o]) * t; d[o + 1] += (g / a - d[o + 1]) * t; d[o + 2] += (bl / a - d[o + 2]) * t;
+      d[o + 3] = Math.round(na); touched = true;
+    }
+  }
+  if (touched) s.dirtyBox = growBox(s.dirtyBox, x0, y0, x1, y1);
+}
 export function paintDry(s, seconds) {
   const b = s.wetBox; if (!b) return false;
+  if (!s.before) for (let k = 0; k < 3; k++) paintFlow(s, .45); // not while a stroke is being painted on this surface
   const step = Math.max(1, Math.round(255 * seconds / WET_SECONDS)), wet = s.wet; let any = false;
   for (let y = b[1]; y <= b[3]; y++) for (let i = y * s.w + b[0], e = y * s.w + b[2]; i <= e; i++) if (wet[i]) { wet[i] = wet[i] > step ? wet[i] - step : 0; any = any || wet[i] > 0; }
-  if (!any) s.wetBox = null;
+  if (!any) { dryRims(s, b); s.wetBox = null; }
   return any;
 }
 // Show what changed: copy the changed part of the surface's pixels onto its canvas.
@@ -1046,7 +1102,37 @@ dialog.nb-studio .nb-other-colour{color:var(--text)}
 dialog.nb-studio .nb-hover.nb-erase{border-color:#fff}
 dialog.nb-studio .note-metadata{background:var(--st-bar);color:var(--text);border-left:1px solid var(--st-line)}
 dialog.nb-studio .note-metadata select,dialog.nb-studio .note-metadata input,dialog.nb-studio .note-metadata textarea{background:var(--st-bg);color:var(--text);border:1px solid #ffffff24;border-radius:9px}
-@media (prefers-reduced-motion:reduce){dialog.nb-studio *{transition:none!important}}
+@media (prefers-reduced-motion:reduce){dialog.nb-studio *{transition:none!important}.nb-flash{animation:none}}
+dialog.nb-studio .note-heading.nb-titled{display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 auto}
+dialog.nb-studio .note-heading.nb-titled h2{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+dialog.nb-studio .note-heading .note-subject{flex:1 1 auto;min-width:80px;max-width:640px;font-size:15px!important;font-weight:650;line-height:1.2;padding:6px 8px!important;margin:0!important;border-radius:8px;text-overflow:ellipsis;background:transparent!important}
+dialog.nb-studio .note-heading .note-subject:focus{background:var(--st-raise)!important;outline:none}
+dialog.nb-studio .note-heading .note-status{white-space:nowrap;font-size:12px}
+dialog.nb-studio .note-head{min-height:48px;padding-top:4px;padding-bottom:4px}
+dialog.nb-studio .note-toolbar{padding:5px 8px}
+dialog.nb-studio .nb-tools{flex-wrap:wrap;gap:5px}
+dialog.nb-studio .nb-tools button{min-width:36px;min-height:38px;padding:0 6px}
+dialog.nb-studio .nb-swatch{min-width:28px!important;width:28px}
+dialog.nb-studio .nb-range input{width:84px;margin:0}
+dialog.nb-studio .nb-range{padding:0 6px 0 4px;gap:0}
+dialog.nb-studio .nb-range>span{display:none}
+dialog.nb-studio .nb-widths:not([hidden]){display:flex;gap:2px}
+dialog.nb-studio .nb-tools .nb-width{min-width:30px;padding:0 5px;font-variant-numeric:tabular-nums;font-size:12px}
+dialog.nb-studio .nb-pages-btn{gap:6px;padding:0 8px!important}
+dialog.nb-studio .nb-pages-btn .nb-count{padding:0;color:inherit}
+dialog.nb-studio .nb-view{font-variant-numeric:tabular-nums;min-width:56px!important}
+dialog.nb-studio .nb-view-row{display:flex;gap:6px;margin-bottom:8px}
+dialog.nb-studio .nb-pop .nb-group{display:flex;gap:6px;background:none;border:0;padding:0}
+dialog.nb-studio .nb-pop .nb-ib{padding:0 12px!important;min-height:38px}
+.nb-flash{position:fixed;left:50%;top:22%;transform:translateX(-50%);z-index:60;padding:8px 18px;border-radius:999px;background:#1e2126e6;color:#fff;font:600 14px -apple-system,system-ui,sans-serif;pointer-events:none;animation:nbflash .9s ease forwards}
+@keyframes nbflash{0%{opacity:0;transform:translate(-50%,6px)}15%{opacity:1;transform:translate(-50%,0)}75%{opacity:1}100%{opacity:0}}
+dialog.nb-studio .nb-quick{padding:10px;display:grid;gap:8px}
+dialog.nb-studio .nb-quick h3{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+dialog.nb-studio .nb-quick-row{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}
+dialog.nb-studio .nb-quick-row button{min-width:42px;min-height:42px;background:transparent}
+dialog.nb-studio .nb-quick-row .nb-tool[aria-pressed=true]{background:var(--st-accent);color:var(--st-on-accent)}
+dialog.nb-studio .nb-quick-row .nb-width{padding:0 10px;font-size:13px}
+@media (max-width:600px){dialog.nb-studio .note-heading .note-status{display:none}}
 @media (max-width:600px){dialog.nb-studio .note-toolbar{padding:6px 0 8px}dialog.nb-studio .nb-tools{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:0 8px;scroll-padding:0 8px}dialog.nb-studio .nb-tools::-webkit-scrollbar{display:none}dialog.nb-studio .nb-group{flex:none}}
 `;
 let styleAdded = false;
@@ -1141,7 +1227,7 @@ const OLD_DEFAULTS = {ink: '#1b2a38', highlighter: '#ffe14d'};
 // Every tool, its icon and its starting settings. Sizes are millimetres on paper: [default, min, max, step].
 export const TOOLS = {
   pencil: {label: 'Pencil', icon: '✏', size: [.5, .1, 3, .05], opacity: .9, smoothing: .2, pressure: .8, curve: 1, taper: 0, tilt: .7, grain: .6},
-  technical: {label: 'Technical pen', icon: '✎', size: [.35, .1, 2, .05], opacity: 1, smoothing: .35, pressure: 0, curve: 1, taper: 0},
+  technical: {label: 'Technical pen', icon: '✎', size: [.3, .1, 2, .05], opacity: 1, smoothing: .35, pressure: 0, curve: 1, taper: 0},
   fountain: {label: 'Fountain pen', icon: '✒', size: [1, .3, 4, .1], opacity: 1, smoothing: .45, pressure: .6, curve: 1, taper: .45, nib: -1, contrast: .75},
   marker: {label: 'Marker', icon: '▮', size: [2.5, .5, 8, .1], opacity: .75, smoothing: .4, pressure: .2, curve: 1, taper: 0},
   highlighter: {label: 'Highlighter', icon: '▍', size: [5, 2, 12, .5], opacity: .4, smoothing: .5, pressure: 0, curve: 1, taper: 0},
@@ -1192,6 +1278,9 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   setTimeout(() => { try { toothMap(); } catch {} }, 400); // the pencil's paper, made before the first stroke needs it
   if (!styleAdded) { const s = el('style'); s.textContent = STYLE; document.head.append(s); styleAdded = true; }
   const studio = (toolbar || element)?.closest?.('dialog'); studio?.classList.add('nb-studio'); // the Journal's dark workspace
+  // The title moves up into the header bar, so the page gets the room (it goes back when the Journal closes).
+  const subject = studio?.querySelector('.note-subject'), heading = studio?.querySelector('.note-heading'), subjectHome = subject && [subject.parentNode, subject.nextSibling];
+  if (subject && heading) { heading.prepend(subject); heading.classList.add('nb-titled'); }
   const byId = new Map(assets.map(a => [a.id, a]));
   const root = el('div', null, 'nb'); root.setAttribute('aria-label', 'Notebook pages');
   // The Journal scrolls its own pages, so a PDF can sit beside them (or above them on a phone) without scrolling away.
@@ -1220,8 +1309,14 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const colorGroup = el('div', null, 'nb-group'), tuneGroup = el('div', null, 'nb-group');
   const sizeRange = rangeControl('Size', v => { settings[tool].size = v; saveTools(); }), alphaRange = rangeControl('Opacity', v => { settings[tool][tool === 'blender' ? 'strength' : 'opacity'] = v; saveTools(); });
   const tuneBtn = button('Tool settings', () => tunePanel(), {text: '', icon: 'tune'});
-  tuneGroup.append(sizeRange.wrap, alphaRange.wrap, tuneBtn);
+  // Technical pens come in fixed, reliable widths (in mm), like a set of real ones.
+  const PEN_WIDTHS = [.3, .5, .8, 1.2], widthGroup = el('div', null, 'nb-widths'), widthBtns = PEN_WIDTHS.map(w => {
+    const b = button(`Pen width ${w} mm`, () => { settings[tool].size = w; saveTools(); renderControls(); }, {text: String(w), cls: 'nb-width'});
+    widthGroup.append(b); return b;
+  });
+  tuneGroup.append(sizeRange.wrap, widthGroup, tuneBtn);
   const undoBtn = button('Undo', () => undo(), {text: '↶'}), redoBtn = button('Redo', () => redoStep(), {text: '↷'});
+  const viewBtn = button('View: zoom, whole page, finger drawing', () => viewPanel(), {text: '100%', cls: 'nb-view'});
   const zoomOut = button('Zoom out', () => setZoom(zoom / 1.25), {text: '−'}), zoomLabel = button('Zoom to page width', () => { fitWhole = false; setZoom(1); }, {text: '100%'}), zoomIn = button('Zoom in', () => setZoom(zoom * 1.25), {text: '+'});
   const rulerBtn = button('Guides: ruler, set square, protractor', () => toggleRuler(), {text: '📐', pressed: false}), pdfBtn = button('PDF beside the page', () => pdfPanel(), {text: '', icon: 'split', pressed: false});
   const pictureBtn = button('Insert a picture', () => pickPicture(), {text: '', icon: 'picture'});
@@ -1232,7 +1327,14 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const fitBtn = button('Show the whole page', () => { fitWhole = !fitWhole; fitBtn.setAttribute('aria-pressed', String(fitWhole)); setZoom(1); scrollToPage(current); }, {text: '', icon: 'fit', pressed: false});
   const group = (...xs) => { const g = el('div', null, 'nb-group'); g.append(...xs); return g; };
   if (single) { pageCount.hidden = addBtn.hidden = pagesBtn.hidden = true; }
-  tools.append(toolGroup, colorGroup, tuneGroup, group(undoBtn, redoBtn), group(zoomOut, zoomLabel, zoomIn), group(rulerBtn, pdfBtn, pictureBtn), group(pageCount, addBtn, pagesBtn, paperBtn, layersBtn), group(fingerBtn, fitBtn));
+  // One row: what is used all the time is on it; zoom, whole page and finger drawing sit behind the zoom button.
+  pagesBtn.replaceChildren(pageCount); pagesBtn.classList.remove('nb-only'); pagesBtn.classList.add('nb-pages-btn');
+  tools.append(toolGroup, colorGroup, tuneGroup, group(undoBtn, redoBtn), group(rulerBtn, pdfBtn, pictureBtn), group(pagesBtn, addBtn, paperBtn, layersBtn, viewBtn));
+  function viewPanel() {
+    const p = openPanel(viewBtn, 'View'), row = el('div', null, 'nb-view-row');
+    row.append(zoomOut, zoomLabel, zoomIn); p.append(row, group(fitBtn, fingerBtn));
+    for (const [b, t] of [[fitBtn, 'Whole page'], [fingerBtn, 'Draw with finger']]) { b.querySelector('span')?.remove(); b.append(el('span', t)); b.classList.remove('nb-only'); }
+  }
   toolbar.replaceChildren(tools);
   function rangeControl(label, onInput) {
     const wrap = el('label', null, 'nb-range'), text = el('span', label), input = el('input');
@@ -1261,7 +1363,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function renderControls() {
     const set = settings[tool], d = TOOLS[tool];
     colorGroup.replaceChildren(); colorGroup.hidden = !(INK.includes(tool) || tool === 'highlighter' || tool === 'watercolour');
-    const quick = tool === 'highlighter' ? HIGHLIGHTS : tool === 'watercolour' ? WASHES.map(w => w[0]) : PENS;
+    const quick = (tool === 'highlighter' ? HIGHLIGHTS : tool === 'watercolour' ? WASHES.map(w => w[0]) : PENS).slice(0, 5);
     if (!colorGroup.hidden) {
       for (const c of quick) {
         const b = button('Colour ' + colourName(c), () => setColor(c), {text: '', cls: 'nb-swatch', pressed: set.color === c});
@@ -1271,10 +1373,13 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       const allBtn = button('All colours', () => palettePanel(allBtn), {text: '', cls: 'nb-swatch nb-all-colours', pressed: !quick.includes(set.color)});
       const cur = el('i'); cur.style.setProperty('--c', set.color); allBtn.append(cur); colorGroup.append(allBtn);
     }
-    sizeRange.wrap.hidden = !d.size;
+    const fixed = tool === 'technical';
+    if (fixed && !PEN_WIDTHS.some(w => Math.abs(set.size - w) < .001)) { set.size = PEN_WIDTHS.reduce((a, w) => Math.abs(w - set.size) < Math.abs(a - set.size) ? w : a); saveTools(); }
+    sizeRange.wrap.hidden = !d.size || fixed; widthGroup.hidden = !fixed;
+    widthBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(fixed && Math.abs(set.size - PEN_WIDTHS[i]) < .001)));
     if (d.size) Object.assign(sizeRange.input, {min: d.size[1], max: d.size[2], step: d.size[3], value: set.size});
     const alphaKey = tool === 'blender' ? 'strength' : 'opacity';
-    alphaRange.wrap.hidden = !(alphaKey in set); alphaRange.text.textContent = tool === 'blender' ? 'Strength' : tool === 'eraser' ? 'Hardness' : tool === 'watercolour' ? 'Paint load' : 'Opacity';
+    alphaRange.wrap.hidden = true; // opacity, strength and paint load live in Tune, to keep the toolbar to one row alphaRange.text.textContent = tool === 'blender' ? 'Strength' : tool === 'eraser' ? 'Hardness' : tool === 'watercolour' ? 'Paint load' : 'Opacity';
     alphaRange.input.setAttribute('aria-label', alphaRange.text.textContent);
     if (alphaKey in set) Object.assign(alphaRange.input, {min: .05, max: 1, step: .05, value: set[alphaKey]});
     tuneBtn.hidden = false;
@@ -1313,7 +1418,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (e.view.w !== w || e.view.h !== h) { e.view.w = w; e.view.h = h; e.view.wrap.style.width = w + 'px'; e.view.wrap.style.height = h + 'px'; e.view.painted = false; e.view.repaint = null; }
       e.view.svg.setAttribute('viewBox', `0 0 ${e.page.mm[0]} ${e.page.mm[1]}`); e.view.svg.setAttribute('preserveAspectRatio', 'none');
     }
-    zoomLabel.textContent = Math.round(zoom * 100) + '%';
+    zoomLabel.textContent = viewBtn.textContent = Math.round(zoom * 100) + '%';
     paintVisible();
   }
   // The part of a page to keep in pixels: all of it when that fits the memory budget, otherwise the visible part
@@ -1442,11 +1547,61 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   root.addEventListener('touchmove', ev => {
     if (pinch && ev.touches.length >= 2) {
       const i = touchInfo(ev); ev.preventDefault();
-      if (pinch.d && i.d) { const z = pinch.zoom * i.d / pinch.d; if (Math.abs(z - zoom) > .01) setZoomLive(z, [i.x, i.y]); }
+      // zoom only once the fingers clearly spread or close, so a two-finger tap (undo) leaves the zoom alone
+      if (pinch.d && i.d && (pinch.zooming || Math.abs(i.d / pinch.d - 1) > .05)) { pinch.zooming = true; const z = pinch.zoom * i.d / pinch.d; if (Math.abs(z - zoom) > .01) setZoomLive(z, [i.x, i.y]); }
       scroller.scrollBy(pinch.x - i.x, pinch.y - i.y); pinch.x = i.x; pinch.y = i.y; return;
     }
     if (inking || finger || [...ev.changedTouches].some(t => t.touchType === 'stylus')) ev.preventDefault();
   }, {passive: false});
+  // ---- finger shortcuts: two-finger tap undoes, three-finger tap redoes; touch and hold with a finger opens the
+  // quick tools (the web cannot hear the Apple Pencil Pro's squeeze, so the hold stands in for it).
+  let tap = null, hold = null;
+  const clearHold = () => { if (hold) { clearTimeout(hold.timer); hold = null; } };
+  root.addEventListener('touchstart', ev => {
+    if ([...ev.touches].some(t => t.touchType === 'stylus')) { tap = null; clearHold(); return; }
+    const now = performance.now();
+    if (!tap || ev.touches.length === ev.changedTouches.length) tap = {t: now, n: 0, moved: 0, pts: new Map()};
+    for (const t of ev.changedTouches) tap.pts.set(t.identifier, [t.clientX, t.clientY]);
+    tap.n = Math.max(tap.n, ev.touches.length);
+    clearHold();
+    if (ev.touches.length === 1 && !finger) { const t = ev.touches[0]; hold = {x: t.clientX, y: t.clientY, timer: setTimeout(() => { const h = hold; hold = null; tap = null; if (h && !destroyed) quickTools(h.x, h.y); }, 500)}; }
+  }, {passive: true});
+  root.addEventListener('touchmove', ev => {
+    for (const t of ev.changedTouches) { const p = tap?.pts.get(t.identifier); if (p) tap.moved = Math.max(tap.moved, Math.hypot(t.clientX - p[0], t.clientY - p[1])); }
+    if (hold && tap?.moved > 10) clearHold();
+  }, {passive: true});
+  root.addEventListener('touchend', ev => {
+    clearHold();
+    if (ev.touches.length || !tap) return;
+    const t = tap; tap = null;
+    if (performance.now() - t.t < 350 && t.moved < 14 && (t.n === 2 || t.n === 3) && !inking?.pen) { if (t.n === 2) { undo(); flash('Undo'); } else { redoStep(); flash('Redo'); } }
+  });
+  root.addEventListener('touchcancel', () => { tap = null; clearHold(); });
+  function flash(text) {
+    const f = el('div', text, 'nb-flash'); f.setAttribute('role', 'status'); (element.closest('dialog') || document.body).append(f);
+    setTimeout(() => f.remove(), 900);
+  }
+  // The quick tools: every tool, the colours for the tool in use and, for the technical pen, its widths, right under the finger.
+  function quickTools(x, y) {
+    const p = openPanel({getBoundingClientRect: () => ({left: x - 150, top: y, right: x + 150, bottom: y + 8})}, 'Quick tools');
+    p.classList.add('nb-quick');
+    const draw = () => {
+      p.querySelectorAll('.nb-quick-row').forEach(r => r.remove());
+      const row = cls => { const r = el('div', null, 'nb-quick-row ' + cls); p.append(r); return r; };
+      const tr = row('tools');
+      for (const [id, d] of Object.entries(TOOLS)) tr.append(button(d.label, () => { setTool(id); draw(); }, {text: '', icon: id, cls: 'nb-tool', pressed: id === tool}));
+      const set = settings[tool];
+      if (INK.includes(tool) || tool === 'highlighter' || tool === 'watercolour') {
+        const cr = row('colours');
+        for (const c of tool === 'highlighter' ? HIGHLIGHTS : tool === 'watercolour' ? WASHES.map(w => w[0]) : PENS) {
+          const b = button('Colour ' + colourName(c), () => { setColor(c); closePanels(); }, {text: '', cls: 'nb-swatch', pressed: set.color === c});
+          const dot = el('i'); dot.style.setProperty('--c', c); b.append(dot); cr.append(b);
+        }
+      }
+      if (tool === 'technical') { const wr = row('widths'); for (const w of PEN_WIDTHS) wr.append(button(`Pen width ${w} mm`, () => { set.size = w; saveTools(); renderControls(); closePanels(); }, {text: w + ' mm', cls: 'nb-width', pressed: Math.abs(set.size - w) < .001})); }
+    };
+    draw();
+  }
   const endPinch = ev => { if (pinch && ev.touches.length < 2) { pinch = null; for (const x of entries) if (x.view.stale) { x.view.stale = false; x.view.painted = false; } paintVisible(); drawOverlays(); positionBar(); } };
   root.addEventListener('touchend', endPinch); root.addEventListener('touchcancel', endPinch);
   // While pinching only the page sizes change (the pixels stretch for a moment); the sharp redraw follows on release.
@@ -1462,7 +1617,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (x.view.rect) { const r = x.view.rect; Object.assign(r, {x: r.x * f, y: r.y * f, w: r.w * f, h: r.h * f, k: r.k / f}); for (const c of canvasesOf(x)) Object.assign(c.style, {left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px'}); }
       x.view.painted = x.view.painted && !!x.view.rect; x.view.stale = true;
     }
-    zoomLabel.textContent = Math.round(zoom * 100) + '%';
+    zoomLabel.textContent = viewBtn.textContent = Math.round(zoom * 100) + '%';
     const r1 = e.view.wrap.getBoundingClientRect(); scroller.scrollLeft += r1.left + fx * r1.width - at[0]; scroller.scrollTop += r1.top + fy * r1.height - at[1];
   }
 
@@ -1755,14 +1910,21 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       let b = paintFlush(sf); if (!b) return;
       const c = e.view.layers.get(layer.id); if (!c || !e.view.painted) return;
       b = [Math.max(0, b[0] - 1), Math.max(0, b[1] - 1), Math.min(sf.w - 1, b[2] + 1), Math.min(sf.h - 1, b[3] + 1)];
-      const lc = c.getContext('2d'), kx = e.page.mm[0] / sf.w, ky = e.page.mm[1] / sf.h, bw = b[2] - b[0] + 1, bh = b[3] - b[1] + 1;
-      lc.setTransform(...transformFor(e)); lc.clearRect(b[0] * kx, b[1] * ky, bw * kx, bh * ky);
-      lc.imageSmoothingQuality = 'high'; lc.drawImage(sf.canvas, b[0], b[1], bw, bh, b[0] * kx, b[1] * ky, bw * kx, bh * ky);
+      const lc = c.getContext('2d'), kx = e.page.mm[0] / sf.w, ky = e.page.mm[1] / sf.h;
+      // Replace exactly the screen pixels that changed (snapped to whole pixels), drawing from a slightly larger piece of
+      // the paint so its smoothed edges have their real neighbours: no seams where one update meets the next.
+      lc.setTransform(...transformFor(e)); const m = lc.getTransform();
+      const X0 = Math.floor(b[0] * kx * m.a + m.e), Y0 = Math.floor(b[1] * ky * m.d + m.f), X1 = Math.ceil((b[2] + 1) * kx * m.a + m.e), Y1 = Math.ceil((b[3] + 1) * ky * m.d + m.f);
+      const s0 = [Math.max(0, b[0] - 3), Math.max(0, b[1] - 3)], s1 = [Math.min(sf.w, b[2] + 4), Math.min(sf.h, b[3] + 4)];
+      lc.setTransform(1, 0, 0, 1, 0, 0); lc.save(); lc.beginPath(); lc.rect(X0, Y0, X1 - X0, Y1 - Y0); lc.clip(); lc.clearRect(X0, Y0, X1 - X0, Y1 - Y0);
+      lc.imageSmoothingQuality = 'high';
+      lc.drawImage(sf.canvas, s0[0], s0[1], s1[0] - s0[0], s1[1] - s0[1], s0[0] * kx * m.a + m.e, s0[1] * ky * m.d + m.f, (s1[0] - s0[0]) * kx * m.a, (s1[1] - s0[1]) * ky * m.d);
+      lc.restore(); lc.setTransform(m);
     }
     function endPaint() {
       const a = active; if (!a?.paint) return;
       active = null; pointer = null; inking = null; cancelAnimationFrame(frame); frame = 0;
-      const tiles = paintEnd(a.surf); showPaint(entry, a.layer, a.surf); keepDrying(entry, a.layer, a.surf);
+      const tiles = paintEnd(a.surf); showPaint(entry, a.layer, a.surf); keepDrying(entry, a.layer, a.surf, () => showPaint(entry, a.layer, a.surf));
       if (tiles.length) commit({type: 'paint', entry, surf: a.surf, tiles});
     }
     wrap.addEventListener('pointerdown', ev => {
@@ -2104,10 +2266,10 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   }
   // Wet paper dries a few times a second; nothing runs once every page is dry.
   const drying = new Map(); let dryTimer = 0;
-  function keepDrying(e, layer, sf) {
-    drying.set(sf, {e, layer}); if (dryTimer) return;
+  function keepDrying(e, layer, sf, show) {
+    drying.set(sf, {e, layer, show}); if (dryTimer) return;
     dryTimer = setInterval(() => {
-      for (const [sf2] of drying) if (!paintDry(sf2, .25)) drying.delete(sf2);
+      for (const [sf2, w] of drying) { const still = paintDry(sf2, .25); w.show?.(); if (!still) drying.delete(sf2); }
       if (!drying.size || destroyed) { clearInterval(dryTimer); dryTimer = 0; }
     }, 250);
   }
@@ -2521,7 +2683,8 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     state: () => ({tool, zoom, ruler: ruler && {kind: ruler.kind || 'ruler', cx: ruler.cx, cy: ruler.cy, angle: ruler.angle, h: ruler.h, page: entries.indexOf(ruler.entry)}, selected: sel ? sel.strokes.size : 0, selectedPictures: sel ? sel.images.size : 0, settings}),
     setRuler(r) { ruler = {kind: 'ruler', ...ruler, ...r, entry: entries[r.page ?? current], len: ruler?.len ?? 150, h: 14}; rulerBtn.setAttribute('aria-pressed', 'true'); drawOverlays(); },
     destroy() {
-      destroyed = true; studio?.classList.remove('nb-studio'); clearTimeout(timer); closePanels(); resize.disconnect(); bar.remove(); closePdf(); host?.classList.remove('nb-host'); element.classList.remove('nb-element');
+      destroyed = true; studio?.classList.remove('nb-studio');
+      if (subject && subjectHome?.[0]?.isConnected) { subjectHome[0].insertBefore(subject, subjectHome[1]?.parentNode === subjectHome[0] ? subjectHome[1] : null); heading?.classList.remove('nb-titled'); } clearTimeout(timer); closePanels(); resize.disconnect(); bar.remove(); closePdf(); host?.classList.remove('nb-host'); element.classList.remove('nb-element');
       scroller.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); document.removeEventListener('visibilitychange', onHide); removeEventListener('pagehide', onHide);
       for (const e of entries) for (const c of canvasesOf(e)) c.width = c.height = 0;
       element.replaceChildren(); toolbar.replaceChildren();
