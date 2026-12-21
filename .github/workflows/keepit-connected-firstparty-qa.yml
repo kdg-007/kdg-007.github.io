@@ -259,6 +259,8 @@ jobs:
         run: node partners/connected/keepit-write-beside.browser.mjs
       - name: Handwritten notebook (pages, templates, named styles, round trip) on iPad and iPhone sizes
         run: node --test partners/connected/keepit-notebook.unit.mjs && node partners/connected/keepit-notebook.browser.mjs
+      - name: Journal shortcuts (two/three-finger tap undo/redo, hold for quick tools, one-row toolbar)
+        run: node partners/connected/keepit-journal-shortcuts.browser.mjs
       - name: Watercolour in the Journal (pigment mixing, wet and dry, undo, reopen)
         run: node partners/connected/keepit-watercolour.browser.mjs
       - name: Write by hand in the note editor (pages only, autosave, reopen)
