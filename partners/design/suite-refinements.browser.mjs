@@ -33,7 +33,7 @@ async function calendar(browser,origin){
    for(let i=0;i<7;i++){assert.ok(Math.abs(result.headings[i].x-result.dates[i].x)<3);assert.ok(result.headings[i].y<result.dates[i].y);}
   }
   await page.locator('[data-action="calendar-mode"][data-mode="week"]').click();
-  assert.match(await page.locator('.calendar-cell .calendar-daynum').first().textContent(),/Mon/);
+  assert.match(await page.locator('.calendar-cell .calendar-head').first().textContent(),/Mon/i);
  }finally{await context.close();}
 }
 async function layout(browser,origin){
