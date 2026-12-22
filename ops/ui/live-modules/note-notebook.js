@@ -951,6 +951,9 @@ const STYLE = `
 .nb-ref-scroll.nb-capturing{touch-action:none;cursor:crosshair}
 .nb-ref-page{position:relative;margin:8px auto;background:#fff;box-shadow:0 1px 3px #0003}
 .nb-ref-page canvas{position:absolute;inset:0;width:100%;height:100%}
+.nb-ref-page canvas.nb-ref-detail{inset:auto}
+.nb-ref-scroll{touch-action:pan-x pan-y}
+.nb-ref-scroll>div{transform-origin:0 0;will-change:auto}
 .nb-divider{flex:0 0 12px;cursor:col-resize;background:#dfe6e9;touch-action:none;position:relative}
 .nb-divider::after{content:"";position:absolute;inset:40% 4px;border-radius:2px;background:#9fb0b8}
 .nb-stack .nb-divider{cursor:row-resize}.nb-stack .nb-divider::after{inset:4px 40%}
@@ -1539,7 +1542,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   let pinch = null;
   const touchInfo = ev => { const t = [...ev.touches]; return {x: t.reduce((a, p) => a + p.clientX, 0) / t.length, y: t.reduce((a, p) => a + p.clientY, 0) / t.length, d: t.length > 1 ? Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) : 0}; };
   root.addEventListener('touchstart', ev => {
-    if (ev.touches.length >= 2 && ![...ev.touches].some(t => t.touchType === 'stylus') && !inking?.pen) {
+    if (ev.touches.length >= 2 && ![...ev.touches].some(t => t.touchType === 'stylus') && !inking?.pen && !refPane.contains(ev.target)) {
       if (inking?.touch) inking.cancel();
       const i = touchInfo(ev); pinch = {...i, zoom}; ev.preventDefault();
     }
@@ -1558,7 +1561,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   let tap = null, hold = null;
   const clearHold = () => { if (hold) { clearTimeout(hold.timer); hold = null; } };
   root.addEventListener('touchstart', ev => {
-    if ([...ev.touches].some(t => t.touchType === 'stylus')) { tap = null; clearHold(); return; }
+    if ([...ev.touches].some(t => t.touchType === 'stylus') || refPane.contains(ev.target)) { tap = null; clearHold(); return; }
     const now = performance.now();
     if (!tap || ev.touches.length === ev.changedTouches.length) tap = {t: now, n: 0, moved: 0, pts: new Map()};
     for (const t of ev.changedTouches) tap.pts.set(t.identifier, [t.clientX, t.clientY]);
@@ -2360,7 +2363,8 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const keepBtn = button('Add this PDF to your library', () => addToLibrary(), {text: 'Library', icon: 'library'}); keepBtn.hidden = true;
   const captureHint = el('div', '', 'nb-ref-hint'); captureHint.setAttribute('role', 'status'); captureHint.hidden = true;
   const refHead = el('div', null, 'nb-ref-head');
-  refHead.append(refName, refPageNo, refCount, button('Zoom the PDF out', () => setRefZoom(ref.zoom / 1.25), {text: '−'}), button('Zoom the PDF in', () => setRefZoom(ref.zoom * 1.25), {text: '+'}),
+  const refZoomOut = button('Zoom the PDF out', () => setRefZoom(ref.zoom / 1.25), {text: '−'}), refZoomIn = button('Zoom the PDF in', () => setRefZoom(ref.zoom * 1.25), {text: '+'});
+  refHead.append(refName, refPageNo, refCount, refZoomOut, refZoomIn,
     captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: '', icon: 'pdf'}), button('Close the PDF', () => closePdf(), {text: '✕'}), captureHint);
   refPane.append(refHead, refScroll);
   async function pdfPanel() {
@@ -2416,7 +2420,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   }
   function closePdf() {
     refToken++; setCapturing(false); ref?.task?.destroy?.();
-    for (const sl of ref?.slots || []) if (sl.canvas) sl.canvas.width = sl.canvas.height = 0;
+    for (const sl of ref?.slots || []) { if (sl.canvas) sl.canvas.width = sl.canvas.height = 0; if (sl.detail) sl.detail.width = sl.detail.height = 0; }
     ref = null; refPages.replaceChildren(); refPane.hidden = divider.hidden = true; pdfBtn.setAttribute('aria-pressed', 'false'); layoutSplit();
   }
   async function addToLibrary() {
@@ -2441,16 +2445,66 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     divider.addEventListener('pointermove', move); divider.addEventListener('pointerup', up); divider.addEventListener('pointercancel', up);
   });
   divider.addEventListener('keydown', ev => { const d = {ArrowLeft: -.05, ArrowUp: -.05, ArrowRight: .05, ArrowDown: .05}[ev.key]; if (d) { ev.preventDefault(); split = Math.max(.2, Math.min(.8, split + (side === 'right' ? -d : d))); layoutSplit(); } });
-  function refBase() { return Math.max(.2, (refScroll.clientWidth - 20) / Math.max(...ref.slots.map(sl => sl.w))); }
+  // Every page fits the pane's width at 100%, whatever its paper size, so a small page is as readable as a large one.
+  const refBase = sl => Math.max(.05, (refScroll.clientWidth - 20) / sl.w);
   function sizeRefPages() {
-    if (!ref) return; const k = refBase() * ref.zoom;
-    for (const sl of ref.slots) { sl.el.style.width = Math.round(sl.w * k) + 'px'; sl.el.style.height = Math.round(sl.h * k) + 'px'; }
+    if (!ref) return;
+    for (const sl of ref.slots) { const k = refBase(sl) * ref.zoom; sl.el.style.width = Math.round(sl.w * k) + 'px'; sl.el.style.height = Math.round(sl.h * k) + 'px'; }
+    refPages.style.width = ref.zoom > 1 ? Math.round((refScroll.clientWidth - 20) * ref.zoom + 20) + 'px' : '';
     renderRefVisible();
   }
-  function setRefZoom(z) {
-    if (!ref) return; const at = refScroll.scrollTop / Math.max(1, refScroll.scrollHeight);
-    ref.zoom = Math.max(.5, Math.min(5, z)); sizeRefPages(); refScroll.scrollTop = at * refScroll.scrollHeight; renderRefVisible();
+  // Zoom keeps the point under the fingers (or the middle of the pane) where it is.
+  const REF_ZOOM = [.5, 6];
+  function setRefZoom(z, at) {
+    if (!ref) return;
+    const r = refScroll.getBoundingClientRect(), fx = at ? at[0] - r.left : r.width / 2, fy = at ? at[1] - r.top : r.height / 2;
+    const cx = refScroll.scrollLeft + fx, cy = refScroll.scrollTop + fy, old = ref.zoom;
+    ref.zoom = Math.max(REF_ZOOM[0], Math.min(REF_ZOOM[1], z)); const f = ref.zoom / old;
+    sizeRefPages(); refScroll.scrollLeft = cx * f - fx; refScroll.scrollTop = cy * f - fy; renderRefVisible();
+    zoomRefLabel();
   }
+  const zoomRefLabel = () => { refZoomOut.title = refZoomIn.title = 'PDF at ' + Math.round((ref?.zoom || 1) * 100) + '%'; };
+  // ---- pinch to zoom the PDF (fingers; the pencil still captures), double-tap to zoom in or back, ctrl/⌘ + scroll or a
+  // trackpad pinch on a Mac. The pages stretch live under the fingers and are redrawn sharply when the fingers lift.
+  let refPinch = null, refTap = 0;
+  const refFingers = ev => { const t = [...ev.touches]; return {x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2, d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)}; };
+  refScroll.addEventListener('touchstart', ev => {
+    if (!ref || ev.touches.length !== 2 || [...ev.touches].some(t => t.touchType === 'stylus')) return;
+    ev.preventDefault(); if (marq) { marq.box.remove(); marq = null; }
+    const f = refFingers(ev), r = refScroll.getBoundingClientRect();
+    refPinch = {...f, s: 1, ox: refScroll.scrollLeft + f.x - r.left, oy: refScroll.scrollTop + f.y - r.top, last: f};
+    refPages.style.transformOrigin = refPinch.ox + 'px ' + refPinch.oy + 'px';
+  }, {passive: false});
+  refScroll.addEventListener('touchmove', ev => {
+    if (!refPinch || ev.touches.length < 2) return; ev.preventDefault();
+    const f = refFingers(ev); refPinch.last = f;
+    refPinch.s = Math.max(REF_ZOOM[0] / ref.zoom, Math.min(REF_ZOOM[1] / ref.zoom, f.d / refPinch.d));
+    refPages.style.transform = `translate(${f.x - refPinch.x}px, ${f.y - refPinch.y}px) scale(${refPinch.s})`;
+  }, {passive: false});
+  const endRefPinch = ev => {
+    if (refPinch && ev.touches.length < 2) {
+      const p = refPinch; refPinch = null; refPages.style.transform = ''; refPages.style.transformOrigin = '';
+      if (!ref) return;
+      const r = refScroll.getBoundingClientRect(), old = ref.zoom;
+      ref.zoom = Math.max(REF_ZOOM[0], Math.min(REF_ZOOM[1], old * p.s)); const k = ref.zoom / old;
+      sizeRefPages(); refScroll.scrollLeft = p.ox * k - (p.last.x - r.left); refScroll.scrollTop = p.oy * k - (p.last.y - r.top); renderRefVisible(); zoomRefLabel();
+      refTap = 0; return;
+    }
+    // double-tap with a finger: zoom in on that spot, or back to the page width
+    if (!ref || refPinch || ev.touches.length || capturing || ev.changedTouches.length !== 1 || ev.changedTouches[0].touchType === 'stylus') return;
+    const t = ev.changedTouches[0], now = performance.now();
+    if (now - refTap < 300) { refTap = 0; ev.preventDefault(); setRefZoom(ref.zoom > 1.05 ? 1 : 2.5, [t.clientX, t.clientY]); } else refTap = now;
+  };
+  refScroll.addEventListener('touchend', endRefPinch); refScroll.addEventListener('touchcancel', endRefPinch);
+  refScroll.addEventListener('wheel', ev => {
+    if (!ref || !(ev.ctrlKey || ev.metaKey)) return; ev.preventDefault();
+    const dy = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaMode === 2 ? ev.deltaY * 400 : ev.deltaY;
+    setRefZoom(ref.zoom * Math.exp(-dy / 300), [ev.clientX, ev.clientY]);
+  }, {passive: false});
+  let refGesture = 0;
+  refScroll.addEventListener('gesturestart', ev => { if (!ref) return; ev.preventDefault(); refGesture = ref.zoom; });
+  refScroll.addEventListener('gesturechange', ev => { if (!ref || !refGesture) return; ev.preventDefault(); setRefZoom(refGesture * ev.scale, [ev.clientX, ev.clientY]); });
+  refScroll.addEventListener('gestureend', ev => { refGesture = 0; ev.preventDefault?.(); });
   function goToRefPage(n) {
     if (!ref) return; n = Math.max(1, Math.min(ref.slots.length, Math.round(n) || 1));
     refPageNo.value = String(n); ref.slots[n - 1].el.scrollIntoView({block: 'start'}); renderRefVisible();
@@ -2464,11 +2518,37 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     ref.slots.forEach((sl, i) => {
       const r = sl.el.getBoundingClientRect(), near = r.bottom > v.top - v.height && r.top < v.bottom + v.height;
       if (top == null && r.bottom > v.top + 20) top = i + 1;
-      const want = r.width / sl.w * Math.min(2, devicePixelRatio || 1);
+      const sharp = r.width / sl.w * Math.min(2, devicePixelRatio || 1), want = Math.min(sharp, Math.sqrt(REF_PAGE_PX / (sl.w * sl.h)));
+      sl.sharp = sharp;
       if (near && Math.abs(sl.scale - want) > .01 && !sl.busy) drawRefPage(i, want);
       else if (!near && sl.canvas) { sl.canvas.width = sl.canvas.height = 0; sl.canvas.remove(); sl.canvas = null; sl.scale = 0; }
+      if (!near && sl.detail) { sl.detail.width = sl.detail.height = 0; sl.detail.remove(); sl.detail = null; }
     });
     if (top) { refPageNo.value = String(top); if (ref.itemId) { const pl = store(PLACE_KEY, {}); pl[ref.itemId] = top; keep(PLACE_KEY, pl); } }
+    clearTimeout(refDetailTimer); refDetailTimer = setTimeout(renderRefDetail, 180);
+  }
+  // A whole page is kept at most this many pixels. Zoomed in further, the part on screen is drawn again at full
+  // sharpness over it, so small print stays crisp without holding giant pictures of every page.
+  const REF_PAGE_PX = 8e6; let refDetailTimer = 0, refDetailToken = 0;
+  async function renderRefDetail() {
+    if (!ref || refPinch) return;
+    const token = ++refDetailToken, v = refScroll.getBoundingClientRect(), doc = ref.doc;
+    for (const [i, sl] of ref.slots.entries()) {
+      const r = sl.el.getBoundingClientRect(), on = r.bottom > v.top && r.top < v.bottom && r.right > v.left && r.left < v.right;
+      if (!on || !sl.sharp || sl.sharp <= sl.scale * 1.05) { if (sl.detail) { sl.detail.width = sl.detail.height = 0; sl.detail.remove(); sl.detail = null; } continue; }
+      const x0 = Math.max(0, v.left - r.left), y0 = Math.max(0, v.top - r.top), x1 = Math.min(r.width, v.right - r.left), y1 = Math.min(r.height, v.bottom - r.top);
+      if (x1 - x0 < 4 || y1 - y0 < 4) continue;
+      const k = sl.sharp / (r.width / sl.w), c = el('canvas', null, 'nb-ref-detail');
+      c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
+      try {
+        const pg = await doc.getPage(i + 1), vp = pg.getViewport({scale: sl.sharp});
+        await pg.render({canvasContext: c.getContext('2d'), viewport: vp, transform: [1, 0, 0, 1, -x0 * k, -y0 * k]}).promise;
+      } catch { c.width = c.height = 0; continue; }
+      if (token !== refDetailToken || !ref || ref.doc !== doc) { c.width = c.height = 0; return; }
+      Object.assign(c.style, {left: x0 + 'px', top: y0 + 'px', width: (x1 - x0) + 'px', height: (y1 - y0) + 'px'});
+      if (sl.detail) { sl.detail.width = sl.detail.height = 0; sl.detail.remove(); }
+      sl.detail = c; sl.el.append(c);
+    }
   }
   async function drawRefPage(i, scale) {
     const sl = ref.slots[i], doc = ref.doc; sl.busy = true;
