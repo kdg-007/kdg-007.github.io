@@ -1,5 +1,6 @@
-// KI-089 PDF beside the Journal: pages of any paper size fit the pane's width; fingers pinch-zoom the PDF (not the
-// Journal page), a double-tap zooms in and back, ctrl + scroll zooms on a Mac; small print is redrawn sharply when zoomed.
+// KI-089/KI-090 PDF beside the Journal: pages of any paper size fit the pane's width; fingers pinch-zoom the PDF (not the
+// Journal page), a double-tap zooms in and back, ctrl + scroll zooms on a Mac; small print is redrawn sharply when zoomed;
+// pages turn a quarter at a time (one or all), and the turn is remembered.
 // Chromium only: real multi-touch through the DevTools protocol. Synthetic PDF.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -114,6 +115,29 @@ try {
     await page.waitForTimeout(100);
     assert.ok((await widths())[0] < w0[0] * 2.3, 'ctrl + scroll zooms out');
     assert.equal(await page.evaluate(() => window.editor.state().zoom), journalZoom);
+    // turning pages: page 1 is portrait; turned right it becomes landscape and is drawn that way
+    const shape = i => page.locator('.nb-ref-page').nth(i).evaluate(e => { const r = e.getBoundingClientRect(), c = e.querySelector('canvas'); return {ratio: r.height / r.width, canvas: c ? c.height / c.width : 0}; });
+    await page.getByLabel('PDF page', {exact: true}).fill('1'); await page.getByLabel('PDF page', {exact: true}).press('Enter');
+    assert.ok((await shape(0)).ratio > 1.2, 'portrait to begin with');
+    await page.getByRole('button', {name: 'Rotate PDF pages', exact: true}).click();
+    await page.getByRole('button', {name: 'Turn page 1 right', exact: true}).click();
+    await page.waitForFunction(() => { const e = document.querySelector('.nb-ref-page'), c = e.querySelector('canvas'); return c && c.height < c.width; }, null, {timeout: 8000});
+    const p1 = await shape(0);
+    assert.ok(Math.abs(p1.ratio - 612 / 792) < .02 && Math.abs(p1.canvas - 612 / 792) < .02, 'page 1 turned to landscape: ' + JSON.stringify(p1));
+    assert.ok((await shape(2)).ratio > 1.2, 'other pages stay as they were');
+    if (process.env.SHOTS) { await page.getByRole('button', {name: 'Rotate PDF pages', exact: true}).click(); await page.waitForTimeout(200); await page.screenshot({path: process.env.SHOTS + '/pdf-rotate.png'}); await page.getByRole('button', {name: 'Rotate PDF pages', exact: true}).click(); }
+    // all pages at once
+    await page.getByRole('button', {name: 'Rotate PDF pages', exact: true}).click();
+    await page.getByRole('button', {name: 'Turn all pages left', exact: true}).click();
+    assert.ok((await shape(0)).ratio > 1.2, 'page 1 back upright');
+    assert.ok((await shape(2)).ratio < .9, 'page 3 turned');
+    // remembered for a library PDF
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('keepit-journal-pdf-turns')).mixed), {2: 270, 3: 270});
+    await page.getByRole('button', {name: 'Close the PDF', exact: true}).click();
+    await page.getByRole('button', {name: 'PDF beside the page', exact: true}).click();
+    await page.getByRole('button', {name: /Open Mixed sizes/}).first().click();
+    await page.waitForFunction(() => document.querySelectorAll('.nb-ref-page').length === 3);
+    assert.ok((await shape(2)).ratio < .9, 'turns come back when the PDF is opened again');
     assert.deepEqual(errors, []);
     console.log('KEEPIT_JOURNAL_PDF_ZOOM_CHROMIUM_PASS');
   } finally { await browser.close(); }

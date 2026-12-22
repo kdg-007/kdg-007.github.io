@@ -2351,7 +2351,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   // ---- a PDF beside the page: any PDF from the KeepIt library (or this device), switched at any time and tied to no
   // page or Journal. The last page read in each PDF is remembered on this device. A region of the PDF can be captured
   // onto the page as a picture on the layer in use.
-  const RECENT_KEY = 'keepit-journal-pdf-recent', PLACE_KEY = 'keepit-journal-pdf-pages';
+  const RECENT_KEY = 'keepit-journal-pdf-recent', PLACE_KEY = 'keepit-journal-pdf-pages', TURN_KEY = 'keepit-journal-pdf-turns';
   const store = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch { return fallback; } };
   const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
   let ref = null, refToken = 0, side = 'left', split = .45, capturing = false;
@@ -2364,7 +2364,8 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const captureHint = el('div', '', 'nb-ref-hint'); captureHint.setAttribute('role', 'status'); captureHint.hidden = true;
   const refHead = el('div', null, 'nb-ref-head');
   const refZoomOut = button('Zoom the PDF out', () => setRefZoom(ref.zoom / 1.25), {text: '−'}), refZoomIn = button('Zoom the PDF in', () => setRefZoom(ref.zoom * 1.25), {text: '+'});
-  refHead.append(refName, refPageNo, refCount, refZoomOut, refZoomIn,
+  const rotateBtn = button('Rotate PDF pages', () => rotatePanel(), {text: '', icon: 'turnRight'});
+  refHead.append(refName, refPageNo, refCount, refZoomOut, refZoomIn, rotateBtn,
     captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: '', icon: 'pdf'}), button('Close the PDF', () => closePdf(), {text: '✕'}), captureHint);
   refPane.append(refHead, refScroll);
   async function pdfPanel() {
@@ -2408,7 +2409,11 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       ref?.task?.destroy?.();
       const sizes = await Promise.all(Array.from({length: doc.numPages}, (_, i) => doc.getPage(i + 1).then(pg => pg.getViewport({scale: 1})).catch(() => null)));
       const first = sizes.find(Boolean) || {width: 595, height: 842};
-      ref = {itemId: r.itemId || null, name: r.name, file: r.itemId ? null : r.file || null, task, doc, zoom: 1, slots: sizes.map(v => ({w: (v || first).width, h: (v || first).height, canvas: null, scale: 0, busy: false}))};
+      const turns = (r.itemId && store(TURN_KEY, {})[r.itemId]) || {};
+      ref = {itemId: r.itemId || null, name: r.name, file: r.itemId ? null : r.file || null, task, doc, zoom: 1, slots: sizes.map((v, i) => {
+        const sl = {w0: (v || first).width, h0: (v || first).height, rot: [90, 180, 270].includes(turns[i + 1]) ? turns[i + 1] : 0, canvas: null, scale: 0, busy: false};
+        return Object.assign(sl, turned(sl));
+      })};
       refName.textContent = r.name; refName.title = r.name; refPageNo.max = String(doc.numPages); refCount.textContent = '/ ' + doc.numPages;
       keepBtn.hidden = !ref.file || !globalThis.keepitPdfLibrary?.add;
       refPages.replaceChildren(...ref.slots.map((sl, i) => { const d = el('div', null, 'nb-ref-page'); d.dataset.page = String(i + 1); d.setAttribute('aria-label', 'PDF page ' + (i + 1)); sl.el = d; return d; }));
@@ -2445,6 +2450,29 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     divider.addEventListener('pointermove', move); divider.addEventListener('pointerup', up); divider.addEventListener('pointercancel', up);
   });
   divider.addEventListener('keydown', ev => { const d = {ArrowLeft: -.05, ArrowUp: -.05, ArrowRight: .05, ArrowDown: .05}[ev.key]; if (d) { ev.preventDefault(); split = Math.max(.2, Math.min(.8, split + (side === 'right' ? -d : d))); layoutSplit(); } });
+  // ---- turning pages: a page (or every page) turns a quarter at a time, for content set sideways or upside down.
+  // The turn is remembered for PDFs from the library; capture takes the page as it is shown.
+  const turned = sl => sl.rot % 180 ? {w: sl.h0, h: sl.w0} : {w: sl.w0, h: sl.h0};
+  const viewOf = (pg, sl, scale) => pg.getViewport({scale, rotation: ((pg.rotate || 0) + sl.rot) % 360});
+  function rotatePanel() {
+    if (!ref) return;
+    const p = openPanel(rotateBtn, 'Rotate pages'), n = Math.max(1, Math.min(ref.slots.length, Number(refPageNo.value) || 1)), row = el('div', null, 'nb-view-row');
+    row.append(button(`Turn page ${n} left`, () => turnPages([n - 1], -90), {text: 'Page ' + n, icon: 'turnLeft'}), button(`Turn page ${n} right`, () => turnPages([n - 1], 90), {text: 'Page ' + n, icon: 'turnRight'}));
+    const all = el('div', null, 'nb-view-row'), every = ref.slots.map((_, i) => i);
+    all.append(button('Turn all pages left', () => turnPages(every, -90), {text: 'All pages', icon: 'turnLeft'}), button('Turn all pages right', () => turnPages(every, 90), {text: 'All pages', icon: 'turnRight'}));
+    p.append(row, all);
+  }
+  function turnPages(list, by) {
+    if (!ref) return;
+    const keepPage = Number(refPageNo.value) || 1;
+    for (const i of list) {
+      const sl = ref.slots[i]; sl.rot = ((sl.rot + by) % 360 + 360) % 360; Object.assign(sl, turned(sl));
+      if (sl.canvas) { sl.canvas.width = sl.canvas.height = 0; sl.canvas.remove(); sl.canvas = null; } sl.scale = 0;
+      if (sl.detail) { sl.detail.width = sl.detail.height = 0; sl.detail.remove(); sl.detail = null; }
+    }
+    if (ref.itemId) { const all = store(TURN_KEY, {}), t = {}; ref.slots.forEach((sl, i) => { if (sl.rot) t[i + 1] = sl.rot; }); if (Object.keys(t).length) all[ref.itemId] = t; else delete all[ref.itemId]; keep(TURN_KEY, all); }
+    sizeRefPages(); ref.slots[keepPage - 1]?.el.scrollIntoView({block: 'start'}); renderRefVisible();
+  }
   // Every page fits the pane's width at 100%, whatever its paper size, so a small page is as readable as a large one.
   const refBase = sl => Math.max(.05, (refScroll.clientWidth - 20) / sl.w);
   function sizeRefPages() {
@@ -2538,13 +2566,13 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (!on || !sl.sharp || sl.sharp <= sl.scale * 1.05) { if (sl.detail) { sl.detail.width = sl.detail.height = 0; sl.detail.remove(); sl.detail = null; } continue; }
       const x0 = Math.max(0, v.left - r.left), y0 = Math.max(0, v.top - r.top), x1 = Math.min(r.width, v.right - r.left), y1 = Math.min(r.height, v.bottom - r.top);
       if (x1 - x0 < 4 || y1 - y0 < 4) continue;
-      const k = sl.sharp / (r.width / sl.w), c = el('canvas', null, 'nb-ref-detail');
+      const k = sl.sharp / (r.width / sl.w), c = el('canvas', null, 'nb-ref-detail'), rot = sl.rot;
       c.width = Math.round((x1 - x0) * k); c.height = Math.round((y1 - y0) * k);
       try {
-        const pg = await doc.getPage(i + 1), vp = pg.getViewport({scale: sl.sharp});
+        const pg = await doc.getPage(i + 1), vp = viewOf(pg, sl, sl.sharp);
         await pg.render({canvasContext: c.getContext('2d'), viewport: vp, transform: [1, 0, 0, 1, -x0 * k, -y0 * k]}).promise;
       } catch { c.width = c.height = 0; continue; }
-      if (token !== refDetailToken || !ref || ref.doc !== doc) { c.width = c.height = 0; return; }
+      if (token !== refDetailToken || !ref || ref.doc !== doc || rot !== sl.rot) { c.width = c.height = 0; return; }
       Object.assign(c.style, {left: x0 + 'px', top: y0 + 'px', width: (x1 - x0) + 'px', height: (y1 - y0) + 'px'});
       if (sl.detail) { sl.detail.width = sl.detail.height = 0; sl.detail.remove(); }
       sl.detail = c; sl.el.append(c);
@@ -2553,10 +2581,11 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   async function drawRefPage(i, scale) {
     const sl = ref.slots[i], doc = ref.doc; sl.busy = true;
     try {
-      const pg = await doc.getPage(i + 1), vp = pg.getViewport({scale}), c = el('canvas');
+      const rot = sl.rot, pg = await doc.getPage(i + 1), vp = viewOf(pg, sl, scale), c = el('canvas');
       c.width = Math.round(vp.width); c.height = Math.round(vp.height);
       await pg.render({canvasContext: c.getContext('2d'), viewport: vp}).promise;
       if (!ref || ref.doc !== doc) { c.width = c.height = 0; return; }
+      if (rot !== sl.rot) { c.width = c.height = 0; setTimeout(renderRefVisible); return; } // turned while drawing
       sl.canvas?.remove(); if (sl.canvas) sl.canvas.width = sl.canvas.height = 0;
       sl.canvas = c; sl.scale = scale; sl.el.append(c);
     } catch {} finally { sl.busy = false; }
@@ -2605,7 +2634,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     if (e.locked) { onError(Error('This page was saved without its ink, so it can only be viewed. Add a page to keep writing.')); return; }
     try {
       const pg = await ref.doc.getPage(i + 1), scale = Math.min(300 / 72, 4096 / Math.max(rect.w, rect.h));
-      const vp = pg.getViewport({scale}), full = el('canvas'); full.width = Math.round(vp.width); full.height = Math.round(vp.height);
+      const vp = viewOf(pg, ref.slots[i], scale), full = el('canvas'); full.width = Math.round(vp.width); full.height = Math.round(vp.height);
       await pg.render({canvasContext: full.getContext('2d'), viewport: vp}).promise;
       const out = el('canvas'); out.width = Math.max(1, Math.round(rect.w * scale)); out.height = Math.max(1, Math.round(rect.h * scale));
       out.getContext('2d').drawImage(full, rect.x * scale, rect.y * scale, out.width, out.height, 0, 0, out.width, out.height);

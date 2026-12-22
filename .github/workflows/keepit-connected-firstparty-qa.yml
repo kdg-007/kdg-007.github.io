@@ -261,7 +261,7 @@ jobs:
         run: node --test partners/connected/keepit-notebook.unit.mjs && node partners/connected/keepit-notebook.browser.mjs
       - name: Journal shortcuts (two/three-finger tap undo/redo, hold for quick tools, one-row toolbar)
         run: node partners/connected/keepit-journal-shortcuts.browser.mjs
-      - name: PDF beside the Journal zooms (pinch, double-tap, ctrl + scroll, any paper size)
+      - name: PDF beside the Journal zooms and turns (pinch, double-tap, ctrl + scroll, any paper size, rotate)
         run: node partners/connected/keepit-journal-pdf-zoom.browser.mjs
       - name: Watercolour in the Journal (pigment mixing, wet and dry, undo, reopen)
         run: node partners/connected/keepit-watercolour.browser.mjs

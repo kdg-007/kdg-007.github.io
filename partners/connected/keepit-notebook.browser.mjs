@@ -46,6 +46,10 @@ try {
         const page = await browser.newPage({viewport});
         const errors = []; page.on('pageerror', e => errors.push(e.message));
         await page.goto(origin + '/notebook.html');
+        // The Journal must never navigate away from itself (that would lose unsaved ink). If anything does, say what and where.
+        page.on('framenavigated', f => { if (f === page.mainFrame()) console.error(`UNEXPECTED NAVIGATION (${size}) to ${f.url()}`); });
+        await page.evaluate(() => addEventListener('beforeunload', () => console.error('beforeunload', new Error().stack)));
+        page.on('console', m => { if (/beforeunload/.test(m.text())) console.error(m.text()); });
         await page.evaluate(async path => {
           localStorage.clear();
           const nb = window.nb = await import('/' + path);

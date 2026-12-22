@@ -479,3 +479,8 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 - Reported on iPad: in split view the PDF could not be pinch-zoomed. A PDF with mixed page sizes showed its smaller pages too small to read.
 - Now: every page fits the pane's width at 100%, whatever its paper size. Pinching with two fingers over the PDF zooms the PDF (from 50% to 600%) around the fingers; the Journal page keeps its own zoom. A finger double-tap zooms in on that spot (250%) or back to the page width. On a Mac, ctrl/⌘ + scroll or a trackpad pinch zooms. − and + still work. A zoomed page scrolls in both directions. Whole pages are kept at most 8 MP; zoomed in further, the part on screen is redrawn at full screen sharpness, so small print stays crisp. The pencil still captures, and fingers scroll.
 - Test: partners/connected/keepit-journal-pdf-zoom.browser.mjs (synthetic mixed-size PDF; real multi-touch through the DevTools protocol; Chromium).
+
+## KI-090 · Turn PDF pages beside the Journal (Dec 22, 2026)
+- Request: rotate PDF pages whose content is set sideways or upside down.
+- Now: the turn button in the PDF bar turns the page you are on, or every page, a quarter turn left or right. Turned pages fit the pane like any other page. Zoom, sharp redraw and Capture all follow the turned page. Turns are remembered for PDFs from the library.
+- Test: partners/connected/keepit-journal-pdf-zoom.browser.mjs (turn one, turn all, remembered after reopening).
