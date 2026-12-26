@@ -56,7 +56,9 @@ async function run(engine){
         return l+w+2<W-20&&d>=20?(w+2)/d:null}).filter(Boolean);
       const ticks=[...st.querySelectorAll('.dayc-axis')].map(a=>[...a.querySelectorAll('.dca-tick')].map(t=>parseFloat(t.style.left))),steps=ticks.flatMap(t=>t.slice(1).map((x,i)=>x-t[i]));
       return {per,steps}}));
-    for(const d of scale){assert.ok(d.per.length>=2,'bars to compare');const lo=Math.min(...d.per),hi=Math.max(...d.per);assert.ok(hi/lo<1.06,'one scale for every bar: '+d.per.map(x=>x.toFixed(2)));
+    assert.ok(scale.some(d=>d.per.length>=2),'bars to compare');
+    assert.equal(await page.locator('.dayc-axis.more').count(),0,'one continuous time line per day');
+    for(const d of scale){const lo=Math.min(...d.per),hi=Math.max(...d.per);if(d.per.length>1)assert.ok(hi/lo<1.06,'one scale for every bar: '+d.per.map(x=>x.toFixed(2)));
       if(d.steps.length>1)assert.ok(Math.max(...d.steps)-Math.min(...d.steps)<=1.5,'even hour marks: '+d.steps)}
     assert.match(await page.locator('.unit',{hasText:'Boat tour'}).innerText(),/09:30–11:30 · 2 h[\s\S]*Boat tour/);
     // Swipe sideways to the next day; the day chips follow.

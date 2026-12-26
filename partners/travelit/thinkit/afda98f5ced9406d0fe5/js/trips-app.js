@@ -18,7 +18,7 @@ import {tripPackageHtml} from './trip-package.js';
 import {makePackagePdf,PACKAGE_SECTIONS} from './trip-package-pdf.js';
 import {ownedTravelItHooks} from './owned-keepit-hooks.js';
 import {prepareOfflineShell} from './offline-shell.js';
-import {leaderPaths,lightItem} from '/partners/design/spread-layout.js?v=1';
+import {leaderPaths,lightItem,placeSpread} from '/partners/design/spread-layout.js?v=1';
 /* Follow the suite's Appearance choice (Light, Dark or Automatic); other schemes read as Light. */
 const followAppearance=()=>{let v='light';try{v=localStorage.getItem('app_appearance_v2')||'light'}catch{}
   document.documentElement.style.colorScheme=v==='auto'?'light dark':['dark','midnight','forest'].includes(v)?'dark':'light'};
@@ -410,83 +410,37 @@ function dockHtml(t){
 /** Places each day's boxes: alternate above/below, in rows that fit the screen, as wide as space allows. */
 /** Lays out each day across the whole screen: the time line floats where the day needs it, and each stop's words and pictures settle
     as close to their time as they can without touching anything else. Sizes shrink together only when the day is busy. */
-/* Each day reads along a true time line: an hour is the same length everywhere on the day, so a bar's length is its
-   duration and gaps between stops show as gaps. Stops sit above and below the line, each as close to its start as its
-   neighbours allow, tied to it by a leader line. A day too busy for one line is cut into equal stretches of time, one
-   line each, all on the same scale. */
-const FIT={gap:16,mark:14,maxPxPerMin:7};
-/** Puts one line's boxes on two sides: each box wants its left edge just before its start; boxes on a side never touch.
-    Returns null when the boxes cannot fit across `room`. */
-function placeLine(items,room){
-  const sides=[[],[]],right=[-Infinity,-Infinity],tall=[0,0];
-  // each box takes the side where it lands nearest its time, leaning towards the side already as tall as it, so the day stays short
-  for(const it of items){const want=Math.max(0,Math.min(room-it.w,it.x-FIT.mark));
-    const at=[0,1].map(sd=>Math.max(want,right[sd]+FIT.gap)),cost=[0,1].map(sd=>at[sd]-want+.8*Math.max(0,it.h-tall[sd])),side=cost[0]<cost[1]||(cost[0]===cost[1]&&sides[0].length<=sides[1].length)?0:1;
-    it.side=side;it.left=at[side];it.want=want;right[side]=it.left+it.w;tall[side]=Math.max(tall[side],it.h);sides[side].push(it)}
-  // Anything pushed past the end slides back, keeping its order and gaps.
-  for(const list of sides){let limit=room;for(let k=list.length-1;k>=0;k--){const it=list[k];if(it.left+it.w>limit)it.left=limit-it.w;limit=it.left-FIT.gap}
-    if(list.length&&list[0].left<-0.5)return null}
-  return {drift:Math.max(0,...items.map(it=>Math.abs(it.left-it.want))),up:Math.max(0,...sides[0].map(it=>it.h)),dn:Math.max(0,...sides[1].map(it=>it.h))};
-}
-/** Splits the day's stops (in time order) into at most n lines, each a run of consecutive stops, keeping the longest
-    line as short in time as possible; every line then shares one scale, so an hour is the same length on each. */
-function timeLines(items,t0,t1,n,room){
-  const spanOf=(a,b)=>Math.max(...items.slice(a,b).map(it=>it.end))-items[a].start;
-  const groups=S=>{const g=[];let a=0;for(let b=1;b<=items.length;b++)if(b===items.length||spanOf(a,b+1)>S){g.push([a,b]);a=b}return g};
-  let lo=15,hi=Math.max(15,t1-t0);
-  for(let k=0;k<30;k++){const mid=(lo+hi)/2;if(groups(mid).length<=n)hi=mid;else lo=mid}
-  const k=Math.min(FIT.maxPxPerMin,room/hi),rows=[];
-  for(const [a,b] of groups(hi)){const mine=items.slice(a,b),org=mine[0].start;
-    for(const it of mine)it.x=(it.start-org)*k;
-    const fit=placeLine(mine,room);if(!fit)return null;rows.push({a:org,k,items:mine,...fit})}
-  return rows;
-}
+/* Each day reads along one true time line, from its first stop to its last: an hour is the same length everywhere, so a
+   bar's length is its duration and gaps between stops show as gaps. Stops float above and below the line, each as close
+   to its start as the others allow (stacking outward when the day is busy), tied to it by a leader line. Sizes shrink
+   together only as much as a busy day needs. */
+const FIT={maxPxPerMin:7};
 function layoutCanvas(root=document){
   for(const stage of root.querySelectorAll('.dayc-stage')){
     const W=stage.clientWidth,units=[...stage.querySelectorAll('.unit')].sort((a,b)=>+a.dataset.start-+b.dataset.start);if(!W)continue;
-    const pad=14,band=48,gap=12,lineGap=22,room=W-2*pad-10;
+    const pad=14,band=48;
     // The day fills what is left of the screen below the headers.
     stage.style.minHeight='';const H=Math.max(480,Math.floor(innerHeight-(stage.getBoundingClientRect().top+scrollY)-10));stage.style.height=H+'px';
     for(const a of stage.querySelectorAll('.dayc-axis.more'))a.remove();
     if(!units.length)continue;
-    const t0=Math.floor(+units[0].dataset.start/60)*60,t1=Math.max(...units.map(u=>+u.dataset.end||+u.dataset.start+15));
-    // Largest size and fewest lines that fit; boxes may drift from their time, but not far.
-    let best=null;
-    for(const [sc,mode] of [[1.15,'col'],[1.05,'col'],[1,'under'],[0.94,'under'],[0.88,'under']]){
-      stage.style.setProperty('--s',sc);stage.dataset.media=mode;for(const u of units){u.style.left='0px';u.style.top='0px'}
-      const items=()=>units.map(u=>({u,w:u.offsetWidth,h:u.offsetHeight,start:+u.dataset.start,end:+u.dataset.end||+u.dataset.start+15}));
-      for(let n=1;n<=Math.min(4,units.length);n++){const rows=timeLines(items(),t0,t1,n,room);if(!rows)continue;
-        const need=2*pad+rows.reduce((t,r)=>t+r.up+r.dn+band+2*gap,0)+lineGap*(rows.length-1),drift=Math.max(...rows.map(r=>r.drift)),cand={sc,mode,n,rows,need,drift};
-        const ok=drift<=room*.25||n===Math.min(4,units.length);
-        if(ok&&(!best||(best.need>H&&need<best.need)||(need<=H&&best.need<=H&&rows.length<best.rows.length)))best=cand;
-        if(ok)break}
-      if(best&&best.need<=H&&best.rows.length===1)break;
-    }
-    // (with no fit at all, the smallest size on the most lines, letting boxes run past the edge rather than vanish)
-    if(!best){stage.style.setProperty('--s',.88);stage.dataset.media='under';const n=Math.min(4,units.length),its=units.map(u=>({u,w:u.offsetWidth,h:u.offsetHeight,start:+u.dataset.start,end:+u.dataset.end||+u.dataset.start+15}));
-      best={sc:.88,mode:'under',n,rows:timeLines(its,t0,t1,n,room*3)||[],need:H}}
-    stage.style.setProperty('--s',best.sc);stage.dataset.media=best.mode;
-    const rows=best.rows;
-    const HH=Math.max(H,best.need);if(HH>H)stage.style.minHeight=HH+'px';
-    let y=Math.max(0,(H-best.need)/2)+pad,lines='';const axes=[stage.querySelector('.dayc-axis')];
-    rows.forEach((r,li)=>{
-      const axisTop=y+r.up+gap,mid=axisTop+band/2,xOf=m=>pad+(m-r.a)*r.k;
-      const out=r.items.map(it=>{const x=pad+it.left,top=it.side?axisTop+band+gap:axisTop-gap-it.h;
-        it.u.style.left=x+'px';it.u.style.top=top+'px';it.u.dataset.side=it.side?'below':'above';return {u:it.u,w:it.w,h:it.h,side:it.side,x,top,a:xOf(it.start),end:it.end,start:it.start}});
-      const ax=axes[li]||(()=>{const a=document.createElement('div');a.className='dayc-axis more';stage.insertBefore(a,stage.querySelector('.unit'));axes[li]=a;return a})();
-      ax.style.top=(mid-band/2)+'px';
-      const m0=out[0].start,m1=Math.max(...out.map(o=>o.end)),xEnd=Math.min(W-pad,xOf(m1));
-      let axis=`<div class="dca-line" style="left:${xOf(m0)-6}px;right:auto;width:${Math.max(12,xEnd-xOf(m0)+12)}px"></div>`,last=-1e9;
-      // hour marks, every hour when there is room, else every 2 or 3
-      const every=[60,120,180].find(e=>e*r.k>=56)||240;
-      for(let m=Math.ceil(m0/every)*every;m<=m1;m+=every){const x=xOf(m);if(x-last<50||x>W-pad)continue;last=x;axis+=`<span class="dca-tick" style="left:${x}px">${hhmm(m)}</span>`}
-      out.forEach(o=>{const u=o.u,end=Math.min(xOf(o.end),W-pad);
-        axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${o.a}px;width:${Math.max(4,end-o.a-2)}px;background:${u.style.getPropertyValue('--c')}" aria-label="${esc(u.querySelector('.u-title')?.textContent||'Stop')}"></button>`});
-      const now=+stage.dataset.now;if(stage.dataset.now&&now>=m0&&now<=m1)axis+=`<i class="dca-now" style="left:${xOf(now)}px"></i>`;
-      ax.innerHTML=axis;lines+=leaderPaths({mid,band,out},{textWidth:u=>u.querySelector('.u-text').offsetWidth});
-      y=axisTop+band+gap+r.dn+lineGap;
-    });
-    const svg=stage.querySelector('.dayc-lines');svg.setAttribute('viewBox',`0 0 ${W} ${HH}`);svg.innerHTML=lines;
+    const endOfU=u=>+u.dataset.end||+u.dataset.start+15,t0=Math.floor(+units[0].dataset.start/60)*60,t1=Math.max(...units.map(endOfU));
+    const k=Math.min(FIT.maxPxPerMin,(W-2*pad-12)/Math.max(30,t1-t0)),xOf=m=>pad+6+(m-t0)*k;
+    const plan=placeSpread({W,H,units,anchor:u=>xOf(+u.dataset.start),pad,band,gap:12,
+      steps:[[1.15,'col'],[1.05,'col'],[1,'under'],[0.94,'under'],[0.88,'under'],[0.8,'under']],
+      apply:(sc,mode)=>{stage.style.setProperty('--s',sc);stage.dataset.media=mode}});
+    if(plan.HH>H)stage.style.minHeight=plan.HH+'px';
+    const ax=stage.querySelector('.dayc-axis');ax.style.top=(plan.mid-band/2)+'px';
+    const m0=+units[0].dataset.start,m1=t1;
+    let axis=`<div class="dca-line" style="left:${xOf(m0)-6}px;right:auto;width:${Math.max(12,xOf(m1)-xOf(m0)+12)}px"></div>`,last=-1e9;
+    // hour marks: every hour when there is room, else every 2 or 3
+    const every=[60,120,180].find(e=>e*k>=56)||240;
+    for(let m=Math.ceil(m0/every)*every;m<=m1;m+=every){const x=xOf(m);if(x-last<50)continue;last=x;axis+=`<span class="dca-tick" style="left:${x}px">${hhmm(m)}</span>`}
+    for(const o of plan.out){const u=o.u,x0=xOf(+u.dataset.start),end=xOf(endOfU(u));
+      axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${x0}px;width:${Math.max(4,end-x0-2)}px;background:${u.style.getPropertyValue('--c')}" aria-label="${esc(u.querySelector('.u-title')?.textContent||'Stop')}"></button>`}
+    const now=+stage.dataset.now;if(stage.dataset.now&&now>=m0&&now<=m1)axis+=`<i class="dca-now" style="left:${xOf(now)}px"></i>`;
+    ax.innerHTML=axis;
+    const svg=stage.querySelector('.dayc-lines');svg.setAttribute('viewBox',`0 0 ${W} ${plan.HH}`);
+    svg.innerHTML=leaderPaths(plan,{textWidth:u=>u.querySelector('.u-text').offsetWidth});
   }
 }
 /* Pencil hover (or a tap on the time line) lights one stop: its words, pictures, links and leader line; the rest fade back. */
