@@ -34,12 +34,21 @@ const hosts = (s, p) => [...new Set([p?.sourceUrl, ...String(s.notes || '').matc
 function datesBetween(a, b) { const out = [];for (let d = new Date(a + 'T12:00Z'); d.toISOString().slice(0, 10) <= b; d.setUTCDate(d.getUTCDate() + 1)) out.push(d.toISOString().slice(0, 10));return out; }
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 
-/** Packs boxes in order on two tiers (above, below), as the app's day timeline does. */
-function packRow(sizes, gap = 12, step = 20, mark = 10) {
-  const right = [-Infinity, -Infinity], out = [];let prev = -Infinity;
-  for (const [w, h] of sizes) { const side = right[0] <= right[1] ? 0 : 1, left = Math.max(right[side] + gap, prev + step - mark, 0);
-    right[side] = left + w;prev = left + mark;out.push({side, left, w, h}); }
-  return {out, width: Math.max(0, ...right.filter(Number.isFinite))};
+/** Places boxes above and below one time line, as the app's day timeline does: each as close to its moment (a) as it
+    can, stacking outward when the day is busy. Returns each box's side, x and distance from the line (y). */
+function spreadPack(dims, x0, x1, gap, step) {
+  const placed = [[], []], out = [];let prevSide = 1;
+  for (const d of dims) { let pick = null;
+    for (const side of [0, 1]) { const pref = Math.min(Math.max(x0, d.a - 20 * gap / 8), x1 - d.w);
+      for (let k = 0; k <= Math.ceil(d.w * 0.9 / step); k++) for (const dir of k ? [1, -1] : [1]) { const xx = Math.min(Math.max(x0, pref + dir * k * step), x1 - d.w);
+        if (d.a < xx - d.w * 0.15 || d.a > xx + d.w) continue;
+        let y = 0;const hits = placed[side].filter(r => r.x < xx + d.w + gap && r.x + r.w + gap > xx).sort((p, q) => p.y - q.y);
+        for (const r of hits) if (y + d.h + gap > r.y && y < r.y + r.h + gap) y = r.y + r.h + gap;
+        const cost = y + Math.abs(xx - pref) * 0.35 + (side === prevSide ? 14 : 0);
+        if (!pick || cost < pick.cost) pick = {side, x: xx, y, cost}; } }
+    if (!pick) pick = {side: prevSide ? 0 : 1, x: Math.max(x0, Math.min(d.a, x1 - d.w)), y: Math.max(0, ...placed[prevSide ? 0 : 1].map(r => r.y + r.h + gap)), cost: 0};
+    prevSide = pick.side;placed[pick.side].push({x: pick.x, y: pick.y, w: d.w, h: d.h});out.push({...d, ...pick}); }
+  return {out, ext: [0, 1].map(sd => Math.max(0, ...out.filter(o => o.side === sd).map(o => o.y + o.h)))};
 }
 
 /**
@@ -169,11 +178,13 @@ export function buildPackagePdf(JsPDF, {trip, stops, places, packing = [], expen
       if (web.length) h += 18 * u;if (photos.length) h += 62 * u;
       return {s, p, ty, time, title, placeL, notes, web, photos, w: wText + 16 * u, h, start: mins(s.time), end: mins(s.time) + (s.durationMinutes || 15)};
     });
-    const room = W - 2 * M - 10 * k, band = 30 * k, gap = 8 * k, anyH = anytime.length ? lines(`Any time: ${anytime.map(s => txt(s.title)).join(', ')}`, W - 2 * M, 8).length * 10 * k + 4 * k : 0, avail = H - 24 * k - 50 * k - 28 * k - anyH;
-    const wrap = units => { const rows = [];let a = 0;for (let i = 1; i <= units.length; i++) if (i === units.length || packRow(units.slice(a, i + 1).map(u => [u.w, u.h])).width > room) { rows.push(units.slice(a, i));a = i; } return rows; };
-    const tall = rows => rows.reduce((t, r) => { const pk = packRow(r.map(u => [u.w, u.h]));return t + Math.max(0, ...pk.out.filter(q => !q.side).map(q => q.h)) + Math.max(0, ...pk.out.filter(q => q.side).map(q => q.h)) + band + 2 * gap + 14 * k; }, 0);
-    // The largest card size that keeps the whole day on one page; a very full day continues on the next page.
-    // A day always fits its page. Keep as much of each stop's notes as fits with the cards at a readable size
+    const band = 30 * k, gap = 8 * k, anyH = anytime.length ? lines(`Any time: ${anytime.map(s => txt(s.title)).join(', ')}`, W - 2 * M, 8).length * 10 * k + 4 * k : 0, avail = H - 24 * k - 50 * k - 28 * k - anyH;
+    // One true time line for the day: an hour is the same length everywhere, so each bar is as long as its stop.
+    const t0 = l.length ? Math.floor(Math.min(...l.map(s => mins(s.time))) / 60) * 60 : 0, t1 = l.length ? Math.max(...l.map(s => mins(s.time) + (s.durationMinutes || 15))) : 60;
+    const lx0 = M + 8 * k, lx1 = W - M - 8 * k, kx = (lx1 - lx0) / Math.max(30, t1 - t0), xOf = m => lx0 + (m - t0) * kx;
+    const lay = units => spreadPack(units.map(u => ({...u, a: xOf(u.start)})), M, W - M, gap, 18 * k);
+    const tall = p => p.ext[0] + p.ext[1] + band + 2 * gap;
+    // The day always fits its page. Keep as much of each stop's notes as fits with the cards at a readable size
     // (the rest stays in the app, marked "+N more"); photos and link chips go before notes are cut to one line,
     // and only a very full day is drawn smaller still.
     const tries = [];
@@ -181,29 +192,28 @@ export function buildPackagePdf(JsPDF, {trip, stops, places, packing = [], expen
     for (const nb of [3, 2]) for (const f of [0.8, 0.75, 0.7, 0.66]) tries.push([f, nb, 0, 1]);
     for (const f of [0.7, 0.66, 0.62]) tries.push([f, 2, 0, 0], [f, 1, 0, 0]);
     for (let f = 0.58; f > 0.2; f -= 0.04) tries.push([f, 1, 0, 0]);
-    let units, rows;for (const [f, nb, ph, wb] of tries) { fs = f;units = build(nb, ph, wb);rows = wrap(units);if (tall(rows) <= avail) break; }
+    let units, plan;for (const [f, nb, ph, wb] of tries) { fs = f;units = build(nb, ph, wb);plan = lay(units);if (tall(plan) <= avail) break; }
     const dayScale = fs;fs = 1;
-    let y = newPage(label), pageTop = y;
+    let y = newPage(label);
     font(18, true);doc.text(longDay(d), M, y + 14 * k);
     font(9, false, MUTED);doc.text([stay.length ? `Tonight: ${stay.map(b => txt(b.name)).join(', ')}` : '', `${onDay(d).length} stop${onDay(d).length === 1 ? '' : 's'}`].filter(Boolean).join('   ·   '), W - M, y + 14 * k, {align: 'right'});y += 28 * k;
     if (anytime.length) { font(8, false, MUTED);const t = doc.splitTextToSize(`Any time: ${anytime.map(s => txt(s.title)).join(', ')}`, W - 2 * M);doc.text(t, M, y);y += t.length * 10 * k + 4 * k; }
-    if (!units.length) { font(10, false, MUTED);doc.text('Nothing planned for this day.', M, y + 20 * k); }
-    for (const row of rows) {
-      const pk = packRow(row.map(u => [u.w, u.h])), up = Math.max(0, ...pk.out.filter(q => !q.side).map(q => q.h)), dn = Math.max(0, ...pk.out.filter(q => q.side).map(q => q.h));
-      if (y + up + dn + band + 2 * gap > H - 24 * k && y > pageTop + 40 * k) { y = newPage(`${label} · continued`);pageTop = y; }
-      const n = row.length, extra = Math.max(0, room - pk.width), shift = i => n > 1 ? extra * i / (n - 1) : extra / 2;
-      const axisY = y + up + gap + band / 2, out = pk.out.map((q, i) => ({...row[i], x: M + q.left + shift(i), top: q.side ? axisY + band / 2 + gap : axisY - band / 2 - gap - q.h, side: q.side}));
-      // The line's own clock: each stop's start at its marker, hours in between in proportion.
-      const marks = out.map(u => [u.start, u.x + 10 * k]);
-      const xOf = m => { if (m <= marks[0][0]) return marks[0][1];for (let i = 1; i < marks.length; i++) if (m <= marks[i][0]) { const [m0, x0] = marks[i - 1], [m1, x1] = marks[i];return m1 === m0 ? x1 : x0 + (m - m0) / (m1 - m0) * (x1 - x0); } return Math.min(W - M, marks.at(-1)[1] + (m - marks.at(-1)[0]) * 1.2 * k); };
-      stroke('#9aa5a3');doc.setLineWidth(1.2);doc.line(marks[0][1] - 6 * k, axisY, Math.min(W - M, xOf(out.at(-1).end) + 6 * k), axisY);
-      let last = -1e9;for (let m = Math.ceil(out[0].start / 60) * 60;m <= out.at(-1).end;m += 60) { const tx = xOf(m);if (tx - last < 44 * k) continue;last = tx;font(7, false, MUTED);doc.text(hhmm(m), tx, axisY + band / 2 - 2 * k, {align: 'center'});stroke('#9aa5a3');doc.setLineWidth(0.6);doc.line(tx, axisY - 3 * k, tx, axisY + 3 * k); }
-      out.forEach((u, i) => { const next = out[i + 1], x0 = u.x + 10 * k, x1 = Math.max(x0 + 4 * k, Math.min(xOf(u.end), next ? next.x + 7 * k : W - M));
-        fill(TYPE_COLOR[u.ty]);doc.roundedRect(x0, axisY - 3 * k, x1 - x0, 6 * k, 3 * k, 3 * k, 'F');
-        stroke(TYPE_COLOR[u.ty]);doc.setLineWidth(0.9);doc.line(x0, u.side ? axisY + 3 * k : axisY - 3 * k, x0, u.side ? u.top : u.top + u.h);
-        fs = dayScale;drawUnit(u);fs = 1; });
-      y = axisY + band / 2 + gap + dn + 14 * k;
-    }
+    if (!units.length) { font(10, false, MUTED);doc.text('Nothing planned for this day.', M, y + 20 * k);continue; }
+    const axisY = y + Math.max(0, (avail - tall(plan)) / 2) + plan.ext[0] + gap + band / 2;
+    const out = plan.out.map(u => ({...u, top: u.side ? axisY + band / 2 + gap + u.y : axisY - band / 2 - gap - u.y - u.h}));
+    const m0 = Math.min(...out.map(u => u.start));
+    stroke('#9aa5a3');doc.setLineWidth(1.2);doc.line(xOf(m0) - 6 * k, axisY, xOf(t1) + 6 * k, axisY);
+    const every = [60, 120, 180].find(e => e * kx >= 40 * k) || 240;
+    let last = -1e9;for (let m = Math.ceil(m0 / every) * every;m <= t1;m += every) { const tx = xOf(m);if (tx - last < 36 * k) continue;last = tx;font(7, false, MUTED);doc.text(hhmm(m), tx, axisY + band / 2 - 2 * k, {align: 'center'});stroke('#9aa5a3');doc.setLineWidth(0.6);doc.line(tx, axisY - 5 * k, tx, axisY + 5 * k); }
+    for (const u of out) { const x0 = xOf(u.start), x1 = Math.max(x0 + 3 * k, xOf(u.end) - 1.5 * k);
+      fill(TYPE_COLOR[u.ty]);doc.roundedRect(x0, axisY - 3 * k, x1 - x0, 6 * k, 3 * k, 3 * k, 'F'); }
+    // leader lines: straight up or down into the card when its start sits under it, otherwise an elbow along the card's near edge
+    for (const u of out) { const x0 = xOf(u.start), from = u.side ? axisY + 3 * k : axisY - 3 * k, edge = u.side ? u.top : u.top + u.h, inside = x0 >= u.x + 6 * k && x0 <= u.x + u.w - 6 * k;
+      stroke(TYPE_COLOR[u.ty]);doc.setLineWidth(0.9);
+      if (inside) doc.line(x0, from, x0, edge);
+      else { const ey = u.side ? edge - 5 * k : edge + 5 * k, bx = u.x + 12 * k;doc.line(x0, from, x0, ey);doc.line(x0, ey, bx, ey);doc.line(bx, ey, bx, edge); }
+      fill(TYPE_COLOR[u.ty]);doc.circle(x0, from, 1.6 * k, 'F'); }
+    for (const u of out) { fs = dayScale;drawUnit(u);fs = 1; }
   }
   function drawUnit(u) {
     const k0 = k, x = u.x, w = u.w;{ const k = k0 * fs;return drawUnitAt(u, x, w, k); } }
