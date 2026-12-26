@@ -50,6 +50,14 @@ async function run(engine){
       for(const [i,b] of d.boxes.entries()){assert.ok(b[0]>=d.stage[0]-1&&b[2]<=d.stage[2]+1&&b[1]>=d.stage[1]-1&&b[3]<=d.stage[3]+1,'stop inside its day');assert.ok(b[3]<=d.axis[0]+1||b[1]>=d.axis[1]-1,'stop clear of the time line');
         for(const c of d.boxes.slice(i+1))assert.ok(b[2]<=c[0]+1||c[2]<=b[0]+1||b[3]<=c[1]+1||c[3]<=b[1]+1,'stops do not overlap')}}
     assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1),'the day fits the screen');
+    // The time line keeps true time: every bar's length is its duration on one scale, and the hour marks are evenly spaced.
+    const scale=await page.evaluate(()=>[...document.querySelectorAll('.dayc-stage')].map(st=>{const W=st.clientWidth;
+      const per=[...st.querySelectorAll('.dca-seg')].map(b=>{const u=st.querySelector(`.unit[data-id="${b.dataset.id}"]`),d=+u.dataset.end-+u.dataset.start,l=parseFloat(b.style.left),w=parseFloat(b.style.width);
+        return l+w+2<W-20&&d>=20?(w+2)/d:null}).filter(Boolean);
+      const ticks=[...st.querySelectorAll('.dayc-axis')].map(a=>[...a.querySelectorAll('.dca-tick')].map(t=>parseFloat(t.style.left))),steps=ticks.flatMap(t=>t.slice(1).map((x,i)=>x-t[i]));
+      return {per,steps}}));
+    for(const d of scale){assert.ok(d.per.length>=2,'bars to compare');const lo=Math.min(...d.per),hi=Math.max(...d.per);assert.ok(hi/lo<1.06,'one scale for every bar: '+d.per.map(x=>x.toFixed(2)));
+      if(d.steps.length>1)assert.ok(Math.max(...d.steps)-Math.min(...d.steps)<=1.5,'even hour marks: '+d.steps)}
     assert.match(await page.locator('.unit',{hasText:'Boat tour'}).innerText(),/09:30–11:30 · 2 h[\s\S]*Boat tour/);
     // Swipe sideways to the next day; the day chips follow.
     const strip=page.locator('.spreads');await strip.evaluate(el=>el.scrollTo({left:el.clientWidth}));

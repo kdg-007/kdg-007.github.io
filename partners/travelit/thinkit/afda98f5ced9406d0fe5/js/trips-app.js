@@ -410,19 +410,37 @@ function dockHtml(t){
 /** Places each day's boxes: alternate above/below, in rows that fit the screen, as wide as space allows. */
 /** Lays out each day across the whole screen: the time line floats where the day needs it, and each stop's words and pictures settle
     as close to their time as they can without touching anything else. Sizes shrink together only when the day is busy. */
-/* Each day reads like a line of text: stops in time order, alternating above and below the time line, packed as close
-   as their words and pictures allow. The line's spacing follows the stops, not the clock, so a busy afternoon gets the
-   room it needs; when a day has more than fits across, it wraps onto another line. Spare room is shared out evenly. */
-const FIT={gap:16,step:26,mark:14};
-function packRow(sizes){
-  const right=[-Infinity,-Infinity],out=[];let prev=-Infinity;
-  for(const [w,h] of sizes){const side=right[0]<=right[1]?0:1,left=Math.max(right[side]+FIT.gap,prev+FIT.step-FIT.mark,0);
-    right[side]=left+w;prev=left+FIT.mark;out.push({side,left,w,h})}
-  return {out,width:Math.max(0,...right.filter(Number.isFinite))};
+/* Each day reads along a true time line: an hour is the same length everywhere on the day, so a bar's length is its
+   duration and gaps between stops show as gaps. Stops sit above and below the line, each as close to its start as its
+   neighbours allow, tied to it by a leader line. A day too busy for one line is cut into equal stretches of time, one
+   line each, all on the same scale. */
+const FIT={gap:16,mark:14,maxPxPerMin:7};
+/** Puts one line's boxes on two sides: each box wants its left edge just before its start; boxes on a side never touch.
+    Returns null when the boxes cannot fit across `room`. */
+function placeLine(items,room){
+  const sides=[[],[]],right=[-Infinity,-Infinity],tall=[0,0];
+  // each box takes the side where it lands nearest its time, leaning towards the side already as tall as it, so the day stays short
+  for(const it of items){const want=Math.max(0,Math.min(room-it.w,it.x-FIT.mark));
+    const at=[0,1].map(sd=>Math.max(want,right[sd]+FIT.gap)),cost=[0,1].map(sd=>at[sd]-want+.8*Math.max(0,it.h-tall[sd])),side=cost[0]<cost[1]||(cost[0]===cost[1]&&sides[0].length<=sides[1].length)?0:1;
+    it.side=side;it.left=at[side];it.want=want;right[side]=it.left+it.w;tall[side]=Math.max(tall[side],it.h);sides[side].push(it)}
+  // Anything pushed past the end slides back, keeping its order and gaps.
+  for(const list of sides){let limit=room;for(let k=list.length-1;k>=0;k--){const it=list[k];if(it.left+it.w>limit)it.left=limit-it.w;limit=it.left-FIT.gap}
+    if(list.length&&list[0].left<-0.5)return null}
+  return {drift:Math.max(0,...items.map(it=>Math.abs(it.left-it.want))),up:Math.max(0,...sides[0].map(it=>it.h)),dn:Math.max(0,...sides[1].map(it=>it.h))};
 }
-function wrapRows(sizes,room){const rows=[];let start=0;
-  for(let i=1;i<=sizes.length;i++)if(i===sizes.length||packRow(sizes.slice(start,i+1)).width>room){rows.push([start,i]);start=i}
-  return rows}
+/** Splits the day's stops (in time order) into at most n lines, each a run of consecutive stops, keeping the longest
+    line as short in time as possible; every line then shares one scale, so an hour is the same length on each. */
+function timeLines(items,t0,t1,n,room){
+  const spanOf=(a,b)=>Math.max(...items.slice(a,b).map(it=>it.end))-items[a].start;
+  const groups=S=>{const g=[];let a=0;for(let b=1;b<=items.length;b++)if(b===items.length||spanOf(a,b+1)>S){g.push([a,b]);a=b}return g};
+  let lo=15,hi=Math.max(15,t1-t0);
+  for(let k=0;k<30;k++){const mid=(lo+hi)/2;if(groups(mid).length<=n)hi=mid;else lo=mid}
+  const k=Math.min(FIT.maxPxPerMin,room/hi),rows=[];
+  for(const [a,b] of groups(hi)){const mine=items.slice(a,b),org=mine[0].start;
+    for(const it of mine)it.x=(it.start-org)*k;
+    const fit=placeLine(mine,room);if(!fit)return null;rows.push({a:org,k,items:mine,...fit})}
+  return rows;
+}
 function layoutCanvas(root=document){
   for(const stage of root.querySelectorAll('.dayc-stage')){
     const W=stage.clientWidth,units=[...stage.querySelectorAll('.unit')].sort((a,b)=>+a.dataset.start-+b.dataset.start);if(!W)continue;
@@ -430,34 +448,40 @@ function layoutCanvas(root=document){
     // The day fills what is left of the screen below the headers.
     stage.style.minHeight='';const H=Math.max(480,Math.floor(innerHeight-(stage.getBoundingClientRect().top+scrollY)-10));stage.style.height=H+'px';
     for(const a of stage.querySelectorAll('.dayc-axis.more'))a.remove();
-    // Largest size that keeps the day on one line and on screen; else the fewest lines; pictures go beside the words when there is room.
+    if(!units.length)continue;
+    const t0=Math.floor(+units[0].dataset.start/60)*60,t1=Math.max(...units.map(u=>+u.dataset.end||+u.dataset.start+15));
+    // Largest size and fewest lines that fit; boxes may drift from their time, but not far.
     let best=null;
     for(const [sc,mode] of [[1.15,'col'],[1.05,'col'],[1,'under'],[0.94,'under'],[0.88,'under']]){
       stage.style.setProperty('--s',sc);stage.dataset.media=mode;for(const u of units){u.style.left='0px';u.style.top='0px'}
-      const sizes=units.map(u=>[u.offsetWidth,u.offsetHeight]),rows=wrapRows(sizes,room).map(([a,b])=>{const pk=packRow(sizes.slice(a,b));
-        return {a,b,pk,up:Math.max(0,...pk.out.filter(o=>!o.side).map(o=>o.h)),dn:Math.max(0,...pk.out.filter(o=>o.side).map(o=>o.h))}});
-      const need=2*pad+rows.reduce((t,r)=>t+r.up+r.dn+band+2*gap,0)+lineGap*(rows.length-1),cand={sc,mode,rows,need};
-      if(!best||rows.length<best.rows.length||(rows.length===best.rows.length&&best.need>H&&need<best.need))best=cand;
-      if(rows.length===1&&need<=H)break;
+      const items=()=>units.map(u=>({u,w:u.offsetWidth,h:u.offsetHeight,start:+u.dataset.start,end:+u.dataset.end||+u.dataset.start+15}));
+      for(let n=1;n<=Math.min(4,units.length);n++){const rows=timeLines(items(),t0,t1,n,room);if(!rows)continue;
+        const need=2*pad+rows.reduce((t,r)=>t+r.up+r.dn+band+2*gap,0)+lineGap*(rows.length-1),drift=Math.max(...rows.map(r=>r.drift)),cand={sc,mode,n,rows,need,drift};
+        const ok=drift<=room*.25||n===Math.min(4,units.length);
+        if(ok&&(!best||(best.need>H&&need<best.need)||(need<=H&&best.need<=H&&rows.length<best.rows.length)))best=cand;
+        if(ok)break}
+      if(best&&best.need<=H&&best.rows.length===1)break;
     }
-    if(!units.length)continue;
+    // (with no fit at all, the smallest size on the most lines, letting boxes run past the edge rather than vanish)
+    if(!best){stage.style.setProperty('--s',.88);stage.dataset.media='under';const n=Math.min(4,units.length),its=units.map(u=>({u,w:u.offsetWidth,h:u.offsetHeight,start:+u.dataset.start,end:+u.dataset.end||+u.dataset.start+15}));
+      best={sc:.88,mode:'under',n,rows:timeLines(its,t0,t1,n,room*3)||[],need:H}}
     stage.style.setProperty('--s',best.sc);stage.dataset.media=best.mode;
+    const rows=best.rows;
     const HH=Math.max(H,best.need);if(HH>H)stage.style.minHeight=HH+'px';
     let y=Math.max(0,(H-best.need)/2)+pad,lines='';const axes=[stage.querySelector('.dayc-axis')];
-    best.rows.forEach((r,li)=>{
-      const n=r.b-r.a,extra=Math.max(0,room-r.pk.width),shift=i=>n>1?extra*i/(n-1):extra/2,axisTop=y+r.up+gap,mid=axisTop+band/2;
-      const out=r.pk.out.map((o,i)=>{const u=units[r.a+i],x=pad+o.left+shift(i),top=o.side?axisTop+band+gap:axisTop-gap-o.h;
-        u.style.left=x+'px';u.style.top=top+'px';u.dataset.side=o.side?'below':'above';return {u,w:o.w,h:o.h,side:o.side,x,top,a:x+FIT.mark}});
-      // The line's own clock: each stop's start sits at its marker, times in between are placed in proportion.
-      const at=out.map(o=>[+o.u.dataset.start,o.a]),xOf=m=>{if(m<=at[0][0])return at[0][1];for(let k=1;k<at.length;k++)if(m<=at[k][0]){const [m0,x0]=at[k-1],[m1,x1]=at[k];return m1===m0?x1:x0+(m-m0)/(m1-m0)*(x1-x0)}
-        const [m0,x0]=at.at(-1),slope=at.length>1?(at.at(-1)[1]-at[0][1])/Math.max(1,at.at(-1)[0]-at[0][0]):2;return Math.min(W-pad,x0+(m-m0)*slope)};
+    rows.forEach((r,li)=>{
+      const axisTop=y+r.up+gap,mid=axisTop+band/2,xOf=m=>pad+(m-r.a)*r.k;
+      const out=r.items.map(it=>{const x=pad+it.left,top=it.side?axisTop+band+gap:axisTop-gap-it.h;
+        it.u.style.left=x+'px';it.u.style.top=top+'px';it.u.dataset.side=it.side?'below':'above';return {u:it.u,w:it.w,h:it.h,side:it.side,x,top,a:xOf(it.start),end:it.end,start:it.start}});
       const ax=axes[li]||(()=>{const a=document.createElement('div');a.className='dayc-axis more';stage.insertBefore(a,stage.querySelector('.unit'));axes[li]=a;return a})();
       ax.style.top=(mid-band/2)+'px';
-      let axis=`<div class="dca-line" style="left:${at[0][1]-6}px;right:auto;width:${Math.max(12,Math.min(W-pad,xOf(+out.at(-1).u.dataset.end))-at[0][1]+12)}px"></div>`,last=-1e9;
-      const m0=+out[0].u.dataset.start,m1=+out.at(-1).u.dataset.end;
-      for(let m=Math.ceil(m0/60)*60;m<=m1;m+=60){const x=xOf(m);if(x-last<56)continue;last=x;axis+=`<span class="dca-tick" style="left:${x}px">${hhmm(m)}</span>`}
-      out.forEach((o,k)=>{const u=o.u,next=out[k+1],end=Math.min(xOf(+u.dataset.end),next?next.a-4:W-pad);
-        axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${o.a}px;width:${Math.max(5,end-o.a)}px;background:${u.style.getPropertyValue('--c')}" aria-label="${esc(u.querySelector('.u-title')?.textContent||'Stop')}"></button>`});
+      const m0=out[0].start,m1=Math.max(...out.map(o=>o.end)),xEnd=Math.min(W-pad,xOf(m1));
+      let axis=`<div class="dca-line" style="left:${xOf(m0)-6}px;right:auto;width:${Math.max(12,xEnd-xOf(m0)+12)}px"></div>`,last=-1e9;
+      // hour marks, every hour when there is room, else every 2 or 3
+      const every=[60,120,180].find(e=>e*r.k>=56)||240;
+      for(let m=Math.ceil(m0/every)*every;m<=m1;m+=every){const x=xOf(m);if(x-last<50||x>W-pad)continue;last=x;axis+=`<span class="dca-tick" style="left:${x}px">${hhmm(m)}</span>`}
+      out.forEach(o=>{const u=o.u,end=Math.min(xOf(o.end),W-pad);
+        axis+=`<button tabindex="-1" class="dca-seg${u.classList.contains('done')?' done':''}${u.classList.contains('clash')?' clash':''}" data-act="light" data-id="${u.dataset.id}" style="left:${o.a}px;width:${Math.max(4,end-o.a-2)}px;background:${u.style.getPropertyValue('--c')}" aria-label="${esc(u.querySelector('.u-title')?.textContent||'Stop')}"></button>`});
       const now=+stage.dataset.now;if(stage.dataset.now&&now>=m0&&now<=m1)axis+=`<i class="dca-now" style="left:${xOf(now)}px"></i>`;
       ax.innerHTML=axis;lines+=leaderPaths({mid,band,out},{textWidth:u=>u.querySelector('.u-text').offsetWidth});
       y=axisTop+band+gap+r.dn+lineGap;

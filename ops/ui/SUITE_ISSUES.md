@@ -484,3 +484,9 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 - Request: rotate PDF pages whose content is set sideways or upside down.
 - Now: the turn button in the PDF bar turns the page you are on, or every page, a quarter turn left or right. Turned pages fit the pane like any other page. Zoom, sharp redraw and Capture all follow the turned page. Turns are remembered for PDFs from the library.
 - Test: partners/connected/keepit-journal-pdf-zoom.browser.mjs (turn one, turn all, remembered after reopening).
+
+## KI-091 · TravelIt timeline bars were not to scale (Dec 26, 2026)
+- Reported with an imported day of 15 stops: bar lengths did not match their times. A 2-hour stop showed as a short stub, while 30-minute stops ran long, and hour marks were unevenly spaced. Cause: the time line's spacing followed the boxes (each stop's start was placed where its box packed), and times between stops were stretched to fit.
+- Now: the time line keeps true time. An hour is the same length everywhere in the day, so each bar's length is its duration, and gaps show as gaps. Boxes sit as close to their start as their neighbours allow, joined to it by a leader line (an elbow when a box had to move along). Each box goes on the side where it lands nearest its time, favouring the side already as tall as it. A busy day splits into lines of consecutive stops, keeping the longest line as short in time as possible; all lines share one scale. Hour marks are every hour, or every 2–3 hours when the scale is tight.
+- trips-app.js is loaded as ?v=trips-18 so iPads pick up the change.
+- Test: partners/connected/travelit-trips.browser.mjs now checks one scale for every bar and evenly spaced hour marks (the old layout fails it).
