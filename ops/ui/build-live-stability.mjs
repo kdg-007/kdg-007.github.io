@@ -22,10 +22,12 @@ function emit(prefix,text){
 // update BOTH the transfer URL validator and its provider consumer. The owner
 // service worker caches hashed assets, so changing an old chunk in place would
 // leave previously installed iPhones running the rejected-host policy.
-function emitPatchedChunk(prefix,base,oldText,newText){
- const original=readFileSync(base,'utf8');
- if(original.split(oldText).length!==2)throw Error('Unexpected pinned transfer host module: '+base);
- const bytes=original.replace(oldText,newText);
+function emitPatchedChunk(prefix,base,...pairs){
+ let bytes=readFileSync(base,'utf8');
+ for(let i=0;i<pairs.length;i+=2){
+  if(bytes.split(pairs[i]).length!==2)throw Error('Unexpected pinned transfer host module: '+base);
+  bytes=bytes.replace(pairs[i],pairs[i+1]);
+ }
  const path='assets/'+prefix+'-'+createHash('sha256').update(bytes).digest('hex').slice(0,12)+'.js';
  writeFileSync(path,bytes);
  return path;
@@ -47,18 +49,28 @@ paths.connection=emit('keepit-onedrive-connect',connectionSource
  .replace('./chunk-7XPOT35Y.js','./'+paths.provider.split('/')[1]));
 paths.notebook=emit('keepit-note-notebook',source('note-notebook'));
 paths.drawing=emit('keepit-note-drawing',source('note-drawing').replaceAll('./NOTEBOOK_MODULE.js','./'+paths.notebook.split('/')[1]));
+// Photos are shrunk (same proportions) as they are added, unless Settings says to keep originals.
+paths.photoSize=emit('keepit-photo-size',source('photo-size'));
 paths.editor=emitPatchedChunk('keepit-note-editor','assets/chunk-5ZHMQH23.js',
+ 'for(let[R,D]of b.entries()){let q=await Na(D);',
+ 'for(let[R,D]of b.entries()){b.length>1&&(f.lastChild.textContent="Adding image "+(R+1)+" of "+b.length+"\\u2026");let q=await Na(await(await import("./'+paths.photoSize.split('/')[1]+'")).fitPhoto(D),D.name||"Image");',
  'insertImage:()=>$.click(),insertTable:ue',
  'insertImage:()=>$.click(),draw:async(image)=>{const {editDrawing}=await import("./'+paths.drawing.split('/')[1]+'");return editDrawing({editor:d,assets:l,selection:image?(()=>{const pos=d.view.posAtDOM(image.closest("figure"),0)-1;return {pos,node:d.state.doc.nodeAt(pos)}})():_n(d.state).figure,insertPosition:()=>ip(d.state),makeAsset:Na,canEdit:()=>!c&&d.isEditable});},insertTable:ue');
 const noteUiSource=source('note-ui');
 if(noteUiSource.split('./NOTEBOOK_MODULE.js').length!==3)throw Error('Expected two notebook imports in note-ui.');
 paths.ui=emit('keepit-note-ui',noteUiSource.replace('./chunk-5ZHMQH23.js','./'+paths.editor.split('/')[1]).replaceAll('./NOTEBOOK_MODULE.js','./'+paths.notebook.split('/')[1]));
 paths.link=emit('keepit-note-link',readFileSync('assets/keepit-note-link-256bd3efc430.js','utf8').replace('./keepit-note-ui-db4948167388.js','./'+paths.ui.split('/')[1]));
+const SAVE_DRAFT_OLD=readFileSync('ops/ui/patches/save-draft.old.js','utf8').trim();
+const SAVE_DRAFT_NEW=readFileSync('ops/ui/patches/save-draft.new.js','utf8').trim();
 // A pending note can contain an ArrayBuffer instead of a Blob, or retain
 // recovery metadata after its source bytes became unreadable.
 paths.noteWorkspace=emitPatchedChunk('keepit-note-workspace','assets/chunk-O6257ALA.js',
  'bytes:e.blob.size,createdAt:e.createdAt',
- 'bytes:e.blob?.size??e.blobData?.byteLength??0,pendingSourceUnavailable:e.blob==null&&e.blobData==null,createdAt:e.createdAt');
+ 'bytes:e.blob?.size??e.blobData?.byteLength??0,pendingSourceUnavailable:e.blob==null&&e.blobData==null,createdAt:e.createdAt',
+ // KI-092: a draft save used to re-check and copy EVERY picture of the note into memory at once
+ // (on each change), which ran an iPhone out of memory with many photos. Now only pictures this
+ // device has not stored yet are checked and stored, one at a time; stored ones are found by key alone.
+ SAVE_DRAFT_OLD,SAVE_DRAFT_NEW);
 paths.entry=emit('library-app',source('library-app')
  .replaceAll('./keepit-note-link-256bd3efc430.js','./'+paths.link.split('/')[1])
  .replaceAll('./keepit-onedrive-connect-7eae6a4687c3.js','./'+paths.connection.split('/')[1])
