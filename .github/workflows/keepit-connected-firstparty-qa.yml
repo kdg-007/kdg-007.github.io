@@ -201,130 +201,240 @@ jobs:
           printf '{"type":"module","private":true}\n' > package.json
           npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright@1.56.1 esbuild@0.28.2
       - name: Verify classified OneDrive request failures without actual credentials
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node --test partners/connected/onedrive-recovery.test.mjs partners/connected/catalog-read.test.mjs partners/connected/offline-originals.test.mjs
       - name: Verify reproducible live save and connection modules
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: |
           node ops/ui/build-live-stability.mjs
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git diff --exit-code -- assets partners/connected/index.html partners/connected/owner-release.json ops/ui/LIVE_STABILITY_MODULES.json
       - name: Verify Microsoft callback and nonblocking OneDrive reconnect
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/owner-connection.test.mjs
       - name: Verify event save and reload across independent devices
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/liveit-calendar.browser.mjs
       - name: FundIt money engine passes the handover acceptance cases
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node --test partners/fundit/tests/engine.test.mjs partners/fundit/tests/profile-import.test.mjs partners/fundit/tests/plan-periods.test.mjs
       - name: FundIt first use, a short pay period, paying, statement check and reload
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/fundit.browser.mjs
       - name: FundIt start over, then import a workbook again
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/fundit-start-over.browser.mjs
       - name: FundIt on an iPhone-sized screen (tab bar, quick add)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/fundit-phone.browser.mjs
       - name: FundIt editing (bills, loan ends, quarterly and set dates, Pay from Home, correcting entries)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/fundit-edit.browser.mjs
       - name: FundIt Plan by pay period on iPad and iPhone sizes (everyday tasks in three taps or fewer)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/fundit-plan.browser.mjs
       - name: LiveIt calendar files (.ics) read and write
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: TZ=Asia/Manila node --test partners/liveit/tests/calendar-ics.test.mjs
       - name: LiveIt shows and edits connected Outlook and Google calendars, imports and exports calendar files
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/liveit-calendars.browser.mjs
       - name: LiveIt days off at a glance (holidays, weekends, own working days)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/liveit-days-off.browser.mjs
       - name: Verify transfer host safety and content-addressed owner imports
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node ops/ui/transfer-host-policy.test.mjs
       - name: Verify interrupted note saving, connection renewal and nonoverlapping headers
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/save-connection-layout.browser.mjs
       - name: Verify single-tab draft saves and copy recovery
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-single-tab-draft.browser.mjs
       - name: Notes with many photos save on iPhone (photos shrink with the same proportions; typing never re-stores pictures)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-photo-size.browser.mjs
       - name: Repeated edits between two devices reach the open note both ways
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-sync-roundtrip.browser.mjs
       - name: Document scanner engine (synthetic photos)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node --test partners/connected/document-scan-engine.test.mjs
       - name: Document scanner screen (Chromium and WebKit)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/document-scanner.browser.mjs
       - name: Document scanner live camera with automatic capture (Chromium and WebKit)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/document-scanner-live.browser.mjs
       - name: Verify full-screen sketchbook controls and editable drawing round trip
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-sketchbook.browser.mjs
       - name: Verify Apple Pencil capture, pressure and pastel palette
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-sketchbook-pen.browser.mjs
       - name: Paper guides toggle, dots, spacing and export option
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-sketchbook-guides.browser.mjs
       - name: Nib sizes in millimetres
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-sketchbook-nibs.browser.mjs
       - name: Lasso selection, move, resize, rotate and insert image
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-sketchbook-select.browser.mjs
       - name: PDF beside the note, region capture and page links
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-sketchbook-split.browser.mjs
       - name: Write beside a library PDF
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-write-beside.browser.mjs
       - name: Handwritten notebook (pages, templates, named styles, round trip) on iPad and iPhone sizes
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node --test partners/connected/keepit-notebook.unit.mjs && node partners/connected/keepit-notebook.browser.mjs
       - name: Journal shortcuts (two/three-finger tap undo/redo, hold for quick tools, one-row toolbar)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-journal-shortcuts.browser.mjs
       - name: PDF beside the Journal zooms and turns (pinch, double-tap, ctrl + scroll, any paper size, rotate)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-journal-pdf-zoom.browser.mjs
       - name: Watercolour in the Journal (pigment mixing, wet and dry, undo, reopen)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-watercolour.browser.mjs
       - name: Write by hand in the note editor (pages only, autosave, reopen)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-handwritten-note.browser.mjs
       - name: Verify a stuck PDF page never locks KeepIt
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-pdf-stuck-page.browser.mjs
       - name: Pinch-zoom a PDF naturally (fingers keep their spot, double-tap)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-pdf-pinch.browser.mjs
       - name: Verify large uploads survive a weak connection
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-upload-resilience.browser.mjs
       - name: Reopen the installed app on a stalled connection without a blank screen
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-shell-worker-stall.browser.mjs
       - name: Keep the Microsoft sign-in readable after the app is closed
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-auth-key.browser.mjs
       - name: Exercise canonical KeepIt native-note create, save and reopen
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         shell: bash
         timeout-minutes: 9
         env:
           CI: "true"
         run: node partners/connected/first-party-native-notes.test.mjs
       - name: Verify shared navigation across devices in Chromium and WebKit
-        if: ${{ success() && steps.browser_runtime.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         shell: bash
         timeout-minutes: 6
         run: node partners/design/app-ui-v1.test.mjs
       - name: Verify app-file trash, restore and automatic ThinkIt saving
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/app-file-lifecycle.browser.mjs
       - name: Verify calendar, contrast, measured rulers and TravelIt refinements
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/suite-refinements.browser.mjs
       - name: Verify dependency constraints and bounded map downloads
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node --test partners/travelit/thinkit/afda98f5ced9406d0fe5/tests/refinements.test.mjs partners/travelit/thinkit/afda98f5ced9406d0fe5/tests/trip-tools.test.mjs thinkit/tests/*.test.mjs partners/design/thinkit-timeline-dates.test.mjs
       - name: Verify ThinkIt Business Model Canvas in Chromium and WebKit
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/thinkit-business-model.browser.mjs
       - name: Verify ThinkIt Timeline pages, scales, eras and A3 print in Chromium and WebKit
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/thinkit-timeline.browser.mjs
       - name: ThinkIt sketch with Apple Pencil becomes diagrams
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/design/thinkit-sketch.browser.mjs
       - name: Verify saved work from earlier versions still opens intact (ThinkIt, TravelIt, LiveIt) in Chromium and WebKit
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/saved-work-survives.browser.mjs
       - name: Verify a busy TravelIt day wraps in time order without overlaps in Chromium and WebKit
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/travelit-busy-day.browser.mjs
       - name: Verify committed TravelIt startup bundle matches source
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         shell: bash
         run: |
           cp partners/travelit/thinkit/afda98f5ced9406d0fe5/js/app-fast.js /tmp/travelit-committed.js
           npx esbuild partners/travelit/thinkit/afda98f5ced9406d0fe5/js/app.js --bundle --format=esm --platform=browser --target=es2020 --minify '--external:./excel-preview.js*' --outfile=partners/travelit/thinkit/afda98f5ced9406d0fe5/js/app-fast.js
           cmp /tmp/travelit-committed.js partners/travelit/thinkit/afda98f5ced9406d0fe5/js/app-fast.js
       - name: Verify the TravelIt trips workspace (import, edit, KeepIt links, timeline, map, budget)
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/travelit-trips.browser.mjs
       - name: Verify TravelIt trips sync across devices and offline trip maps
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/travelit-trips-sync.browser.mjs
       - name: Verify bounded read-only Excel reader and planner
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/travelit/thinkit/afda98f5ced9406d0fe5/tests/excel-preview.test.mjs
       - name: Verify Excel batch metadata and backup compatibility
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/travelit/thinkit/afda98f5ced9406d0fe5/tests/excel-import.test.mjs
       - name: Verify combined packing templates
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/travelit/thinkit/afda98f5ced9406d0fe5/tests/workspace-v3.test.mjs
       - name: Verify multi-day calendar contract
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/liveit-calendar.unit.mjs
       - name: Verify app folders, immutable revisions and conflict readback
+        # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/app-repository-store.test.mjs
       - name: Save interface previews
         if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
