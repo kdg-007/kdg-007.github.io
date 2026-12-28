@@ -63,9 +63,13 @@ export async function fitPhoto(file, {edge = PHOTO_EDGE, quality = 0.85, prefere
   g.imageSmoothingEnabled = true;
   g.imageSmoothingQuality = 'high';
   g.drawImage(img, 0, 0, size.width, size.height);
+  // Release the full-size decoded photo before encoding (a 24 MP photo is about 100 MB decoded).
+  img.removeAttribute('src');
   const out = await new Promise(done => canvas.toBlob(done, type, quality));
-  // Release the canvas memory straight away (iPhone Safari keeps it otherwise).
+  // Release the canvas memory straight away (iPhone Safari keeps it otherwise),
+  // and give the browser a moment to reclaim memory before the next photo.
   canvas.width = canvas.height = 0;
+  await new Promise(done => setTimeout(done, 30));
   if (!out || !out.size || out.size >= file.size) return file;
   return new File([out], renamed(file.name, type), {type, lastModified: file.lastModified || Date.now()});
 }
