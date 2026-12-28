@@ -72,14 +72,20 @@ try{
     const extra=new Blob([new Uint8Array(1000).fill(99)],{type:'image/png'});
     const more=[...assets,{id:crypto.randomUUID(),name:'extra.png',mime:'image/png',digest:await hashBlob(extra),blob:extra}];
     staged=0;d=await workspace.saveDraft({...draft,assets:more,document:doc('ABCD')},d.revision);const added=staged;
+    // Safari's storage can fail mid-save under memory pressure ("Attempt to iterate a cursor that doesn't exist").
+    // The save reopens storage and tries again instead of leaving the draft unsaved.
+    const put=workspace.db.drafts.put.bind(workspace.db.drafts);let failed=0;
+    workspace.db.drafts.put=(...a)=>{if(!failed++)throw Object.assign(new Error("Attempt to iterate a cursor that doesn't exist"),{name:'UnknownError'});return put(...a)};
+    d=await workspace.saveDraft({...draft,assets:more,document:doc('ABCDE')},d.revision);
+    workspace.db.drafts.put=put;
     const [back]=await workspace.drafts('synthetic');
     const ok=(await Promise.all(back.assets.map(async a=>a.blob instanceof Blob&&await hashBlob(a.blob)===a.digest))).every(Boolean);
-    return {first,typing,added,count:back.assets.length,ok,revision:back.revision,text:back.document.content[0].content[0].text};
+    return {failed,first,typing,added,count:back.assets.length,ok,revision:back.revision,text:back.document.content[0].content[0].text};
    },workspacePath);
    assert.equal(saves.first,40,'the first save stores each picture once');
    assert.equal(saves.typing,0,'typing in a note with 40 pictures stores none of them again');
    assert.equal(saves.added,1,'adding a picture stores only that picture');
-   assert.deepEqual([saves.count,saves.ok,saves.revision,saves.text],[41,true,5,'ABCD'],'the draft reopens with every picture intact');
+   assert.deepEqual([saves.count,saves.ok,saves.revision,saves.text,saves.failed],[41,true,6,'ABCDE',2],'the draft reopens with every picture intact');
    assert.deepEqual(errors,[]);
    console.log(`KEEPIT_PHOTO_SIZE_${name}_PASS`);
   }finally{await browser.close();}

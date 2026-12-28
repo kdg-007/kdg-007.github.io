@@ -502,3 +502,9 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
   - Settings, under Photos in notes, can keep full-size originals instead.
   - Adding several photos shows "Adding image 3 of 58…".
 - **Test:** `partners/connected/keepit-photo-size.browser.mjs`. The old draft save fails it ("typing in a note with 40 pictures stores none of them again").
+- **Follow-up (same day):** with the first fix live, adding 58 photos at once got to 54 and then showed "Draft not saved: Attempt to iterate a cursor that doesn't exist". Safari's storage had failed under memory pressure. Changes:
+  - **Storage recovery:** if Safari's storage fails mid-save, the draft save reopens it and tries again (up to twice).
+  - **No cursors:** stored pictures are found by direct count, plus a list of what this device already stored.
+  - **One save at a time:** changes that arrive while a save is running are saved together as the newest version, instead of one queued save per photo.
+  - **Lower memory:** each full-size photo is let go before the next is shrunk. Photos further down a note are only decoded when scrolled near.
+  - **Test:** a simulated storage failure during a save now recovers.

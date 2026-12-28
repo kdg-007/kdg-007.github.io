@@ -30,13 +30,18 @@ var M = class {
     return Object.assign(this.draft, structuredClone(t)), this.persist();
   }
   persist() {
-    let t = structuredClone(this.draft);
+    // KI-092: changes that arrive while a save is running (adding 58 photos, fast typing) are saved
+    // together as the newest version, instead of one queued save per change.
+    this.latest = structuredClone(this.draft);
     return this.pending++, this.notify(), this.chain = this.chain.then(async () => {
+      let t = this.latest;
+      this.latest = null;
       try {
+        if (!t) return;
         let i = await this.workspace.saveDraft(t, this.revision);
         this.revision = i.revision, this.draft.revision = i.revision, this.error = null;
       } catch (i) {
-        this.error = i;
+        this.error = i, this.latest ??= t;
       } finally {
         this.pending--, this.notify();
       }
