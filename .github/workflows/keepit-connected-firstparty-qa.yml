@@ -235,6 +235,8 @@ jobs:
         run: node partners/connected/save-connection-layout.browser.mjs
       - name: Verify single-tab draft saves and copy recovery
         run: node partners/connected/keepit-single-tab-draft.browser.mjs
+      - name: Notes with many photos save on iPhone (photos shrink with the same proportions; typing never re-stores pictures)
+        run: node partners/connected/keepit-photo-size.browser.mjs
       - name: Repeated edits between two devices reach the open note both ways
         run: node partners/connected/keepit-sync-roundtrip.browser.mjs
       - name: Document scanner engine (synthetic photos)

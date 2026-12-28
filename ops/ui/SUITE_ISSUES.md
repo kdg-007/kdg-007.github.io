@@ -491,3 +491,14 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 - The trip PDF (PDF button) draws each day the same way: one true-time line, with cards stacked above and below and leader lines, and the whole day on one page. Notes are trimmed ("+N more in the app") and cards shrink only as much as a full day needs. There are no more "continued" pages.
 - trips-app.js is loaded as ?v=trips-18 so iPads pick up the change.
 - Test: partners/connected/travelit-trips.browser.mjs now checks one continuous line per day, one scale for every bar and evenly spaced hour marks (the old layout fails it).
+
+## KI-092 · KeepIt notes with many photos would not save on iPhone (Dec 28, 2026)
+
+- **Report:** A note with 58 photos made an iPhone 17 hot. Save showed nothing, then "Draft not saved: Attempt to get a record from database without an in-progress transaction".
+- **Cause:** On every change (each keystroke), the draft save checked every picture and copied each one into memory at once, all of them together on WebKit, before storing the draft. With 58 full-size photos that is hundreds of MB per change, so Safari's storage gave up. The photos were kept at full size, so a 58-photo note was also 200–400 MB to save and upload.
+- **Fix:**
+  - A draft save now looks up which pictures are already stored on the device by key alone. It checks and stores only new pictures, one at a time, each in its own small step. Typing in a note with many photos no longer touches the photos.
+  - Photos are shrunk as they are added, to about 2,500 px on the long side. Proportions are kept: width and height use the same scale, nothing is stretched or cropped, and the photo stays upright. Small photos, GIFs and anything that can't be decoded are kept as they are.
+  - Settings, under Photos in notes, can keep full-size originals instead.
+  - Adding several photos shows "Adding image 3 of 58…".
+- **Test:** `partners/connected/keepit-photo-size.browser.mjs`. The old draft save fails it ("typing in a note with 40 pictures stores none of them again").

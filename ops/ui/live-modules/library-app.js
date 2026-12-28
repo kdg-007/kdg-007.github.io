@@ -895,7 +895,12 @@ function mo() {
     n = document.documentElement.dataset.theme === "dark" ? "light" : "dark", p(), s();
   }, e("appearance").onchange = () => {
     n = e("appearance").value, p(), s();
-  }, e("sidebar-toggle").onclick = () => {
+  }, e("photo-size") && (() => {
+    // Settings → Photos in notes (read by the note editor when photos are added).
+    const ps = e("photo-size");
+    try { ps.value = localStorage.getItem("keepit-photo-size") === "original" ? "original" : "fit"; } catch {}
+    ps.onchange = () => { try { localStorage.setItem("keepit-photo-size", ps.value === "original" ? "original" : "fit"); } catch {} };
+  })(), e("sidebar-toggle").onclick = () => {
     r = !r, d(), s();
   }, document.addEventListener("keydown", (c) => {
     c.defaultPrevented || document.querySelector("dialog[open]") || ((c.metaKey || c.ctrlKey) && !c.shiftKey && c.key === "\\" && (c.preventDefault(), e("sidebar-toggle").click()), c.key === "Escape" && i.matches && !r && (r = true, d(), s()), (c.metaKey || c.ctrlKey) && c.key.toLowerCase() === "f" && (c.preventDefault(), e("search").focus()));

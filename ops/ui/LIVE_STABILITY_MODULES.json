@@ -9,10 +9,11 @@
     "connection": "assets/keepit-onedrive-connect-dba725873b05.js",
     "notebook": "assets/keepit-note-notebook-287173939808.js",
     "drawing": "assets/keepit-note-drawing-3d5041994eb6.js",
-    "editor": "assets/keepit-note-editor-43fcfca114d6.js",
-    "ui": "assets/keepit-note-ui-0fe8239197f4.js",
-    "link": "assets/keepit-note-link-b320caabb393.js",
-    "noteWorkspace": "assets/keepit-note-workspace-5ed1d98a3c40.js",
-    "entry": "assets/library-app-edf28e0e2d2d.js"
+    "photoSize": "assets/keepit-photo-size-93f2971f0a98.js",
+    "editor": "assets/keepit-note-editor-81eb5d4466f3.js",
+    "ui": "assets/keepit-note-ui-10657ee1eefe.js",
+    "link": "assets/keepit-note-link-2e0720dc3141.js",
+    "noteWorkspace": "assets/keepit-note-workspace-5c99eab8a805.js",
+    "entry": "assets/library-app-7c20ec2cb065.js"
   }
 }
