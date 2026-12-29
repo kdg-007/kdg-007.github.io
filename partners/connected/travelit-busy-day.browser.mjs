@@ -1,5 +1,5 @@
-// A busy day (fourteen stops with notes) stays readable: stops pack in time order, wrap onto further lines
-// when they do not fit across, never overlap, and each sits clear of its own time line. Synthetic workbook only.
+// A busy day (fourteen stops with notes) stays readable: one continuous time line for the day (KI-091),
+// stops stacked above and below it in time order, never overlapping, each clear of the line. Synthetic workbook only.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:https';
 import {execFileSync} from 'node:child_process';
@@ -30,17 +30,17 @@ try{
    await page.locator('.dayc-stage .unit').first().waitFor();await page.waitForTimeout(600);
    const day=await page.evaluate(()=>{const st=document.querySelector('.dayc-stage'),box=n=>{const r=n.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom];};
      const axes=[...st.querySelectorAll('.dayc-axis')].map(a=>{const r=a.getBoundingClientRect();return [r.top+20,r.bottom-4];});
-     return {axes,stage:box(st),units:[...st.querySelectorAll('.unit')].map(u=>({start:+u.dataset.start,box:box(u),side:u.dataset.side})),lines:st.querySelectorAll('.dayc-lines path').length,scale:getComputedStyle(st).getPropertyValue('--s')};});
+     const seg=Object.fromEntries([...st.querySelectorAll('.dca-seg')].map(b=>[b.dataset.id,b.getBoundingClientRect().left]));
+     return {axes,stage:box(st),units:[...st.querySelectorAll('.unit')].map(u=>({start:+u.dataset.start,box:box(u),side:u.dataset.side,bar:seg[u.dataset.id]})),lines:st.querySelectorAll('.dayc-lines path').length,scale:getComputedStyle(st).getPropertyValue('--s')};});
    assert.equal(day.units.length,14,'all fourteen stops on day 1');assert.equal(day.lines,14,'each stop has its leader line');
-   assert.ok(day.axes.length>=2,'a day this busy wraps onto a second line');assert.ok(parseFloat(day.scale)>=0.88,'text stays readable');
+   assert.equal(day.axes.length,1,'one continuous time line, even on a day this busy');assert.ok(parseFloat(day.scale)>=0.8,'text stays readable');
    const order=[...day.units].sort((a,b)=>a.start-b.start);
    for(const [i,u] of day.units.entries()){const b=u.box;
      assert.ok(b[0]>=day.stage[0]-1&&b[2]<=day.stage[2]+1,'stop within the page width');
      assert.ok(day.axes.every(a=>b[3]<=a[0]+1||b[1]>=a[1]-1),'stop clear of every time line');
      for(const v of day.units.slice(i+1)){const c=v.box;assert.ok(b[2]<=c[0]+1||c[2]<=b[0]+1||b[3]<=c[1]+1||c[3]<=b[1]+1,'stops do not overlap');}}
-   // Reading order: along each line left to right, then the next line.
-   const lineOf=u=>day.axes.findIndex(a=>u.side==='above'?u.box[3]<=a[0]+1:u.box[1]>=a[1]-1&&(day.axes.indexOf(a)===day.axes.length-1||u.box[3]<=day.axes[day.axes.indexOf(a)+1][0]));
-   const keys=order.map(u=>[lineOf(u),u.box[0]]);for(let k=1;k<keys.length;k++)assert.ok(keys[k][0]>keys[k-1][0]||(keys[k][0]===keys[k-1][0]&&keys[k][1]>keys[k-1][1]),'stops read in time order');
+   // Time order: each stop's bar sits further along the line than the one before.
+   for(let k=1;k<order.length;k++)assert.ok(order[k].bar>order[k-1].bar||order[k].start===order[k-1].start,'stops read in time order along the line');
    // A day, or the whole trip, becomes a real PDF file (no print sheet needed); printing stays available.
    await page.evaluate(()=>{window.__prints=[];window.print=()=>window.__prints.push(document.querySelector('#print-package').innerHTML);});
    const pdfBytes=()=>page.evaluate(async()=>{const a=document.querySelector('#sheet a[href^="blob:"]');const b=new Uint8Array(await (await fetch(a.href)).arrayBuffer());let s='';for(const x of b)s+=String.fromCharCode(x);return s;});

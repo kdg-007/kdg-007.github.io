@@ -2407,7 +2407,10 @@ globalThis.keepitPdfLibrary = {
     if (!u) return [];
     const isPdf = item => item.kind === 'pdf' || /^application\/pdf/i.test(String(item.mime || '')) || /\.pdf$/i.test(String(item.originalName || item.name || ''));
     return (await u.list()).filter(item => !item.trashedAt && isPdf(item))
-      .map(item => ({id: item.id, name: String(item.title || item.originalName || item.name || 'PDF').replace(/\.pdf$/i, '')}))
+      .map(item => ({id: item.id, name: String(item.title || item.originalName || item.name || 'PDF').replace(/\.pdf$/i, ''),
+        // For finding among many PDFs: size, date, tags and type are shown and searched beside the name.
+        bytes: Number(item.bytes) || 0, date: item.documentDate || item.updatedAt || item.modifiedAt || item.createdAt || item.addedAt || '',
+        tags: Array.isArray(item.tags) ? item.tags.map(String).filter(Boolean) : [], kind: String(item.recordType || '')}))
       .sort((x, y) => x.name.localeCompare(y.name));
   },
   async read(id) {
