@@ -1,9 +1,11 @@
 // KI-094 ThinkIt mind map: topics are placed relative to their own parent, collapsed branches take no room,
 // and nothing overlaps, even with hundreds of topics. Synthetic map only.
 import assert from 'node:assert/strict';
-import {createRequire} from 'node:module';
-import {resolve} from 'node:path';
-const L=createRequire(import.meta.url)(resolve('thinkit/ae77075fb58b3483a94b/assets/mind-layout.js'));
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+// Loaded as the browser loads it (a plain script that sets ThinkItMindLayout), whatever Node's module settings.
+const sandbox={};sandbox.globalThis=sandbox;vm.runInNewContext(readFileSync('thinkit/ae77075fb58b3483a94b/assets/mind-layout.js','utf8'),sandbox);
+const L=sandbox.ThinkItMindLayout;assert.equal(typeof L?.propose,'function','mind-layout.js defines ThinkItMindLayout.propose');
 
 // A big synthetic map: 11 first-level branches, some with up to 120 children, a few with grandchildren.
 let seq=0;const nodes=[],add=(label,parentId,w=160)=>{const n={id:'n'+(seq++),label,parentId,x:100+seq*3,y:100+seq*37,w,h:36,collapsed:false,pinned:false};nodes.push(n);return n;};
