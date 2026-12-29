@@ -508,3 +508,20 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
   - **One save at a time:** changes that arrive while a save is running are saved together as the newest version, instead of one queued save per photo.
   - **Lower memory:** each full-size photo is let go before the next is shrunk. Photos further down a note are only decoded when scrolled near.
   - **Test:** a simulated storage failure during a save now recovers.
+
+## KI-093 · Finding and opening a PDF beside the Journal (Dec 28, 2026)
+
+- **Report:** the PDF list can't be searched efficiently when there may be thousands of PDFs. Choosing a PDF closed the list and nothing seemed to happen.
+- **Cause, opening:** a library PDF is fetched from OneDrive before it shows, which can take many seconds for a large manual. Nothing appeared until it was ready, and a failure was only written in the Journal's status line, where the next "Draft saved on this device" replaced it.
+- **Cause, finding:** the list was every PDF by name, centred, and search matched only the exact text in order.
+- **Opening now:**
+  - The PDF pane opens straight away with the PDF's name, its size, and how long it has been getting it.
+  - If it can't open, the pane says why and offers Try again or Choose another PDF.
+  - The page number box waits until the PDF is ready.
+- **Finding now:**
+  - Every word typed must appear in the name, tags or type, in any order and any case. Accents and `- _ .` are ignored, so "glass schittich manual" finds "2007-Schitich-Glass-Construction-Manual".
+  - Best matches come first: the start of the name, then the start of a word, and recently opened PDFs rank a little higher. Matched words are highlighted.
+  - Each row shows size, date, type and tags. A count says "23 of 1,248 PDFs match".
+  - Only 50 rows are drawn, with Show more. Enter opens the top match.
+  - With nothing typed, the list shows Recent first, then the library sorted A–Z or newest first.
+- **Test:** `partners/connected/keepit-journal-pdf-finder.browser.mjs`, using a synthetic library of 3,002 PDFs.

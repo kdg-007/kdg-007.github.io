@@ -327,6 +327,9 @@ jobs:
         # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
         if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
         run: node partners/connected/keepit-journal-pdf-zoom.browser.mjs
+      - name: Find a PDF beside the Journal among thousands, and open it visibly (Chromium and WebKit)
+        if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}
+        run: node partners/connected/keepit-journal-pdf-finder.browser.mjs
       - name: Watercolour in the Journal (pigment mixing, wet and dry, undo, reopen)
         # Every check runs even when an earlier one failed, so one unreliable test cannot hide the rest.
         if: ${{ !cancelled() && steps.browser_runtime.outcome == 'success' }}

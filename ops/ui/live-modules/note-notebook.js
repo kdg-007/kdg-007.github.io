@@ -961,6 +961,18 @@ const STYLE = `
 .nb-pdf-list{display:flex;flex-direction:column;gap:4px;min-width:min(380px,calc(100vw - 48px))}
 .nb-pdf-list button{text-align:left;min-height:40px;padding:0 10px}
 .nb-pdf-list input[type=search]{min-height:36px;margin-bottom:4px}
+.nb-pdf-list{min-width:min(460px,calc(100vw - 48px))}
+.nb-pdf-items{display:flex;flex-direction:column;gap:2px;max-height:min(62vh,560px);overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.nb-pdf-items h4{margin:10px 4px 4px;text-transform:uppercase;letter-spacing:.04em}
+button.nb-pdf-row,dialog.nb-studio .nb-pop button.nb-pdf-row{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;text-align:left;width:100%;min-height:48px;padding:6px 12px;background:transparent}
+.nb-pdf-name{font-weight:600;font-size:14px;line-height:1.25;overflow-wrap:anywhere}
+.nb-pdf-name mark{background:#68cfcb55;color:inherit;border-radius:3px;padding:0 1px}
+.nb-pdf-meta{font-weight:500;font-size:12px;opacity:.65}
+.nb-pdf-count{padding:2px 4px 4px;white-space:normal}
+.nb-pdf-sort{gap:6px;margin-bottom:2px}
+.nb-pdf-sort[hidden]{display:none!important}
+.nb-ref-status{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:24px 18px;font:15px -apple-system,system-ui,sans-serif;color:inherit;max-width:480px}
+.nb-ref-status p{margin:0;line-height:1.4}
 .nb{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:14px 10px 40px;background:#e9edef;min-height:100%;width:max-content;min-width:100%;box-sizing:border-box;touch-action:pan-x pan-y}
 [data-theme=dark] .nb{background:#23272d}
 .nb-page{position:relative;isolation:isolate;margin:0 auto;background:#fff;box-shadow:0 1px 3px #0003,0 6px 18px #00000014;flex:none;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overflow:hidden}
@@ -2368,39 +2380,102 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   refHead.append(refName, refPageNo, refCount, refZoomOut, refZoomIn, rotateBtn,
     captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: '', icon: 'pdf'}), button('Close the PDF', () => closePdf(), {text: '✕'}), captureHint);
   refPane.append(refHead, refScroll);
+  // Finding a PDF among thousands: every word typed must appear (any order, any case, accents and - _ . ignored),
+  // in the name or its tags and type; the best matches come first (start of the name, start of a word, opened lately).
+  // Only the first 50 are drawn; more on request. Enter opens the top match.
+  const fold = t => Array.from(String(t || ''), c => /[\s_\-.,;:()[\]{}/\\+]/.test(c) ? ' ' : (c.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()[0] || c.toLowerCase())).join('');
+  const sizeText = b => !(b > 0) ? '' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(b >= 1e7 ? 0 : 1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+  const dateText = d => { const t = d ? new Date(d) : null; return t && !isNaN(t) ? t.toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'}) : ''; };
+  function pdfScore(entry, words, recentIds) {
+    let score = recentIds.has(entry.id) ? 3 : 0;
+    for (const w of words) {
+      const at = entry.hay.indexOf(w);
+      if (at < 0) { if (entry.extra.includes(w)) { score += 1; continue; } return -1; }
+      score += at === 0 ? 6 : entry.hay[at - 1] === ' ' ? 4 : 2;
+    }
+    return score;
+  }
+  function pdfRow(entry, words, open) {
+    const b = el('button', null, 'nb-pdf-row'); b.type = 'button'; b.setAttribute('aria-label', 'Open ' + entry.name); b.title = entry.name;
+    const name = el('span', null, 'nb-pdf-name'), marks = new Array(entry.name.length).fill(false);
+    for (const w of words) { let at = entry.hay.indexOf(w); while (at >= 0) { for (let k = at; k < at + w.length && k < marks.length; k++) marks[k] = true; at = entry.hay.indexOf(w, at + w.length); } }
+    let run = '', on = false; const flush = () => { if (run) name.append(on ? el('mark', run) : document.createTextNode(run)); run = ''; };
+    Array.from(entry.name).forEach((c, k) => { if (marks[k] !== on) { flush(); on = marks[k]; } run += c; }); flush();
+    const meta = [sizeText(entry.bytes), dateText(entry.date), entry.kind, ...(entry.tags || []).slice(0, 3).map(t => '#' + t)].filter(Boolean).join(' · ');
+    b.append(name); if (meta) b.append(el('span', meta, 'nb-pdf-meta'));
+    b.addEventListener('click', open); return b;
+  }
   async function pdfPanel() {
     const p = openPanel(pdfBtn, 'PDF beside the page'), list = el('div', null, 'nb-pdf-list');
-    const find = el('input'); find.type = 'search'; find.placeholder = 'Find a PDF'; find.setAttribute('aria-label', 'Find a PDF');
-    const items = el('div', null, 'nb-pdf-list'); list.append(find, items); p.append(list);
+    const find = el('input'); find.type = 'search'; find.placeholder = 'Find a PDF: any words from its name or tags'; find.setAttribute('aria-label', 'Find a PDF');
+    find.autocomplete = 'off'; find.spellcheck = false; find.enterKeyHint = 'go';
+    const sortRow = el('div', null, 'nb-view-row nb-pdf-sort'), count = el('p', '', 'nb-count nb-pdf-count'); count.setAttribute('role', 'status');
+    const items = el('div', null, 'nb-pdf-items');
+    let sort = store('keepit-journal-pdf-sort', 'name');
+    const byName = button('Sort by name', () => { sort = 'name'; keep('keepit-journal-pdf-sort', sort); shown = PAGE; render(); }, {text: 'A–Z', pressed: sort === 'name'});
+    const byNew = button('Newest first', () => { sort = 'new'; keep('keepit-journal-pdf-sort', sort); shown = PAGE; render(); }, {text: 'Newest', pressed: sort === 'new'});
+    sortRow.append(byName, byNew);
+    list.append(find, sortRow, count, items); p.append(list);
     const lib = globalThis.keepitPdfLibrary, recent = store(RECENT_KEY, []);
     items.append(el('p', 'Loading your PDFs…', 'nb-count'));
     let all = [];
     try { all = lib ? await lib.list() : []; } catch {}
+    const entries = all.map(i => ({...i, hay: fold(i.name), extra: fold([...(i.tags || []), i.kind || ''].join(' '))}));
+    const PAGE = 50; let shown = PAGE, top = null;
+    const open = e => () => { closePanels(); openPdf({itemId: e.id, name: e.name, bytes: e.bytes}); };
     const render = () => {
-      const q = find.value.trim().toLowerCase(), rows = [];
-      const known = new Set(all.map(i => i.id)), recents = recent.filter(r => known.has(r.itemId) && (!q || r.name.toLowerCase().includes(q)));
-      if (recents.length) { rows.push(el('h4', 'Recent')); for (const r of recents) rows.push(button('Open ' + r.name, () => { closePanels(); openPdf({itemId: r.itemId, name: r.name}); }, {text: '📄 ' + r.name})); }
-      const rest = all.filter(i => !q || i.name.toLowerCase().includes(q));
-      if (rest.length) { rows.push(el('h4', 'Your library')); for (const i of rest) rows.push(button('Open ' + i.name, () => { closePanels(); openPdf({itemId: i.id, name: i.name}); }, {text: '📄 ' + i.name})); }
+      const words = fold(find.value).split(' ').filter(Boolean), rows = [], recentIds = new Set(recent.map(r => r.itemId));
+      byName.setAttribute('aria-pressed', String(sort === 'name')); byNew.setAttribute('aria-pressed', String(sort === 'new'));
+      sortRow.hidden = !!words.length;
+      let matches;
+      if (words.length) {
+        matches = entries.map(e => [pdfScore(e, words, recentIds), e]).filter(([sc]) => sc >= 0).sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name)).map(([, e]) => e);
+        count.textContent = matches.length ? `${matches.length.toLocaleString()} of ${entries.length.toLocaleString()} PDFs match` : `No PDF matches “${find.value.trim()}”.`;
+      } else {
+        matches = sort === 'new' ? [...entries].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || a.name.localeCompare(b.name)) : entries;
+        count.textContent = entries.length ? `${entries.length.toLocaleString()} PDFs in your library` : '';
+        const byId = new Map(entries.map(e => [e.id, e])), recents = recent.map(r => byId.get(r.itemId)).filter(Boolean);
+        if (recents.length) { rows.push(el('h4', 'Recent')); for (const e of recents) rows.push(pdfRow(e, [], open(e))); rows.push(el('h4', sort === 'new' ? 'Your library, newest first' : 'Your library')); }
+      }
+      top = matches[0] || null;
+      for (const e of matches.slice(0, shown)) rows.push(pdfRow(e, words, open(e)));
+      if (matches.length > shown) rows.push(button('Show more PDFs', () => { shown += PAGE * 2; render(); }, {text: `Show more (${(matches.length - shown).toLocaleString()} more)`, cls: 'nb-btn'}));
       if (!all.length) rows.push(el('p', lib ? 'No PDFs in your library yet.' : 'Open your KeepIt library to list its PDFs.', 'nb-count'));
       const file = el('input'); file.type = 'file'; file.accept = 'application/pdf,.pdf'; file.hidden = true;
       file.addEventListener('change', () => { const f = file.files?.[0]; if (f) { closePanels(); openPdf({name: f.name.replace(/\.pdf$/i, ''), blob: f, file: f}); } });
-      rows.push(file, button('Open a PDF from this device', () => file.click(), {text: 'From this device…'}));
-      if (ref) rows.push(button('Close the PDF', () => { closePanels(); closePdf(); }, {text: 'Close the PDF'}));
-      items.replaceChildren(...rows);
+      rows.push(file, button('Open a PDF from this device', () => file.click(), {text: 'From this device…', cls: 'nb-btn'}));
+      if (ref) rows.push(button('Close the PDF', () => { closePanels(); closePdf(); }, {text: 'Close the PDF', cls: 'nb-btn'}));
+      items.replaceChildren(...rows); items.scrollTop = 0;
     };
-    find.addEventListener('input', render); render();
+    let typing = 0; find.addEventListener('input', () => { clearTimeout(typing); shown = PAGE; typing = setTimeout(render, entries.length > 2000 ? 120 : 0); });
+    find.addEventListener('keydown', ev => { if (ev.key === 'Enter' && top) { ev.preventDefault(); open(top)(); } });
+    render();
+    if (matchMedia('(pointer: fine)').matches) find.focus();
   }
   async function loadPdfJs() {
     const lib = await import('./chunk-WRLX6ZEL.js');
     lib.GlobalWorkerOptions.workerSrc = '/assets/pdf.worker-bb422f608044.mjs';
     return {lib, base: '/vendor/pdfjs/'};
   }
+  // Opening shows straight away: the pane appears with the PDF's name and how it is getting on, since a large PDF
+  // can take a while to come from OneDrive. If it cannot open, the pane says why and offers to try again.
+  function refStatus(text, {retry = null} = {}) {
+    const box = el('div', null, 'nb-ref-status'); box.setAttribute('role', 'status'); box.append(el('p', text));
+    if (retry) box.append(button('Try again', retry, {text: 'Try again', cls: 'nb-btn'}), button('Choose another PDF', () => pdfPanel(), {text: 'Choose another PDF', cls: 'nb-btn'}));
+    refPages.replaceChildren(box); refPages.style.transform = '';
+  }
   async function openPdf(r) {
-    const token = ++refToken;
+    const token = ++refToken, started = Date.now(), size = sizeText(r.bytes);
+    setCapturing(false);
+    refName.textContent = r.name; refName.title = r.name; refCount.textContent = ''; refPageNo.value = ''; refPageNo.disabled = true;
+    refPane.hidden = divider.hidden = false; pdfBtn.setAttribute('aria-pressed', 'true');
+    const say = what => { if (token === refToken) refStatus(`${what} ${r.name}${size ? ' (' + size + ')' : ''}…` + ((Date.now() - started) > 2500 ? ` ${Math.round((Date.now() - started) / 1000)} s` : '')); };
+    say('Opening'); layoutSplit();
+    const tick = setInterval(() => say(r.blob ? 'Opening' : 'Getting'), 1000);
     try {
       let blob = r.blob;
       if (!blob) { const lib = globalThis.keepitPdfLibrary; if (!lib) throw Error('Open your KeepIt library to show ' + r.name + '.'); blob = await lib.read(r.itemId); }
+      if (token !== refToken || destroyed) return;
       const {lib, base} = await loadPdfJs();
       const task = lib.getDocument({data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false, enableXfa: false, maxImageSize: 16e6,
         cMapUrl: base + 'cmaps/', cMapPacked: true, standardFontDataUrl: base + 'standard_fonts/', wasmUrl: base + 'wasm/'});
@@ -2421,7 +2496,13 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (ref.itemId) keep(RECENT_KEY, [{itemId: ref.itemId, name: r.name}, ...store(RECENT_KEY, []).filter(x => x.itemId !== ref.itemId)].slice(0, 6));
       layoutSplit(); sizeRefPages();
       goToRefPage(r.page || (ref.itemId && store(PLACE_KEY, {})[ref.itemId]) || 1);
-    } catch (err) { if (token === refToken) onError(Error(err?.message || 'Could not open the PDF.')); }
+    } catch (err) {
+      if (token === refToken) {
+        const why = err?.message || 'Could not open the PDF.';
+        if (ref) { ref?.task?.destroy?.(); ref = null; }
+        refStatus(`Could not open ${r.name}. ${why}`, {retry: () => openPdf(r)}); onError(Error(why));
+      }
+    } finally { clearInterval(tick); if (token === refToken) refPageNo.disabled = !ref; }
   }
   function closePdf() {
     refToken++; setCapturing(false); ref?.task?.destroy?.();
