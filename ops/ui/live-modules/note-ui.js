@@ -604,6 +604,11 @@ var r = (u, t, i) => {
   async editDraft(t, { showDetails = false } = {}) {
     const byHand = Array.isArray(t.document?.content) && t.document.content.length > 0 && t.document.content.every((o) => o?.type === "figure" && o.attrs?.alt === "KeepIt notebook page.png");
     this.shell(byHand ? (t.baseItem ? "Edit journal" : "Journal") : t.baseItem ? "Edit note" : "Write a note"), this.mode = "edit", this.dialog.dataset.mode = this.mode;
+    // Journals this device opened lately, offered by "Journal beside…" in the PDF reader.
+    if (byHand && t.itemId) try {
+      const title = String(t.values?.title || t.baseItem?.title || "Journal").slice(0, 200), list = JSON.parse(localStorage.getItem("keepit-recent-journals") || "[]");
+      localStorage.setItem("keepit-recent-journals", JSON.stringify([{ itemId: t.itemId, title, at: new Date().toISOString() }, ...(Array.isArray(list) ? list : []).filter((x) => x?.itemId !== t.itemId)].slice(0, 12)));
+    } catch {}
     let i = /* @__PURE__ */ Symbol();
     this.editToken = i;
     let e = new M({ workspace: this.workspace, draft: t, onState: (o) => {

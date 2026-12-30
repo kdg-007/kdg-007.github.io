@@ -3,6 +3,7 @@ import { CALENDAR_SOURCE as ft, CALENDAR_TAG as mt, eventRecord as Qe, eventSign
 import { mountKeepItItemLinks as mountLiveItKeepItLinks } from "/partners/connected/liveit-keepit-links.mjs?v=7";
 import { mountOfflineControls } from "/partners/connected/offline-originals-ui.mjs";
 import { mountAppRepository as mountKeepItAppFiles } from "/partners/connected/app-repository-sync.mjs?v=fundit-1";
+import { createPdfBookmarks } from "/partners/connected/pdf-bookmarks.mjs?v=1";
 import { a as qt } from "./chunk-W72KRQYW.js";
 import { b as Ri, c as pt } from "./chunk-C6CZGXK7.js";
 import { b as Dt } from "./chunk-I45DYT36.js";
@@ -1849,7 +1850,7 @@ function applyOriginalReadPermissions(){
 }
 async function Po() {
   itemOfflineControls?.dispose();itemOfflineControls=null;
-  Ne++, ni?.(), ni = null, ne && (await Promise.race([ne.close().catch(() => {}), later(3000)]), ne = null), De && URL.revokeObjectURL(De), De = null, a("preview").replaceChildren(), a("pdf-controls").hidden = true, a("preview-status").textContent = "";
+  closePdfPanel(), Ne++, ni?.(), ni = null, ne && (await Promise.race([ne.close().catch(() => {}), later(3000)]), ne = null), De && URL.revokeObjectURL(De), De = null, a("preview").replaceChildren(), a("pdf-controls").hidden = true, a("preview-status").textContent = "";
 }
 function Fo() {
   a("pdf-previous").disabled = pdfTurning || !ne?.doc || ne.page <= 1, a("pdf-forward").disabled = pdfTurning || !ne?.doc || (ne.pageEnd || ne.page) >= ne.doc.numPages;
@@ -1952,9 +1953,9 @@ async function renderItemPreview(e, t, openedLibrary) {
       if (t !== Ne) return;
       ne = new r(n, a("preview"), (s, p, d) => {
         if (t !== Ne) return;
-        a("preview-status").textContent = /^(?:PDF page ready|Rendered within|No document open)/.test(s) ? "" : s, a("pdf-position").textContent = `Page ${p} of ${d}`, Fo();
+        a("preview-status").textContent = /^(?:PDF page ready|Rendered within|No document open)/.test(s) ? "" : s, a("pdf-position").textContent = `Page ${p} of ${d}`, Fo(), refreshMarks();
       }), guardReader(ne), await ne.load({ data: new Uint8Array(await i.arrayBuffer()) });
-      if (t === Ne) a("pdf-controls").hidden = false;
+      if (t === Ne) a("pdf-controls").hidden = false, refreshMarks(), pdfMarks.sync();
     } catch (error) {
       if (t === Ne) a("preview-status").textContent = error?.code === "PDF_PAGE_TIMEOUT" ? j(error) : "This PDF could not be displayed here. Download the original to open it in your PDF reader.";
       if (t === Ne && ne?.doc) a("pdf-controls").hidden = false, Fo();
@@ -2115,22 +2116,101 @@ a("item-form").onsubmit = (e) => {
     T = await u.edit(T.id, T.version, { ...nt(), ...Ce ? { namingChange: Ce } : {} }), Ce = null, Et = nt(), a("item-managed-name").textContent = T.managedName || "Original filename retained", a("item-heading").textContent = T.title, await M({ reload: false }), E("Changes saved.", false, "detail-message");
   }), "detail-message");
 };
-// Write beside: a new Journal with this PDF open beside its pages.
-const writeBeside = K("button", "Write beside", "secondary");
-writeBeside.type = "button"; writeBeside.id = "pdf-write-beside"; writeBeside.hidden = true;
-writeBeside.title = "Handwrite a note with this PDF open beside it";
-a("download-original").before(writeBeside);
+// Reading a PDF: bookmarks (synced through the KeepIt folder) and a Journal beside it, at the page being read.
+const pdfMarks = createPdfBookmarks({ getLibrary: () => u });
+const markStyle = document.createElement("style");
+markStyle.textContent = `.reader-mark-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.reader-mark-row button[aria-pressed=true]{background:var(--accent,#2f7d78);color:#fff}
+.pdf-panel{order:99;flex:1 0 100%;width:100%;box-sizing:border-box;margin-top:4px;border:1px solid var(--line,#d5d2c8);border-radius:10px;padding:8px;max-height:min(50vh,420px);overflow:auto;background:var(--surface,inherit)}
+.pdf-panel h3{font-size:13px;margin:4px 4px 6px;text-transform:uppercase;letter-spacing:.04em;opacity:.7}
+.pdf-panel .pdf-row{display:flex;align-items:center;gap:6px}
+.pdf-panel .pdf-row>button:first-child{flex:1;text-align:left;min-height:44px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center}
+.pdf-panel .pdf-row small{opacity:.65;font-weight:500}
+.pdf-panel p{margin:6px 4px;opacity:.75;font-size:13px}`;
+document.head.append(markStyle);
+const markRow = K("div", void 0, "reader-mark-row");
+const markBtn = K("button", "\u{1F516} Bookmark page", "secondary"); markBtn.type = "button"; markBtn.id = "pdf-bookmark";
+const marksBtn = K("button", "Bookmarks", "secondary"); marksBtn.type = "button"; marksBtn.id = "pdf-bookmarks"; marksBtn.setAttribute("aria-expanded", "false");
+const writeBeside = K("button", "Journal beside\u2026", "secondary"); writeBeside.type = "button"; writeBeside.id = "pdf-write-beside"; writeBeside.hidden = true;
+writeBeside.title = "Open a Journal with this PDF beside it, at the page you're reading"; writeBeside.setAttribute("aria-expanded", "false");
+const pdfPanel = K("div", void 0, "pdf-panel"); pdfPanel.hidden = true; pdfPanel.id = "pdf-panel";
+markRow.append(markBtn, marksBtn, writeBeside);
+a("pdf-controls").append(markRow, pdfPanel);
+let panelKind = "";
+const readingPage = () => Math.max(1, ne?.page || 1);
+const pdfName = item => String(item?.title || item?.originalName || "PDF").replace(/\.pdf$/i, "");
 function showWriteBeside(on) { writeBeside.hidden = !on; }
-writeBeside.onclick = async () => {
+function closePdfPanel() { panelKind = ""; pdfPanel.hidden = true; marksBtn.setAttribute("aria-expanded", "false"); writeBeside.setAttribute("aria-expanded", "false"); }
+function refreshMarks() {
+  if (!T) return;
+  const list = pdfMarks.list(T.id), here = pdfMarks.at(T.id, readingPage());
+  markBtn.setAttribute("aria-pressed", String(!!here));
+  markBtn.textContent = here ? "\u{1F516} Bookmarked" : "\u{1F516} Bookmark page";
+  markBtn.setAttribute("aria-label", here ? `Remove the bookmark on page ${readingPage()}` : `Bookmark page ${readingPage()}`);
+  marksBtn.textContent = list.length ? `Bookmarks (${list.length})` : "Bookmarks";
+  if (panelKind === "marks") renderMarks();
+}
+pdfMarks.onChange(refreshMarks);
+markBtn.onclick = () => {
+  if (!T || !ne?.doc) return;
+  const page = readingPage(), here = pdfMarks.at(T.id, page);
+  if (here) pdfMarks.remove(here.id); else pdfMarks.add(T.id, page);
+  refreshMarks();
+};
+function renderMarks() {
+  const list = T ? pdfMarks.list(T.id) : [], rows = [K("h3", "Bookmarks")];
+  if (!list.length) rows.push(K("p", "No bookmarks yet. Tap \u{1F516} Bookmark page on any page you want to come back to."));
+  for (const b of list) {
+    const row = K("div", void 0, "pdf-row"), go = K("button", void 0, "secondary"); go.type = "button";
+    go.append(K("span", b.label || `Page ${b.page}`), K("small", b.label ? `Page ${b.page}` : new Date(b.createdAt).toLocaleDateString(void 0, { day: "numeric", month: "short", year: "numeric" })));
+    go.setAttribute("aria-label", `Go to ${b.label ? b.label + ", " : ""}page ${b.page}`);
+    go.onclick = async () => { if (ne?.doc) { closePdfPanel(); await ne.step(b.page - ne.page); refreshMarks(); } };
+    const rename = K("button", "\u270E", "secondary"); rename.type = "button"; rename.setAttribute("aria-label", `Name the bookmark on page ${b.page}`);
+    rename.onclick = () => { const label = prompt(`Name for the bookmark on page ${b.page}`, b.label); if (label !== null) pdfMarks.rename(b.id, label); };
+    const del = K("button", "\u2715", "secondary"); del.type = "button"; del.setAttribute("aria-label", `Remove the bookmark on page ${b.page}`);
+    del.onclick = () => pdfMarks.remove(b.id);
+    row.append(go, rename, del); rows.push(row);
+  }
+  const st = pdfMarks.status(); if (st.state !== "synced") rows.push(K("p", st.message));
+  pdfPanel.replaceChildren(...rows);
+}
+marksBtn.onclick = () => {
+  if (panelKind === "marks") return closePdfPanel();
+  closePdfPanel(); panelKind = "marks"; pdfPanel.hidden = false; marksBtn.setAttribute("aria-expanded", "true"); renderMarks(); pdfMarks.sync();
+};
+// Journals this device opened lately (any Journal; the library has no other marker for them).
+const journalKey = "keepit-recent-journals";
+const todaysJournalTitle = () => "Journal \u00b7 " + new Date().toLocaleDateString(void 0, { day: "numeric", month: "short", year: "numeric" });
+async function openJournalBeside(choice) {
   if (!T || !u) return;
-  const item = T, name = String(item.title || item.originalName || "PDF").replace(/\.pdf$/i, "");
+  const item = T, page = readingPage();
   try {
-    a("item-dialog").close();
+    closePdfPanel(); a("item-dialog").close();
     const ui = await ce();
-    globalThis.keepitPdfLibrary.next = { itemId: item.id, name };
-    await ui.newNote({ title: "Notes on " + name, handwritten: true });
+    globalThis.keepitPdfLibrary.next = { itemId: item.id, name: pdfName(item), page };
+    if (choice.itemId) { await ui.open(choice.itemId); await ui.beginEdit(); }
+    else await ui.newNote({ title: choice.title || "Notes on " + pdfName(item), handwritten: true });
   } catch (error) { E(j(error), true); }
   finally { if (globalThis.keepitPdfLibrary) delete globalThis.keepitPdfLibrary.next; }
+}
+async function renderJournalChoices() {
+  const rows = [K("h3", `Journal beside, at page ${readingPage()}`)];
+  const add = (label, detail, choice) => { const b = K("button", void 0, "secondary"); b.type = "button"; b.append(K("span", label), K("small", detail)); b.onclick = () => openJournalBeside(choice); const r = K("div", void 0, "pdf-row"); r.append(b); rows.push(r); };
+  let items = [];
+  try { items = (await u.list()).filter(x => !x.trashedAt && ue(x)); } catch {}
+  const byId = new Map(items.map(x => [x.id, x])), today = todaysJournalTitle();
+  const todays = items.find(x => x.title === today);
+  add(todays ? today : "Today's Journal", todays ? "Open it with this PDF beside" : "Start it with this PDF beside", todays ? { itemId: todays.id } : { title: today });
+  let recent = []; try { recent = JSON.parse(localStorage.getItem(journalKey)) || []; } catch {}
+  const seen = new Set(todays ? [todays.id] : []);
+  for (const r of recent) { const x = byId.get(r.itemId); if (!x || seen.has(x.id)) continue; seen.add(x.id); add(x.title || "Journal", "Opened " + new Date(r.at).toLocaleDateString(void 0, { day: "numeric", month: "short" }), { itemId: x.id }); if (seen.size >= 6) break; }
+  add("New Journal", `"Notes on ${pdfName(T)}"`, {});
+  if (panelKind === "journal") pdfPanel.replaceChildren(...rows);
+}
+writeBeside.onclick = () => {
+  if (panelKind === "journal") return closePdfPanel();
+  closePdfPanel(); panelKind = "journal"; pdfPanel.hidden = false; writeBeside.setAttribute("aria-expanded", "true");
+  pdfPanel.replaceChildren(K("p", "Finding your Journals\u2026")); renderJournalChoices();
 };
 a("download-original").onclick = () => W(async () => at(await u.original(T.id), T.originalName), "detail-message");
 a("download-named").onclick = () => W(async () => at(await u.original(T.id), T.managedName || T.originalName), "detail-message");
@@ -2403,6 +2483,7 @@ mo();
 var ei = false;
 // The sketchbook's split-screen reader lists and opens this library's PDFs.
 globalThis.keepitPdfLibrary = {
+  bookmarks: pdfMarks,
   async list() {
     if (!u) return [];
     const isPdf = item => item.kind === 'pdf' || /^application\/pdf/i.test(String(item.mime || '')) || /\.pdf$/i.test(String(item.originalName || item.name || ''));

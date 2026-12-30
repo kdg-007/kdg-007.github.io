@@ -2375,10 +2375,39 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   const keepBtn = button('Add this PDF to your library', () => addToLibrary(), {text: 'Library', icon: 'library'}); keepBtn.hidden = true;
   const captureHint = el('div', '', 'nb-ref-hint'); captureHint.setAttribute('role', 'status'); captureHint.hidden = true;
   const refHead = el('div', null, 'nb-ref-head');
+  // Bookmarks of a library PDF: the same ones as in the KeepIt reader, synced through the KeepIt folder.
+  const marks = () => (ref?.itemId && globalThis.keepitPdfLibrary?.bookmarks) || null;
+  const refTop = () => Math.max(1, Number(refPageNo.value) || 1);
+  const markBtn = button('Bookmark this PDF page', () => {
+    const m = marks(); if (!m) return;
+    const here = m.at(ref.itemId, refTop()); if (here) m.remove(here.id); else m.add(ref.itemId, refTop());
+    refreshRefMarks();
+  }, {text: '🔖', pressed: false});
+  const marksBtn = button('Bookmarks in this PDF', () => marksPanel(), {text: 'Marks'});
+  markBtn.hidden = marksBtn.hidden = true;
+  function refreshRefMarks() {
+    const m = marks(); markBtn.hidden = marksBtn.hidden = !m; if (!m) return;
+    const here = m.at(ref.itemId, refTop()), n = m.list(ref.itemId).length;
+    markBtn.setAttribute('aria-pressed', String(!!here)); markBtn.setAttribute('aria-label', here ? `Remove the bookmark on page ${refTop()}` : `Bookmark page ${refTop()}`);
+    const t = marksBtn.querySelector('span') || marksBtn; t.textContent = n ? `Marks ${n}` : 'Marks';
+  }
+  const unMarks = globalThis.keepitPdfLibrary?.bookmarks?.onChange?.(() => { if (!destroyed && ref) refreshRefMarks(); });
+  function marksPanel() {
+    const m = marks(); if (!m) return;
+    const p = openPanel(marksBtn, 'Bookmarks in ' + ref.name), list = el('div', null, 'nb-pdf-items'), items = m.list(ref.itemId);
+    if (!items.length) list.append(el('p', 'No bookmarks yet. Tap 🔖 on a page to come back to it.', 'nb-count'));
+    for (const b of items) {
+      const row = el('button', null, 'nb-pdf-row'); row.type = 'button'; row.setAttribute('aria-label', `Go to ${b.label ? b.label + ', ' : ''}page ${b.page}`);
+      row.append(el('span', b.label || `Page ${b.page}`, 'nb-pdf-name'), el('span', b.label ? `Page ${b.page}` : '', 'nb-pdf-meta'));
+      row.addEventListener('click', () => { closePanels(); goToRefPage(b.page); });
+      list.append(row);
+    }
+    p.append(list); m.sync?.();
+  }
   const refZoomOut = button('Zoom the PDF out', () => setRefZoom(ref.zoom / 1.25), {text: '−'}), refZoomIn = button('Zoom the PDF in', () => setRefZoom(ref.zoom * 1.25), {text: '+'});
   const rotateBtn = button('Rotate PDF pages', () => rotatePanel(), {text: '', icon: 'turnRight'});
   refHead.append(refName, refPageNo, refCount, refZoomOut, refZoomIn, rotateBtn,
-    captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: '', icon: 'pdf'}), button('Close the PDF', () => closePdf(), {text: '✕'}), captureHint);
+    markBtn, marksBtn, captureBtn, keepBtn, button('Swap sides', () => { side = side === 'left' ? 'right' : 'left'; layoutSplit(); }, {text: '⇄'}), button('Choose another PDF', () => pdfPanel(), {text: '', icon: 'pdf'}), button('Close the PDF', () => closePdf(), {text: '✕'}), captureHint);
   refPane.append(refHead, refScroll);
   // Finding a PDF among thousands: every word typed must appear (any order, any case, accents and - _ . ignored),
   // in the name or its tags and type; the best matches come first (start of the name, start of a word, opened lately).
@@ -2496,6 +2525,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       if (ref.itemId) keep(RECENT_KEY, [{itemId: ref.itemId, name: r.name}, ...store(RECENT_KEY, []).filter(x => x.itemId !== ref.itemId)].slice(0, 6));
       layoutSplit(); sizeRefPages();
       goToRefPage(r.page || (ref.itemId && store(PLACE_KEY, {})[ref.itemId]) || 1);
+      refreshRefMarks();
     } catch (err) {
       if (token === refToken) {
         const why = err?.message || 'Could not open the PDF.';
@@ -2507,7 +2537,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
   function closePdf() {
     refToken++; setCapturing(false); ref?.task?.destroy?.();
     for (const sl of ref?.slots || []) { if (sl.canvas) sl.canvas.width = sl.canvas.height = 0; if (sl.detail) sl.detail.width = sl.detail.height = 0; }
-    ref = null; refPages.replaceChildren(); refPane.hidden = divider.hidden = true; pdfBtn.setAttribute('aria-pressed', 'false'); layoutSplit();
+    ref = null; refreshRefMarks(); refPages.replaceChildren(); refPane.hidden = divider.hidden = true; pdfBtn.setAttribute('aria-pressed', 'false'); layoutSplit();
   }
   async function addToLibrary() {
     const lib = globalThis.keepitPdfLibrary; if (!ref?.file || !lib?.add) return;
@@ -2633,7 +2663,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
       else if (!near && sl.canvas) { sl.canvas.width = sl.canvas.height = 0; sl.canvas.remove(); sl.canvas = null; sl.scale = 0; }
       if (!near && sl.detail) { sl.detail.width = sl.detail.height = 0; sl.detail.remove(); sl.detail = null; }
     });
-    if (top) { refPageNo.value = String(top); if (ref.itemId) { const pl = store(PLACE_KEY, {}); pl[ref.itemId] = top; keep(PLACE_KEY, pl); } }
+    if (top) { const was = refPageNo.value; refPageNo.value = String(top); if (ref.itemId) { const pl = store(PLACE_KEY, {}); pl[ref.itemId] = top; keep(PLACE_KEY, pl); } if (was !== refPageNo.value) refreshRefMarks(); }
     clearTimeout(refDetailTimer); refDetailTimer = setTimeout(renderRefDetail, 180);
   }
   // A whole page is kept at most this many pixels. Zoomed in further, the part on screen is drawn again at full
@@ -2873,7 +2903,7 @@ export function mountNotebook({element, toolbar, document: doc, assets = [], onC
     state: () => ({tool, zoom, ruler: ruler && {kind: ruler.kind || 'ruler', cx: ruler.cx, cy: ruler.cy, angle: ruler.angle, h: ruler.h, page: entries.indexOf(ruler.entry)}, selected: sel ? sel.strokes.size : 0, selectedPictures: sel ? sel.images.size : 0, settings}),
     setRuler(r) { ruler = {kind: 'ruler', ...ruler, ...r, entry: entries[r.page ?? current], len: ruler?.len ?? 150, h: 14}; rulerBtn.setAttribute('aria-pressed', 'true'); drawOverlays(); },
     destroy() {
-      destroyed = true; studio?.classList.remove('nb-studio');
+      destroyed = true; unMarks?.(); studio?.classList.remove('nb-studio');
       if (subject && subjectHome?.[0]?.isConnected) { subjectHome[0].insertBefore(subject, subjectHome[1]?.parentNode === subjectHome[0] ? subjectHome[1] : null); heading?.classList.remove('nb-titled'); } clearTimeout(timer); closePanels(); resize.disconnect(); bar.remove(); closePdf(); host?.classList.remove('nb-host'); element.classList.remove('nb-element');
       scroller.removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); document.removeEventListener('visibilitychange', onHide); removeEventListener('pagehide', onHide);
       for (const e of entries) for (const c of canvasesOf(e)) c.width = c.height = 0;
