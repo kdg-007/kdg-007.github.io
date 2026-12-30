@@ -1711,7 +1711,7 @@ function toggleCollapse(id,force){
  const n=byId(id);if(!n)return;
  // The Mind Map / Org Chart action is intentionally unchanged.
  if(page.mode!=='flow'){transact(()=>{n.collapsed=!n.collapsed;selected=new Set([id]);
-  if(page.mode==='mind')h3Repair(id);
+  if(page.mode==='mind'){if(!mindFollowArrangement())h3Repair(id);}
  });return;}
  if(!page.nodes.some(child=>child.outlineParentId===id))return;
  const collapse=force===undefined?!n.collapsed:!!force;
@@ -1955,7 +1955,17 @@ function rePreview(){const sett=read(),root=sett.scope==='branch'?selectedRoot:n
 for(const input of dialog.querySelectorAll('input,select'))input.addEventListener('input',rePreview);rePreview();}
 
 /* DiagramIt mind-map layout: subtree extent + branch-side balancing. */
+// Expanding or collapsing a mind-map topic re-arranges the map, so children always sit beside their parent
+// and the gaps left by collapsed branches close up. Pinned topics stay put. Off when Arrangement says so.
+function mindFollowArrangement(){
+ const settings=mindSettings();if(settings.style==='vertical'||settings.followCollapse===false||!window.ThinkItMindLayout)return false;
+ const next=proposeMindLayout(settings,null);
+ for(const n of page.nodes)if(next[n.id]){n.x=Math.round(next[n.id].x);n.y=Math.round(next[n.id].y);}
+ return true;
+}
 function proposeMindLayout(settings=mindSettings(),scopeRoot=null){
+ // KI-094: topics are placed relative to their own parent (mind-layout.js); collapsed branches take no room.
+ if(settings.style!=='vertical'&&window.ThinkItMindLayout){const pos=window.ThinkItMindLayout.propose(page,settings,{scopeRoot});for(const n of page.nodes)if(n.pinned)delete pos[n.id];return pos;}
  const pos={},roots=scopeRoot?[byId(scopeRoot)].filter(Boolean):page.nodes.filter(n=>!n.parentId||!byId(n.parentId));
  const kids=n=>(n.collapsed?[]:treeChildren(n.id)).slice().sort(settings.order==='alphabetical'?(a,b)=>a.label.localeCompare(b.label):()=>0);
  const space=clamp(settings.siblingGap,12,260),depthSpace=clamp(settings.levelGap,25,380),groupSpace=clamp(settings.branchGap,18,360);
@@ -2004,14 +2014,14 @@ function openMindLayoutDialog(initialScope='all'){if(page.mode!=='mind')return;
  const current=mindSettings(),chosen=selected.size===1?[...selected][0]:null;
  const d=modal('Organize mind map',`<p class="modal-subtext">Arrange ideas by hierarchy and available space. The dashed preview is reversible, and parent-child relationships remain unchanged.</p>
  <div class="mind-layout-presets"><label><input type="radio" name="mindStyle" value="balanced"> Balanced · two sides</label><label><input type="radio" name="mindStyle" value="radial"> Radial · branches around topic</label><label><input type="radio" name="mindStyle" value="one-sided"> One-sided · outline</label><label><input type="radio" name="mindStyle" value="vertical"> Vertical · tree</label></div>
- <div class="org-layout-grid"><label>Scope<select id="mlScope"><option value="all">Entire mind map</option>${chosen?'<option value="branch">Selected topic and descendants</option>':''}</select></label><label>One-sided direction<select id="mlSide"><option value="right">Branch right</option><option value="left">Branch left</option></select></label><label>Sibling spacing<input id="mlSiblingGap" type="number" min="12" max="260"></label><label>Hierarchy / depth spacing<input id="mlLevelGap" type="number" min="25" max="380"></label><label>Root / branch spacing<input id="mlBranchGap" type="number" min="18" max="360"></label><label>Ordering<select id="mlOrder"><option value="manual">Keep branch order</option><option value="alphabetical">Alphabetical</option></select></label></div>
+ <div class="org-layout-grid"><label>Scope<select id="mlScope"><option value="all">Entire mind map</option>${chosen?'<option value="branch">Selected topic and descendants</option>':''}</select></label><label>One-sided direction<select id="mlSide"><option value="right">Branch right</option><option value="left">Branch left</option></select></label><label>Sibling spacing<input id="mlSiblingGap" type="number" min="12" max="260"></label><label>Hierarchy / depth spacing<input id="mlLevelGap" type="number" min="25" max="380"></label><label>Root / branch spacing<input id="mlBranchGap" type="number" min="18" max="360"></label><label>Ordering<select id="mlOrder"><option value="manual">Keep branch order</option><option value="alphabetical">Alphabetical</option></select></label><label>When a topic is expanded or collapsed<select id="mlFollow"><option value="on">Re-arrange around it</option><option value="off">Leave topics where they are</option></select></label></div>
  <div id="mlSummary" class="notice">Preparing preview…</div>`,[
  {text:'Cancel',action:()=>cancelPreview(false)},
  {text:'Apply arrangement',primary:true,action:()=>{const settings=read(),which=settings.scope==='branch'?chosen:null,next=proposeMindLayout(settings,which),hits=collisionPairs(next);if(hits.length){toast(`Layout has ${hits.length} collision(s); reduce spacing constraints or unpin nodes.`);return false;}preview=null;transact(()=>{page.mindLayout={...settings,scope:'all'};for(const n of page.nodes){if(next[n.id]){n.x=Math.round(next[n.id].x);n.y=Math.round(next[n.id].y);}}});fitView();toast('Mind-map arrangement applied. ⌘Z restores the previous positions.');}}
  ],()=>{preview=null;renderCanvas();});
  for(const radio of d.querySelectorAll('input[name=mindStyle]'))radio.checked=radio.value===current.style;
- for(const [field,val] of [['mlScope',initialScope==='branch'&&chosen?'branch':'all'],['mlSide',current.side],['mlSiblingGap',current.siblingGap],['mlLevelGap',current.levelGap],['mlBranchGap',current.branchGap],['mlOrder',current.order]])d.querySelector('#'+field).value=val;
- function read(){return{style:d.querySelector('input[name=mindStyle]:checked')?.value||'balanced',scope:d.querySelector('#mlScope').value,side:d.querySelector('#mlSide').value,siblingGap:clamp(Number(d.querySelector('#mlSiblingGap').value)||38,12,260),levelGap:clamp(Number(d.querySelector('#mlLevelGap').value)||96,25,380),branchGap:clamp(Number(d.querySelector('#mlBranchGap').value)||90,18,360),order:d.querySelector('#mlOrder').value};}
+ for(const [field,val] of [['mlScope',initialScope==='branch'&&chosen?'branch':'all'],['mlSide',current.side],['mlSiblingGap',current.siblingGap],['mlLevelGap',current.levelGap],['mlBranchGap',current.branchGap],['mlOrder',current.order],['mlFollow',current.followCollapse===false?'off':'on']])d.querySelector('#'+field).value=val;
+ function read(){return{style:d.querySelector('input[name=mindStyle]:checked')?.value||'balanced',scope:d.querySelector('#mlScope').value,side:d.querySelector('#mlSide').value,siblingGap:clamp(Number(d.querySelector('#mlSiblingGap').value)||38,12,260),levelGap:clamp(Number(d.querySelector('#mlLevelGap').value)||96,25,380),branchGap:clamp(Number(d.querySelector('#mlBranchGap').value)||90,18,360),order:d.querySelector('#mlOrder').value,followCollapse:d.querySelector('#mlFollow').value!=='off'};}
  function update(){const st=read(),positions=proposeMindLayout(st,st.scope==='branch'?chosen:null),hits=collisionPairs(positions);preview=positions;const msg=d.querySelector('#mlSummary');msg.textContent=`${Object.keys(positions).length} shape(s) · ${st.style} · ${hits.length} collision(s) · ${page.nodes.filter(n=>n.pinned).length} pinned`;
  msg.classList.toggle('layout-warning',hits.length>0);renderCanvas();}
  for(const inp of d.querySelectorAll('input,select'))inp.addEventListener('input',update);update();

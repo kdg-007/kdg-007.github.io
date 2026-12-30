@@ -525,3 +525,20 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
   - Only 50 rows are drawn, with Show more. Enter opens the top match.
   - With nothing typed, the list shows Recent first, then the library sorted A–Z or newest first.
 - **Test:** `partners/connected/keepit-journal-pdf-finder.browser.mjs`, using a synthetic library of 3,002 PDFs.
+
+## KI-094 · ThinkIt mind map: topics stayed far from their parent after collapsing (Dec 29, 2026)
+
+- **Report:** with a large mind map (586 topics), collapsing branches left the remaining topics where the fully expanded layout had put them, thousands of pixels from their parents. Auto-arrange also failed on big maps.
+- **Cause:**
+  - Expanding or collapsing only nudged overlapping topics; it never re-arranged.
+  - The arrangement put every level in a fixed column across the workspace, by depth, ignoring each parent's real width. Wide topics collided, and "Apply arrangement" refused to run.
+- **Fix:** a new layout (`mind-layout.js`) places every topic relative to its own parent.
+  - A child sits one level gap beyond its parent's edge, centred on the parent.
+  - Each branch reserves only the height its visible descendants need; collapsed branches take no room.
+  - The central topic stays where it is.
+  - Pinned topics stay put, and their children are arranged around them.
+- **Expanding and collapsing:** this now re-arranges the map, so children appear beside their parent and gaps close. It's undone in one step, and **Organize mind map** has an option to turn it off.
+- **Tests:**
+  - `thinkit-mind-layout.test.mjs` uses a synthetic map of about 400 topics: no overlaps, children beside their parent, compact after collapsing.
+  - `thinkit-mind-collapse.browser.mjs` checks collapse and expand in the app. The old code fails it.
+
