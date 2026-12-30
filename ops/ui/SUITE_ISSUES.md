@@ -542,3 +542,18 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
   - `thinkit-mind-layout.test.mjs` uses a synthetic map of about 400 topics: no overlaps, children beside their parent, compact after collapsing.
   - `thinkit-mind-collapse.browser.mjs` checks collapse and expand in the app. The old code fails it.
 
+## KI-095 · Bookmarks while reading a PDF, and a Journal beside it (Dec 30, 2026)
+
+- **Request:** bookmark pages while reading a PDF, and bring up a Journal beside it.
+- **Bookmarks:**
+  - The reader has **🔖 Bookmark page**, which toggles a bookmark on the page being read, and **Bookmarks (n)**, which lists them by page. Tap one to go there; ✎ names it and ✕ removes it.
+  - The PDF pane beside a Journal shows the same bookmarks (🔖 and Marks).
+- **Sync:** bookmarks are kept on the device at once and synced through the KeepIt folder on OneDrive, in a `Bookmarks` folder beside the app folders.
+  - Each device writes only its own files and never overwrites one.
+  - Reading merges every device's newest file; the newest change of each bookmark wins, and removals reach the other devices.
+  - Offline, or without a OneDrive folder, bookmarks stay on the device and sync later. The library catalog is unchanged.
+- **Journal beside…** (it replaces "Write beside") offers Today's Journal, opening it or starting it; Journals this device opened lately; or a new Journal. The PDF opens beside it at the page being read.
+- **Tests:**
+  - `partners/connected/pdf-bookmarks.test.mjs`: two devices, simultaneous changes, removals, offline, bad files.
+  - `keepit-write-beside.browser.mjs`: bookmark, name, go to, Journal beside at the page, the recent Journal offered again, and a second device seeing the bookmark through the fake OneDrive.
+

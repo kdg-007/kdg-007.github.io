@@ -66,13 +66,39 @@ try{
    await page.locator('#upload-summary').filter({hasText:'Uploads complete'}).waitFor({state:'attached',timeout:30000});
    await page.locator('main').getByText('Course reader').filter({visible:true}).first().click();
    await page.locator('#item-dialog[open]').waitFor();
-   const write=page.getByRole('button',{name:'Write beside',exact:true});
+   // KI-095: bookmark a page while reading; the bookmark is listed and synced to the KeepIt folder.
+   const dialog=page.locator('#item-dialog');
+   await dialog.locator('#pdf-controls:not([hidden])').waitFor({timeout:20000});
+   await page.locator('#pdf-forward').click();await page.locator('#pdf-position').filter({hasText:'Page 2 of 3'}).waitFor({state:'attached',timeout:20000});
+   const mark=page.locator('#pdf-bookmark');
+   assert.equal(await mark.getAttribute('aria-pressed'),'false');
+   await mark.click();
+   assert.equal(await mark.getAttribute('aria-pressed'),'true','page 2 is bookmarked');
+   await page.getByRole('button',{name:'Bookmarks (1)',exact:true}).click();
+   await page.locator('#pdf-panel').getByRole('button',{name:'Go to page 2'}).waitFor();
+   page.once('dialog',d=>d.accept('Floor plans'));
+   await page.locator('#pdf-panel').getByRole('button',{name:'Name the bookmark on page 2'}).click();
+   await page.locator('#pdf-panel').getByRole('button',{name:'Go to Floor plans, page 2'}).waitFor();
+   await page.waitForFunction(()=>globalThis.keepitPdfLibrary.bookmarks.status().state==='synced',null,{timeout:20000});
+   await page.locator('#pdf-previous').click();await page.locator('#pdf-position').filter({hasText:'Page 1 of 3'}).waitFor({state:'attached',timeout:20000});
+   assert.equal(await mark.getAttribute('aria-pressed'),'false','page 1 is not bookmarked');
+   await page.locator('#pdf-panel').getByRole('button',{name:'Go to Floor plans, page 2'}).click();
+   await page.locator('#pdf-position').filter({hasText:'Page 2 of 3'}).waitFor({state:'attached',timeout:20000});
+   // "Journal beside…" offers today's Journal, recent ones and a new one; the PDF opens at the page being read.
+   const write=page.getByRole('button',{name:'Journal beside…',exact:true});
    await write.waitFor({timeout:20000});await write.click();
+   await page.locator('#pdf-panel').getByText("Today's Journal").waitFor();
+   await page.locator('#pdf-panel').getByRole('button',{name:/^New Journal/}).click();
    // KI-079: Write beside starts a Journal with this PDF beside its pages.
    const journal=page.locator('dialog.note-dialog[open]');await journal.locator('.nb-page').first().waitFor({timeout:30000});
    const reader=journal.getByRole('region',{name:'PDF beside the page'});
    await reader.locator('.nb-ref-page canvas').first().waitFor({timeout:20000});
    assert.equal((await reader.locator('.nb-ref-name').textContent()).trim(),'Course reader');
+   assert.equal(await reader.getByRole('spinbutton',{name:'PDF page'}).inputValue(),'2','the PDF opens beside the Journal at the page being read');
+   assert.equal(await reader.getByRole('button',{name:'Remove the bookmark on page 2'}).getAttribute('aria-pressed'),'true','the bookmark shows beside the Journal too');
+   await reader.getByRole('button',{name:'Bookmarks in this PDF'}).click();
+   await page.getByRole('dialog',{name:'Bookmarks in Course reader'}).getByRole('button',{name:'Go to Floor plans, page 2'}).waitFor();
+   await reader.locator('.nb-ref-name').click();await page.getByRole('dialog',{name:'Bookmarks in Course reader'}).waitFor({state:'detached'});
    const surface=await journal.locator('.nb-page').first().boundingBox();
    await page.mouse.move(surface.x+40,surface.y+60);await page.mouse.down();await page.mouse.move(surface.x+200,surface.y+120,{steps:8});await page.mouse.up();
    const pageBox=reader.getByRole('spinbutton',{name:'PDF page'});await pageBox.fill('2');await pageBox.press('Enter');
@@ -90,6 +116,31 @@ try{
    assert.equal(strokes,1,'the saved Journal page holds the stroke written beside the PDF');
    if(await reopened.getByRole('button',{name:'Close',exact:true}).count())await reopened.getByRole('button',{name:'Close',exact:true}).click();
    await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000});
+   // The Journal just written is offered again from the reader, and opens with the PDF beside it.
+   await page.locator('main').getByText('Course reader',{exact:true}).filter({visible:true}).first().click();
+   await page.locator('#item-dialog[open]').waitFor();await page.locator('#pdf-controls:not([hidden])').waitFor({timeout:20000});
+   await page.getByRole('button',{name:'Journal beside…',exact:true}).click();
+   await page.locator('#pdf-panel').getByRole('button',{name:/^Notes on Course reader/}).click();
+   const again=page.locator('dialog.note-dialog[open]');
+   await again.getByRole('region',{name:'PDF beside the page'}).locator('.nb-ref-page canvas').first().waitFor({timeout:30000});
+   assert.equal(await again.locator('img[alt="KeepIt notebook page.png"], .nb-page').count()>0,true);
+   page.once('dialog',d=>d.accept());
+   await again.getByRole('button',{name:'Close',exact:true}).click();
+   await page.locator('dialog.note-dialog[open]').waitFor({state:'detached',timeout:20000});
+   // Another device signed in to the same KeepIt folder sees the bookmark.
+   {
+    const other=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block',viewport:{width:820,height:1180}});
+    await other.route('**/*',fixture.route);const phone=await other.newPage();
+    await phone.goto(origin+'/partners/connected/?connected-app=keepit&connect-onedrive=1');await phone.locator('#onedrive-signin').click();
+    await phone.locator('#connected-cloud-status[data-phase=connected]').waitFor({timeout:30000});
+    await phone.locator('main').getByText('Course reader',{exact:true}).filter({visible:true}).first().click();
+    await phone.locator('#pdf-controls:not([hidden])').waitFor({timeout:20000});
+    await phone.getByRole('button',{name:'Bookmarks (1)',exact:true}).waitFor({timeout:20000});
+    await phone.getByRole('button',{name:'Bookmarks (1)',exact:true}).click();
+    await phone.locator('#pdf-panel').getByRole('button',{name:'Go to Floor plans, page 2'}).click();
+    await phone.locator('#pdf-position').filter({hasText:'Page 2 of 3'}).waitFor({state:'attached',timeout:20000});
+    await other.close();
+   }
    await page.locator('#add-files').click();await page.locator('#journal').click();
    const book=page.locator('dialog.note-dialog[open]');await book.locator('.nb-page').first().waitFor({timeout:30000});
    await book.getByRole('button',{name:'PDF beside the page',exact:true}).click();
