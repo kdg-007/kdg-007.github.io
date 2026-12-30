@@ -69,7 +69,10 @@ export function createPdfBookmarks({storage = globalThis.localStorage, getLibrar
     if (!library?.isCloud || library.readOnly || !library.fs || !library.root?.item?.id) { setStatus('device', 'Kept on this device.'); return; }
     const fs = library.fs, folder = await fs.folder(library.root.item.id, FOLDER);
     if (getLibrary() !== library) return;
-    all = mergeBookmarks(all, ...(await remoteSets(fs, folder)));
+    // Read the folder first, then merge into the bookmarks as they are now: a change made while the
+    // folder was being read must not be lost.
+    const remote = await remoteSets(fs, folder);
+    all = mergeBookmarks(all, ...remote);
     save();
     const signature = await hashText(JSON.stringify(all));
     if (read(pushedKey(), '') !== signature) {
@@ -78,6 +81,8 @@ export function createPdfBookmarks({storage = globalThis.localStorage, getLibrar
       await fs.create(folder.id, name, new Blob([JSON.stringify({schema: SCHEMA, device, savedAt: now().toISOString(), bookmarks: all})], {type: 'application/json'}));
       write(pushedKey(), signature);
     }
+    // Changed again while this sync ran: the next sync (already scheduled) will carry it.
+    if (await hashText(JSON.stringify(all)) !== read(pushedKey(), '')) { setStatus('saving', 'Saving to your KeepIt folder…'); return; }
     notify(); setStatus('synced', 'Synced with your KeepIt folder.');
   }
   function sync() {
@@ -86,7 +91,8 @@ export function createPdfBookmarks({storage = globalThis.localStorage, getLibrar
     return running;
   }
   const later = () => { clearTimeout(timer); timer = setTimeout(sync, delay); };
-  function change(b) { b.updatedAt = now().toISOString(); all = mergeBookmarks(all, [b]); save(); notify(); later(); return b; }
+  // A change is 'saving' until it has reached the KeepIt folder, so "synced" never describes an older state.
+  function change(b) { b.updatedAt = now().toISOString(); all = mergeBookmarks(all, [b]); save(); if (status.state === 'synced') status = {state: 'saving', message: 'Saving to your KeepIt folder…'}; notify(); later(); return b; }
 
   return Object.freeze({
     device,

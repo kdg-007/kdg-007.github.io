@@ -37,6 +37,10 @@ const b = ipad.add('pdf-1', 40, 'Mies');
 await Promise.all([ipad.sync(), iphone.sync()]); await ipad.sync(); await iphone.sync();
 for (const dev of [ipad, iphone]) assert.deepEqual(dev.list('pdf-1').map(x => [x.page, x.label]), [[3, ''], [25, 'Le Corbusier, five points'], [40, 'Mies']]);
 
+// Status: a change made after a sync is not reported as synced until it reaches the folder.
+assert.equal(ipad.status().state, 'synced');
+const c = ipad.add('pdf-3', 5); assert.equal(ipad.status().state, 'saving', 'a new change is still saving');
+await ipad.sync(); assert.equal(ipad.status().state, 'synced'); ipad.remove(c.id); await ipad.sync();
 // A removal on one device reaches the other and does not come back.
 iphone.remove(b.id); await iphone.sync(); await ipad.sync();
 assert.deepEqual(ipad.list('pdf-1').map(x => x.page), [3, 25], 'removed on the iPhone, gone on the iPad');
@@ -50,6 +54,17 @@ assert.equal(new Set(names.map(n => n.slice(0, 36))).size, 2, 'two devices, two 
 // Syncing without changes writes nothing.
 const before = drive.fs.writes; await ipad.sync(); await iphone.sync(); assert.equal(drive.fs.writes, before, 'no changes, no new files');
 
+// A change made while a sync is reading the folder is kept (the sync must not put back an older copy).
+{
+ const slow = fakeDrive(), children = slow.fs.children.bind(slow.fs); let release;
+ const device = createPdfBookmarks({storage: memoryStorage(), getLibrary: () => slow.library, now, delay: 0});
+ await device.ready(); const m = device.add('pdf-5', 9); await device.sync();
+ slow.fs.children = id => new Promise(ok => { release = () => ok(children(id)); });
+ const running = device.sync();
+ await new Promise(r => setTimeout(r, 10)); device.rename(m.id, 'Renamed during sync'); release();
+ await running; slow.fs.children = children; await device.sync();
+ assert.equal(device.list('pdf-5')[0].label, 'Renamed during sync', 'the change made during a sync is kept');
+}
 // Offline: changes stay on the device and sync later.
 const offline = fakeDrive(), failing = {...offline.library, fs: {...offline.fs, folder: async () => { throw Error('Network is offline'); }}};
 let lib = failing; const tablet = createPdfBookmarks({storage: memoryStorage(), getLibrary: () => lib, now, delay: 0});
