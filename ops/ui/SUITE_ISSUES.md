@@ -557,3 +557,23 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
   - `partners/connected/pdf-bookmarks.test.mjs`: two devices, simultaneous changes, removals, offline, bad files.
   - `keepit-write-beside.browser.mjs`: bookmark, name, go to, Journal beside at the page, the recent Journal offered again, and a second device seeing the bookmark through the fake OneDrive.
 
+## KI-096 · Reset for ThinkIt, TravelIt, FundIt and LiveIt; choose KeepIt's OneDrive folder (Dec 31, 2026)
+
+- **Request:** a reset for every app except KeepIt, which works from its OneDrive repository. KeepIt should instead let you choose which folder to sync.
+- **Where:** each app's **<App> files** panel now has **Reset…**, with two choices.
+- **Reset this device:**
+  - Clears only that app's data in this browser: its storage entries, its databases, KeepIt's device copies of its files, and its sync binding. The patterns are listed in `app-reset.mjs`.
+  - KeepIt's library, sign-in, bookmarks, Journals and the other apps are never touched.
+  - If the current work isn't saved in KeepIt, it offers to save first. Resetting anyway needs the app's name typed.
+  - Saved work opens again from KeepIt.
+- **Erase <App> work:**
+  - Moves every saved file of that app in KeepIt to Trash, where it can be restored, then resets this device. TravelIt's offline maps are kept.
+  - It needs "ERASE <APP>" typed, and stops without changing anything if another device changed a file.
+  - For workspace apps (TravelIt, FundIt, LiveIt), new work then starts a fresh workspace file. A trashed workspace is still never resurrected, and two copies are never guessed between.
+  - Other devices keep their own copy until they're reset.
+- **KeepIt:** Settings → Storage has **Sync a different OneDrive folder…**, which opens the OneDrive folder browser directly.
+- **Tests:**
+  - `app-reset.test.mjs` checks which keys and databases each app may clear (never KeepIt's) and how the fresh workspace is found.
+  - `app-repository-sync.test.mjs` checks the fresh workspace after an erase.
+  - `app-reset.browser.mjs` checks a ThinkIt reset, reopening from KeepIt, the erase confirmations, Trash, and KeepIt's folder switch.
+

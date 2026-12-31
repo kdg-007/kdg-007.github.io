@@ -161,7 +161,7 @@ export function fundWorkspaceKey(scope){
 // FundIt keeps one workspace per KeepIt folder; copies or forks are never guessed between.
 export async function findFundWorkspace(repo,scope){
  const key=fundWorkspaceKey(scope);
- if((await repo.heads(key)).length)return repo.openSingle(key);
+ if((await repo.heads(key)).length){const found=await repo.openSingle(key);return found.state==='deleted'?liveReplacement(repo,'--fundit-workspace',found):found;}
  const files=await repo.list({includeTrashed:true});
  if(!files.length)return {state:'absent'};
  if(files.length!==1)return {state:'review'};
@@ -171,9 +171,20 @@ export async function findFundWorkspace(repo,scope){
 export function liveWorkspaceKey(scope){
  return travelWorkspaceKey(scope).replace('--travelit-workspace','--liveit-workspace');
 }
+// After "Erase this app's work" the usual workspace is in Trash and new work starts in a fresh workspace
+// file. A trashed workspace is never resurrected; exactly one live replacement is used, copies are never guessed.
+export function freshWorkspaceKey(app){
+ if(!['travelit','fundit','liveit'].includes(app))throw Error('Only workspace apps start a fresh workspace.');
+ return `${crypto.randomUUID()}--${app}-workspace`;
+}
+async function liveReplacement(repo,suffix,trashed){
+ const live=(await repo.list()).filter(row=>row.key.endsWith(suffix));
+ if(live.length===1)return repo.openSingle(live[0].key);
+ return live.length?{state:'review'}:trashed;
+}
 export async function findLiveWorkspace(repo,scope){
  const key=liveWorkspaceKey(scope);
- if((await repo.heads(key)).length)return repo.openSingle(key);
+ if((await repo.heads(key)).length){const found=await repo.openSingle(key);return found.state==='deleted'?liveReplacement(repo,'--liveit-workspace',found):found;}
  // Existing manually saved workspaces stay usable. Never guess between copies,
  // unreadable histories, or Trash, and never resurrect a deleted workspace.
  const files=await repo.list({includeTrashed:true});

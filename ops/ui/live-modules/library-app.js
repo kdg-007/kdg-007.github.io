@@ -2,7 +2,7 @@ import { readCalendarNotes } from "/partners/connected/liveit-calendar-read.mjs?
 import { CALENDAR_SOURCE as ft, CALENDAR_TAG as mt, eventRecord as Qe, eventSignature as Fe, eventNoteId as Mt, eventEnvelope as $i, readEventEnvelope as $t } from "/partners/liveit/thinkit/connected-w18e-c15396/calendar-contract.mjs?v=keepit-links-1";
 import { mountKeepItItemLinks as mountLiveItKeepItLinks } from "/partners/connected/liveit-keepit-links.mjs?v=7";
 import { mountOfflineControls } from "/partners/connected/offline-originals-ui.mjs";
-import { mountAppRepository as mountKeepItAppFiles } from "/partners/connected/app-repository-sync.mjs?v=fundit-1";
+import { mountAppRepository as mountKeepItAppFiles } from "/partners/connected/app-repository-sync.mjs?v=reset-1";
 import { createPdfBookmarks } from "/partners/connected/pdf-bookmarks.mjs?v=1";
 import { a as qt } from "./chunk-W72KRQYW.js";
 import { b as Ri, c as pt } from "./chunk-C6CZGXK7.js";
@@ -922,9 +922,13 @@ function mo() {
     e("more-menu").hidden = true, e("more-trigger").setAttribute("aria-expanded", "false");
   };
   function h() {
-    g(), e("settings-folder").textContent = e("storage-location-label").textContent, e("settings-change-folder").hidden = !document.body.classList.contains("folder-library-mode") || typeof window.showDirectoryPicker != "function", e("settings-dialog").showModal();
+    g(), e("settings-onedrive-folder").hidden = !u?.isCloud || !!u?.readOnly, e("settings-folder").textContent = e("storage-location-label").textContent, e("settings-change-folder").hidden = !document.body.classList.contains("folder-library-mode") || typeof window.showDirectoryPicker != "function", e("settings-dialog").showModal();
   }
-  e("sidebar-settings").onclick = h, e("menu-settings").onclick = h, e("settings-close").onclick = () => e("settings-dialog").close(), e("settings-change-folder").onclick = () => {
+  e("sidebar-settings").onclick = h, e("menu-settings").onclick = h, e("settings-close").onclick = () => e("settings-dialog").close(), e("settings-onedrive-folder").onclick = async () => {
+    // Choose which KeepIt folder on OneDrive this device syncs: opens the OneDrive panel at its folder browser.
+    e("settings-dialog").close(), e("settings-onedrive").click();
+    for (let i = 0; i < 40; i++) { const change = document.getElementById("onedrive-change-folder"); if (change && !change.hidden) { change.click(); break; } await new Promise((r) => setTimeout(r, 100)); }
+  }, e("settings-change-folder").onclick = () => {
     e("settings-dialog").close(), e("choose-folder").click();
   };
   for (let c of document.querySelectorAll("[data-media]")) c.onclick = () => {
