@@ -30,10 +30,14 @@ const origin='https://127.0.0.1:'+server.address().port;
 // FundIt end to end in the real suite page: first use, accounts, income, bills, a pay plan with a shortfall,
 // approval, paying a line, a card statement check, reload persistence, KeepIt capture and the LiveIt calendar feed.
 // Dates as FundIt sees them: the calendar day in Manila (the page runs in Asia/Manila), not the test machine's day.
-const manilaToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+// The page runs on a fixed clock (Dec 15, 2026, 10:00 in Manila): these checks name real dates, so they must
+// not change meaning as the calendar moves on (they broke at New Year when "Jan 30, 2027" lost its year).
+const CLOCK=new Date('2026-12-15T02:00:00Z');
+const manilaToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(CLOCK);
 const day=n=>{const t=new Date(manilaToday()+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+n);return t.toISOString().slice(0,10);};
 async function check(browser,name){
  const context=await browser.newContext({viewport:{width:1180,height:860},ignoreHTTPSErrors:true,serviceWorkers:'block',timezoneId:'Asia/Manila',acceptDownloads:true});
+ await context.clock.install({time:CLOCK});
  try{
   await context.route('https://api.frankfurter.dev/**',route=>route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify([{date:'2026-12-11',base:'PHP',quote:'USD',rate:0.017167}])}));
   const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
