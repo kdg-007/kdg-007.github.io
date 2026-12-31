@@ -556,6 +556,7 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 - **Tests:**
   - `partners/connected/pdf-bookmarks.test.mjs`: two devices, simultaneous changes, removals, offline, bad files.
   - `keepit-write-beside.browser.mjs`: bookmark, name, go to, Journal beside at the page, the recent Journal offered again, and a second device seeing the bookmark through the fake OneDrive.
+- **Follow-up (Dec 30, 2026):** GitHub's test run caught a real bug: a bookmark named or changed while a sync was reading the KeepIt folder could be put back to its older copy. The sync now reads the folder first and only then merges with the bookmarks as they are at that moment. While a change is still on its way, the status reads "Saving…", never "Synced". `pdf-bookmarks.test.mjs` covers both; the old code fails it.
 
 ## KI-096 · Reset for ThinkIt, TravelIt, FundIt and LiveIt; choose KeepIt's OneDrive folder (Dec 31, 2026)
 
