@@ -1,5 +1,5 @@
-// KI-096 Reset an app (here ThinkIt) without touching KeepIt: "Reset this device" clears only ThinkIt's data in
-// this browser and its saved work opens again from KeepIt; "Erase ThinkIt work" moves its files to KeepIt Trash.
+// KI-096 Reset apps: one button in KeepIt Settings starts ThinkIt, TravelIt, FundIt and LiveIt fresh on this device,
+// as if just installed, without touching KeepIt or the OneDrive folder; saved work opens again from KeepIt.
 // Synthetic Microsoft and OneDrive services only.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:https';
@@ -47,45 +47,41 @@ try{
  await first.editor.getByRole('textbox',{name:'Value Propositions',exact:true}).fill('Kept safe in KeepIt');
  await first.page.waitForFunction(async()=>{
   const current=await document.querySelector('iframe[title="ThinkIt diagramming and Mind Map workspace"]').contentWindow.keepItAppFiles.capture();
+  if(!current.payload.includes('Kept safe in KeepIt'))return false;
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(current.payload)),digest=[...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,'0')).join('');
-  return JSON.parse(localStorage.getItem('keepit-app-file-binding-v1:thinkit')||'null')?.digest===digest;
+  const b=JSON.parse(localStorage.getItem('keepit-app-file-binding-v1:thinkit')||'null');return !!b&&b.revision!=='root'&&b.digest===digest;
  },null,{timeout:30000});
- // KeepIt's own data and another app's data, which a ThinkIt reset must never touch.
- await first.page.evaluate(()=>{localStorage.setItem('keepit-recent-journals','[{"itemId":"synthetic"}]');localStorage.setItem('fundit.hide','1');});
- const keepitBefore=await first.page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('keepit')&&!k.startsWith('keepit-app-file-binding-v1:thinkit')).sort());
+ // Let ThinkIt finish its own follow-up saves of the canvas before leaving (see KI-096: a canvas edited
+ // a moment before a reset can reach KeepIt without its last edit).
+ await first.page.waitForTimeout(3000);
+ // KeepIt's own data, which Reset apps must never touch; and another app's data, which it clears too.
+ await first.page.evaluate(()=>{localStorage.setItem('keepit-recent-journals','[{"itemId":"synthetic"}]');localStorage.setItem('fundit.hide','1');localStorage.setItem('liveit_visual_prefs_v051','{}');});
+ const keepitBefore=await first.page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('keepit')&&!k.startsWith('keepit-app-file-binding-v1:')).sort());
  assert.ok((await first.page.evaluate(()=>Object.keys(localStorage).filter(k=>/^ThinkIt_/.test(k)).length))>0,'ThinkIt keeps data in this browser');
- let panel=await files(first);
- await panel.getByRole('button',{name:'Reset…',exact:true}).click();
- await panel.getByText('Reset this device',{exact:true}).waitFor();
- first.page.once('dialog',d=>{assert.match(d.message(),/Your work saved in KeepIt stays/);d.accept();});
- await Promise.all([first.page.waitForEvent('load'),panel.getByRole('button',{name:'Reset ThinkIt on this device',exact:true}).click()]);
+ // In KeepIt: Settings → Apps on this device → Reset apps, one confirmation.
+ await first.page.goto(origin+'/partners/connected/?connected-app=keepit');
  await first.page.locator('#connected-cloud-status[data-phase=connected]').waitFor({timeout:30000});
- const after=await first.page.evaluate(()=>({thinkit:Object.keys(localStorage).filter(k=>/^(ThinkIt_|thinkit[._-]|DiagramIt_|diagramit[._-])/.test(k)),binding:localStorage.getItem('keepit-app-file-binding-v1:thinkit'),
-  keepit:Object.keys(localStorage).filter(k=>k.startsWith('keepit')&&!k.startsWith('keepit-app-file-binding-v1:thinkit')).sort(),fundit:localStorage.getItem('fundit.hide')}));
- assert.equal(after.binding,null,'ThinkIt sync binding cleared');
- assert.ok(after.keepit.every(k=>!/^ThinkIt/.test(k)));
+ await first.page.evaluate(()=>document.getElementById('sidebar-settings').click());
+ first.page.once('dialog',d=>{assert.match(d.message(),/Reset ThinkIt, TravelIt, FundIt and LiveIt on this device\?/);d.accept();});
+ await first.page.getByRole('button',{name:'Reset apps',exact:true}).click();
+ await first.page.getByText('Apps reset. Open ThinkIt, TravelIt, FundIt or LiveIt to load your saved work from KeepIt.').waitFor({timeout:20000});
+ const after=await first.page.evaluate(async()=>({apps:Object.keys(localStorage).filter(k=>/^(ThinkIt_|thinkit[._-]|DiagramIt_|diagramit[._-]|fundit[._-]|liveit[._-]|travelit[._-])/i.test(k)),
+  bindings:Object.keys(localStorage).filter(k=>k.startsWith('keepit-app-file-binding-v1:')),
+  keepit:Object.keys(localStorage).filter(k=>k.startsWith('keepit')&&!k.startsWith('keepit-app-file-binding-v1:')).sort(),
+  dbs:(await indexedDB.databases()).map(d=>d.name)}));
+ assert.deepEqual(after.apps,[],'every app starts fresh');assert.deepEqual(after.bindings,[],'no app sync bindings left');
+ assert.ok(!after.dbs.some(n=>/^(ThinkIt_|fundit|liveit|travelit)/i.test(n)),'app databases removed: '+after.dbs.join(', '));
  for(const k of keepitBefore)assert.ok(after.keepit.includes(k),`KeepIt's ${k} is kept`);
- assert.equal(after.fundit,'1','another app is not touched');
+ assert.equal(await first.page.locator('#connected-cloud-status').getAttribute('data-phase'),'connected','still connected to the same OneDrive folder');
+ // ThinkIt opens as if just installed, and the saved project loads from KeepIt.
+ await first.page.goto(origin+'/partners/connected/?connected-app=thinkit');
+ await first.page.locator('#connected-cloud-status[data-phase=connected]').waitFor({timeout:30000});
  const fresh=first.page.frameLocator('iframe[title="ThinkIt diagramming and Mind Map workspace"]');
  await fresh.locator('#diStartCreate').waitFor();
- // The saved project opens again from KeepIt.
- panel=await files(first);
+ let panel=await files(first);
+ assert.equal(await panel.getByRole('button',{name:'Reset…'}).count(),0,'no per-app reset: one Reset apps in KeepIt Settings');
  await panel.getByRole('button',{name:'Synthetic reset project',exact:true}).click();
  await fresh.frameLocator('#bmcFrame').getByRole('textbox',{name:'Value Propositions',exact:true}).getByText('Kept safe in KeepIt').waitFor({timeout:30000});
- // Erase: a wrong answer changes nothing; the right one moves the project to KeepIt Trash and resets this device.
- panel=await files(first);
- await panel.getByRole('button',{name:'Reset…',exact:true}).click();
- first.page.once('dialog',d=>d.accept('erase'));
- await panel.getByRole('button',{name:'Erase all ThinkIt work',exact:true}).click();
- await panel.getByRole('status').filter({hasText:'Erase cancelled. Nothing was changed.'}).waitFor();
- first.page.once('dialog',d=>{assert.match(d.message(),/1 saved file move to KeepIt Trash/);d.accept('ERASE THINKIT');});
- await Promise.all([first.page.waitForEvent('load'),panel.getByRole('button',{name:'Erase all ThinkIt work',exact:true}).click()]);
- await first.page.locator('#connected-cloud-status[data-phase=connected]').waitFor({timeout:30000});
- await first.page.frameLocator('iframe[title="ThinkIt diagramming and Mind Map workspace"]').locator('#diStartCreate').waitFor();
- panel=await files(first);
- await panel.getByRole('status').filter({hasText:'This folder is empty'}).waitFor({timeout:30000});
- await panel.getByRole('button',{name:'Show Trash',exact:true}).click();
- await panel.getByRole('button',{name:'Restore Synthetic reset project',exact:true}).waitFor({timeout:30000});
  await first.context.close();
  // KeepIt itself is never reset; its Settings offer to sync a different OneDrive folder.
  {
