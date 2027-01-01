@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {test} from 'node:test';
 import {createSyncBindings} from './app-sync-bindings.mjs';
-import {createAppRepository,hashText,newFileKey,projectFileKey,travelWorkspaceKey,findTravelWorkspace,liveWorkspaceKey,findLiveWorkspace} from './app-repository-store.mjs';
+import {createAppRepository,hashText,newFileKey,projectFileKey,travelWorkspaceKey,findTravelWorkspace,liveWorkspaceKey,findLiveWorkspace,freshWorkspaceKey} from './app-repository-store.mjs';
 
 // Exercise the production coordinator, not a reimplementation of its decisions.
 // Browser mounting is covered separately; these adapters model local editing and
@@ -33,7 +33,7 @@ function tab(f,payload='original',session=storage()){
  const messages=[],copies=[];
  const client={capture:async()=>({...state,token:state.revision}),syncStatus:message=>messages.push(message)};
  const env={app:f.app,folder:f.app,contentLabel:'Project',loadBinding:(...args)=>bindings.load(...args),saveBinding:value=>bindings.save(value),adapter:()=>client,
- connected:async()=>({scope:f.scope,repo:f.repo,isCurrent:f.isCurrent}),hashText,newFileKey,projectFileKey,travelWorkspaceKey,findTravelWorkspace,liveWorkspaceKey,findLiveWorkspace,lastRead:0,
+ connected:async()=>({scope:f.scope,repo:f.repo,isCurrent:f.isCurrent}),hashText,newFileKey,projectFileKey,travelWorkspaceKey,findTravelWorkspace,liveWorkspaceKey,findLiveWorkspace,freshWorkspaceKey,lastRead:0,
  status:{textContent:''},saveSession:crypto.randomUUID(),resyncRequested:false,task:null,panel:{querySelectorAll:()=>[]},queueMicrotask,console,
  hasDeviceRevision:async(scope,key,revision)=>copies.some(row=>row.key===key&&row.revision===revision),remember:async(scope,version)=>{copies.push(version);},Date,followups:0,
  pendingConflict:null,conflicts:[]};
@@ -156,6 +156,16 @@ test('LiveIt automatic opening never resurrects a workspace in Trash',async()=>{
  const phone=tab({...f,shared:storage()},'offline entry');await phone.sync({quiet:true});
  assert.equal(phone.state.payload,'offline entry');assert.match(phone.messages.at(-1),/Trash/);
  assert.equal((await f.repo.openSingle(binding.key)).state,'deleted');
+});
+test('After "Erase LiveIt work" on this device, new work starts a fresh workspace and the trashed one stays in Trash',async()=>{
+ const f=fixture('liveit'),mac=tab(f,'old journal');await mac.sync();const binding=mac.bindings.load();await f.repo.trash(binding.key,binding.revision);
+ const shared=storage();shared.setItem('keepit-app-erased-v1:liveit:'+f.scope,'2026-12-31');
+ const phone=tab({...f,shared},'fresh start');phone.env.erasedHere=scope=>!!shared.getItem('keepit-app-erased-v1:liveit:'+scope);
+ await phone.sync();
+ const rows=await f.repo.list({includeTrashed:true}),live=rows.filter(r=>!r.trashed);
+ assert.equal(live.length,1);assert.notEqual(live[0].key,binding.key);assert.match(live[0].key,/--liveit-workspace$/);
+ assert.equal((await f.repo.openSingle(binding.key)).state,'deleted','the erased workspace is not resurrected');
+ assert.equal((await findLiveWorkspace(f.repo,f.scope)).version.payload,'fresh start','other devices find the fresh workspace');
 });
 test('LiveIt reconnect retries an interrupted first save with the same file identity',async()=>{
  const f=fixture('liveit'),mac=tab(f,'offline tasks');f.setWrite(async()=>{throw Error('offline');});
