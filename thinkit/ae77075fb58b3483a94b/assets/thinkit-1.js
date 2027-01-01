@@ -25,7 +25,7 @@
     throw new MigrationBlocked('CRYPTO_UNAVAILABLE','SHA-256 is required. No weak digest fallback is permitted.');
   }
   function getTopics(project){
-    assert(project&&project.format==='DIAGRAMIT'&&Array.isArray(project.pages),'INVALID_PROJECT','Expected an editable ThinkIt/DiagramIt project JSON.');
+    assert(project&&project.format==='DIAGRAMIT'&&Array.isArray(project.pages),'INVALID_PROJECT','Expected an editable ThinkIt/ThinkIt project JSON.');
     const tasks=[], seen=new Set();
     for(const pg of project.pages){
       if(pg.mode!=='mind')continue;

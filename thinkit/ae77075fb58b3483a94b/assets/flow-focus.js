@@ -127,7 +127,7 @@
    // Edges, dependencies and all previous node records stay canonical.
    affectedNodeIds:ids};
  }
- // Older DiagramIt project-delivery files retain structured activityInfo.
+ // Older ThinkIt project-delivery files retain structured activityInfo.
  // Present those details without migrating or overwriting the imported record.
  function activityDetails(node){
   const old=node?.activityInfo||{},current=node?.flowActivity||{};
