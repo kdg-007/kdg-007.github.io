@@ -46,7 +46,7 @@ console.log('TRAVELIT_BOUNDED_ROAD_DOWNLOAD_VALIDATION_AND_ATTRIBUTION_PASS');
 const {preparePackingItems}=await import('../js/packing-templates.js');
 let packingId=0;
 const packed=[{id:'packed',tripId:trip.id,label:'Phone charger',quantity:2,packed:true}];
-const batch=preparePackingItems({items:' Phone charger \nDry bag\nDRY BAG\nWater bottle',quantity:2,category:'Essentials',owner:'Krym'},trip,packed,undefined,()=>String(++packingId));
+const batch=preparePackingItems({items:' Phone charger \nDry bag\nDRY BAG\nWater bottle',quantity:2,category:'Essentials',owner:'Alex'},trip,packed,undefined,()=>String(++packingId));
 assert.deepEqual(batch.items.map(item=>item.label),['Dry bag','Water bottle']);
 assert.equal(batch.skipped,2);assert.equal(batch.items[0].quantity,2);assert.equal(packed[0].packed,true);
 assert.throws(()=>preparePackingItems({items:'Valid\n'+ 'x'.repeat(151),quantity:1},trip),/150/);

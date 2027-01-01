@@ -4,6 +4,7 @@ import { mountKeepItItemLinks as mountLiveItKeepItLinks } from "/partners/connec
 import { mountOfflineControls } from "/partners/connected/offline-originals-ui.mjs";
 import { mountAppRepository as mountKeepItAppFiles } from "/partners/connected/app-repository-sync.mjs?v=reset-1";
 import { createPdfBookmarks } from "/partners/connected/pdf-bookmarks.mjs?v=2";
+import { resetAllApps, appsStillUploading } from "/partners/connected/app-reset.mjs?v=2";
 import { a as qt } from "./chunk-W72KRQYW.js";
 import { b as Ri, c as pt } from "./chunk-C6CZGXK7.js";
 import { b as Dt } from "./chunk-I45DYT36.js";
@@ -924,7 +925,19 @@ function mo() {
   function h() {
     g(), e("settings-onedrive-folder").hidden = !u?.isCloud || !!u?.readOnly, e("settings-folder").textContent = e("storage-location-label").textContent, e("settings-change-folder").hidden = !document.body.classList.contains("folder-library-mode") || typeof window.showDirectoryPicker != "function", e("settings-dialog").showModal();
   }
-  e("sidebar-settings").onclick = h, e("menu-settings").onclick = h, e("settings-close").onclick = () => e("settings-dialog").close(), e("settings-onedrive-folder").onclick = async () => {
+  e("sidebar-settings").onclick = h, e("menu-settings").onclick = h, e("settings-close").onclick = () => e("settings-dialog").close(), e("settings-reset-apps").onclick = async () => {
+    // One confirmation, then every app (never KeepIt) starts as if just installed on this device.
+    const uploading = appsStillUploading();
+    if (uploading.length && !confirm(`${uploading.join(", ")} still ${uploading.length === 1 ? "has" : "have"} changes on their way to OneDrive. Open ${uploading.length === 1 ? "it" : "them"} and wait for "Synced" to keep them.\n\nReset anyway and lose those changes?`)) return;
+    if (!confirm("Reset ThinkIt, TravelIt, FundIt and LiveIt on this device?\n\nThey start fresh, as if just installed. Your KeepIt library and everything saved in your OneDrive folder stay, and each app loads it when you open it.\n\nChanges that have not reached OneDrive yet (made in the last few seconds, or while offline) are lost.")) return;
+    const b = e("settings-reset-apps"); b.disabled = true; b.textContent = "Resetting…";
+    try {
+      const r = await resetAllApps();
+      if (r.incomplete.length) { E("Some app data is still in use. Close other KeepIt tabs and try Reset apps again.", true); return; }
+      E("Apps reset. Open ThinkIt, TravelIt, FundIt or LiveIt to load your saved work from KeepIt.");
+    } catch (error) { E(j(error), true); }
+    finally { b.disabled = false; b.textContent = "Reset apps"; }
+  }, e("settings-onedrive-folder").onclick = async () => {
     // Choose which KeepIt folder on OneDrive this device syncs: opens the OneDrive panel at its folder browser.
     e("settings-dialog").close(), e("settings-onedrive").click();
     for (let i = 0; i < 40; i++) { const change = document.getElementById("onedrive-change-folder"); if (change && !change.hidden) { change.click(); break; } await new Promise((r) => setTimeout(r, 100)); }

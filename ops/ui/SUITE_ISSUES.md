@@ -577,4 +577,10 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
   - `app-reset.test.mjs` checks which keys and databases each app may clear (never KeepIt's) and how the fresh workspace is found.
   - `app-repository-sync.test.mjs` checks the fresh workspace after an erase.
   - `app-reset.browser.mjs` checks a ThinkIt reset, reopening from KeepIt, the erase confirmations, Trash, and KeepIt's folder switch.
+- **Simplified (Jan 1, 2027):** one **Reset apps** button in KeepIt **Settings → Apps on this device**, with one confirmation.
+  - ThinkIt, TravelIt, FundIt and LiveIt start as if just installed on this device. KeepIt, its library, sign-in and OneDrive folder stay, and each app loads its saved work from the folder when opened, as on a first install.
+  - If an app's first save hasn't finished, it's named first and Reset asks again.
+  - The per-app Reset… and Erase choices in the files panels are gone.
+  - Note from testing: a ThinkIt canvas edited a moment before a reset can reach KeepIt without its last edit. Give ThinkIt a few seconds after "Synced" (under investigation).
+- **Personal data:** removed a personal name from a TravelIt test and a client project name from two release notes. The apps contain no personal data.
 

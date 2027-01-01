@@ -16,7 +16,7 @@ export const RESETTABLE = Object.freeze({
 export function appKeys(app, keys) {
   const spec = RESETTABLE[app]; if (!spec) throw Error('KeepIt itself cannot be reset here.');
   const shell = [`keepit-app-file-binding-v1:${app}`, `keepit-app-file-binding-v1:${app}:scope`];
-  return keys.filter(k => shell.includes(k) || k.startsWith(`keepit-app-file-binding-v1:${app}:`) ||
+  return keys.filter(k => shell.includes(k) || k.startsWith(`keepit-app-file-binding-v1:${app}:`) || k.startsWith(`keepit-app-erased-v1:${app}:`) ||
     (app === 'travelit' && (k === 'keepit-map-backup-pending' || k.startsWith('keepit-maps-installed:'))) ||
     (!k.startsWith('keepit') && spec.keys.some(p => p.test(k))));
 }
@@ -47,4 +47,41 @@ export async function resetAppOnDevice(app, {local = globalThis.localStorage, se
   const databases = idb ? await Promise.all(appDatabases(app, names).map(n => deleteDatabase(idb, n))) : [];
   const copies = await deviceCopies(app).catch(() => 0);
   return {removedKeys, databases, copies, incomplete: databases.filter(d => d.state !== 'deleted').map(d => d.name)};
+}
+
+// One step from KeepIt's Settings: every app (not KeepIt) starts as if just installed on this device.
+// KeepIt's library, sign-in and OneDrive folder stay, so each app loads its saved work from there when opened.
+async function deleteAppCopies(idb, apps) {
+  return new Promise(resolve => {
+    let n = 0;
+    try {
+      const open = idb.open('keepit-app-file-copies-v1', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('files', {keyPath: 'cacheKey'}).createIndex('scopeKey', 'scopeKey');
+      open.onerror = () => resolve(0);
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction('files', 'readwrite'), store = tx.objectStore('files');
+        const all = store.getAll();
+        all.onsuccess = () => { for (const row of all.result || []) if (apps.includes(row.app)) { store.delete(row.cacheKey); n++; } };
+        tx.oncomplete = () => { db.close(); resolve(n); }; tx.onabort = tx.onerror = () => { db.close(); resolve(n); };
+      };
+    } catch { resolve(0); }
+  });
+}
+export async function resetAllApps({local = globalThis.localStorage, session = globalThis.sessionStorage, idb = globalThis.indexedDB} = {}) {
+  const apps = Object.keys(RESETTABLE), results = {};
+  for (const app of apps) results[app] = await resetAppOnDevice(app, {local, session, idb});
+  const copies = idb ? await deleteAppCopies(idb, apps) : 0;
+  return {apps: results, copies, incomplete: apps.flatMap(a => results[a].incomplete)};
+}
+
+// Apps whose first save to the KeepIt folder has started but not finished (the file does not exist there yet).
+export function appsStillUploading(local = globalThis.localStorage) {
+  const out = [];
+  for (const app of Object.keys(RESETTABLE)) {
+    for (const k of storageKeys(local)) {
+      if (k !== `keepit-app-file-binding-v1:${app}` && !k.startsWith(`keepit-app-file-binding-v1:${app}:`)) continue;
+      try { const b = JSON.parse(local.getItem(k)); if (b?.revision === 'root') { out.push(RESETTABLE[app].name); break; } } catch {}
+    }
+  }
+  return out;
 }

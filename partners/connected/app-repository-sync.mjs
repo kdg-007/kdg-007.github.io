@@ -1,5 +1,4 @@
 import {APP_FOLDERS,createAppRepository,hashText,newFileKey,travelWorkspaceKey,findTravelWorkspace,projectFileKey,liveWorkspaceKey,findLiveWorkspace,fundWorkspaceKey,findFundWorkspace,freshWorkspaceKey} from './app-repository-store.mjs?v=reset-1';
-import {RESETTABLE,resetAppOnDevice} from './app-reset.mjs?v=1';
 import {mountTravelCalendar} from './travel-calendar.mjs?v=2';
 import {createSyncBindings} from './app-sync-bindings.mjs?v=1';
 
@@ -354,62 +353,9 @@ export function mountAppRepository({getLibrary}){
   if(installed)status.textContent=`Installed ${installed} offline map${installed===1?'':'s'} saved from another device.`;
  }
  if(app==='travelit')document.addEventListener('travelit-maps-change',()=>{mapsPending=true;localStorage.setItem('keepit-map-backup-pending','true');const work=()=>run(backupMaps);if(task)void task.then(work);else void work();});
- // Reset: this app only, never KeepIt. "Reset this device" clears what the app keeps in this browser; saved work
- // in KeepIt stays and opens again. "Erase this app's work" also moves its saved files to KeepIt Trash.
+ // Set only by an erase of this app's work (kept for workspaces erased before the single Reset in KeepIt Settings).
  const erasedKey=scope=>`keepit-app-erased-v1:${app}:${scope}`;
  function erasedHere(scope){try{return !!localStorage.getItem(erasedKey(scope));}catch{return false;}}
- const deleteDeviceCopies=()=>cacheRecords('readwrite',async store=>{let n=0;for(const row of await request(store.getAll()))if(row.app===app){await request(store.delete(row.cacheKey));n++;}return n;});
- async function unsavedWork(){
-  const client=adapter();if(!client)return {unknown:false,unsaved:false};
-  const current=await client.capture().catch(()=>null);
-  if(!current||current.empty)return {unknown:false,unsaved:false};
-  let scope=null;try{scope=localStorage.getItem(scopeKey);}catch{}
-  const binding=loadBinding(current.identity,scope||undefined),digest=await hashText(current.payload);
-  return {unknown:!scope,unsaved:!(binding&&binding.digest===digest&&!binding.trashed),title:current.title};
- }
- async function wipeDevice(){
-  status.textContent=`Resetting ${folder} on this device…`;
-  const frame=appFrame();if(frame){frame.src='about:blank';await new Promise(r=>setTimeout(r,500));}
-  const result=await resetAppOnDevice(app,{deviceCopies:deleteDeviceCopies});
-  if(result.incomplete.length)console.warn('KeepIt reset: still open',result.incomplete);
-  return result;
- }
- async function resetDevice(){
-  let state=await unsavedWork();
-  if(state.unsaved&&getLibrary()?.isCloud&&navigator.onLine){
-   if(!window.confirm(`“${state.title||folder}” has changes on this device that are not saved in KeepIt yet. Save them to KeepIt first?`))return;
-   await sync();state=await unsavedWork();
-  }
-  if(state.unsaved){
-   const typed=window.prompt(`Your current ${folder} work is not saved in KeepIt and will be lost on this device. Type ${folder.toUpperCase()} to reset anyway.`);
-   if((typed||'').trim().toUpperCase()!==folder.toUpperCase()){status.textContent='Reset cancelled. Nothing was changed.';return;}
-  }else if(!window.confirm(`Reset ${folder} on this device? Its settings and copies kept in this browser are cleared. Your work saved in KeepIt stays and opens again.`))return;
-  await wipeDevice();location.reload();
- }
- async function eraseWork(){
-  const cloud=await connected();
-  const files=(await cloud.repo.list()).filter(file=>file.revision&&file.kind!=='map');
-  const typed=window.prompt(`Erase all ${folder} work? ${files.length} saved file${files.length===1?'':'s'} move to KeepIt Trash (you can restore them there), and ${folder} is reset on this device. Other devices keep their own copy until they are reset. Type ERASE ${folder.toUpperCase()} to continue.`);
-  if((typed||'').trim().toUpperCase()!==`ERASE ${folder.toUpperCase()}`){status.textContent='Erase cancelled. Nothing was changed.';return;}
-  const kept=[];
-  for(const file of files){
-   status.textContent=`Moving ${file.title} to KeepIt Trash…`;
-   const result=await cloud.repo.trash(file.key,file.revision);
-   if(result.conflict)kept.push(file.title);
-  }
-  if(kept.length){status.textContent=`Not erased: ${kept.join(', ')} changed on another device. Refresh and try again. Nothing on this device was reset.`;return;}
-  try{localStorage.setItem(erasedKey(cloud.scope),new Date().toISOString());}catch{}
-  await wipeDevice();location.reload();
- }
- function showReset(){
-  list.replaceChildren();
-  status.textContent=`Reset ${folder} only. KeepIt, its library and the other apps are not touched.`;
-  const box=(title,text,label,work,danger)=>{const card=make('div','',list);card.style.cssText='border:1px solid var(--line,#d8d4c8);border-radius:10px;padding:10px 12px;display:grid;gap:6px';
-   make('strong',title,card);make('p',text,card).style.margin='0';const b=action(label,()=>run(work),card);if(danger)b.style.color='#b3261e';return b;};
-  box('Reset this device',`Clears ${folder}'s settings, drafts and copies kept in this browser, then reopens ${folder}. Work saved in KeepIt stays and opens again. You are asked first if anything is not saved yet.`,`Reset ${folder} on this device`,resetDevice);
-  box(`Erase ${folder} work`,`Moves every saved ${folder} file in KeepIt to Trash (restore them from Trash if needed) and resets this device.${app==='travelit'?' Offline maps are kept.':''} New work starts fresh.`,`Erase all ${folder} work`,eraseWork,true);
- }
- action('Reset…',()=>run(async()=>showReset()));
  action('Device copies',()=>run(()=>browseDeviceCopies()));
  action('Refresh files',()=>run(browse));
  action('Close',()=>panel.close());
