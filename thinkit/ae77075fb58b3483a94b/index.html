@@ -7,12 +7,12 @@
 <button class="icon-btn mobile-menu" id="mobileMenu" type="button" aria-label="Open Pages & Shapes panel" aria-controls="leftSidebar" aria-expanded="false" title="Show Pages & Shapes">☰</button>
 <div class="brand"><span aria-hidden="true" class="brand-mark diagramit-mark"><svg height="36" viewbox="0 0 48 48" width="36"><rect fill="#0D2F4F" height="38" rx="12" width="40" x="4" y="5"></rect><path d="M14 13 H24 C36 13 37 35 24 35 H14 Z" fill="none" stroke="#F7F7F3" stroke-linejoin="round" stroke-width="4.5"></path><path d="M18 24 H35" stroke="#21B6B0" stroke-width="3"></path><circle cx="35" cy="24" fill="#21B6B0" r="4"></circle></svg></span><div class="brand-text"><strong>Think<span class="brand-accent">It</span></strong><small>MAKE IDEAS CONNECT</small></div></div>
 <span class="header-sep"></span>
-<div class="document-title-wrap"><input aria-label="Document title" class="document-title" id="docName" spellcheck="false" title="Rename document" value="DiagramIt Workspace"/><span class="save-status" id="saveStatus" title="This version saves only on this device"><span class="status-dot"></span>Checking local storage…</span></div>
+<div class="document-title-wrap"><input aria-label="Document title" class="document-title" id="docName" spellcheck="false" title="Rename document" value="ThinkIt Workspace"/><span class="save-status" id="saveStatus" title="This version saves only on this device"><span class="status-dot"></span>Checking local storage…</span></div>
 <div class="header-actions">
 <button aria-label="Undo" class="icon-btn" id="btnUndo" title="Undo (⌘Z)">↶</button><button aria-label="Redo" class="icon-btn" id="btnRedo" title="Redo (⇧⌘Z)">↷</button>
 <span class="header-sep compact-sep"></span><button class="quiet-btn" id="btnCommand" title="Command palette (⌘K)"><span class="magnify">⌕</span> <span class="hide-narrow">Commands</span> <kbd>⌘K</kbd></button>
 <button class="top-btn top-btn-outline" id="btnExport">Export <span class="chevron">⌄</span></button><button class="top-btn top-btn-primary" id="btnSave">Save <span class="hide-narrow">locally</span></button>
-<button class="top-btn top-btn-outline" id="bubbleOpenTop" style="display:none" title="Open DiagramIt project">Open JSON</button><button class="top-btn top-btn-outline" id="bubbleModeTop" style="display:none" title="Change diagram type">◯ Bubble Diagram ▾</button><button aria-label="Toggle dark mode" class="icon-btn" id="btnTheme" title="Toggle dark mode">◐</button>
+<button class="top-btn top-btn-outline" id="bubbleOpenTop" style="display:none" title="Open ThinkIt project">Open JSON</button><button class="top-btn top-btn-outline" id="bubbleModeTop" style="display:none" title="Change diagram type">◯ Bubble Diagram ▾</button><button aria-label="Toggle dark mode" class="icon-btn" id="btnTheme" title="Toggle dark mode">◐</button>
 <button class="icon-btn" id="btnHelp" title="Help and shortcuts">?</button>
 </div>
 </header>
@@ -41,9 +41,9 @@
 <div class="sidebar-divider"></div>
 <div class="section-title-row"><div class="sidebar-heading">Outline</div><button class="mind-notes-trigger" hidden="" id="btnMindNotes" title="Open searchable Outline &amp; Notes">Notes</button><button class="mini-text-btn" id="btnOutlineExpand" title="Expand all branches">Expand</button></div>
 <div class="outline-tree" id="outlineTree"></div>
-<div class="sidebar-bottom-note">Your diagrams remain on this device. Export a DiagramIt JSON backup to move them to another computer.</div>
+<div class="sidebar-bottom-note">Your diagrams remain on this device. Export a ThinkIt JSON backup to move them to another computer.</div>
 </div>
-<div class="left-footer"><button class="footer-action" id="btnImport" title="Open a saved DiagramIt JSON project"><span>↥</span> Open JSON</button><button class="footer-action" id="btnNewDoc" title="Create new workspace"><span>＋</span> New workspace</button></div>
+<div class="left-footer"><button class="footer-action" id="btnImport" title="Open a saved ThinkIt JSON project"><span>↥</span> Open JSON</button><button class="footer-action" id="btnNewDoc" title="Create new workspace"><span>＋</span> New workspace</button></div>
 </aside>
 <section class="editor-shell">
 <div class="editor-toolbar">
@@ -127,15 +127,15 @@
 <div hidden="" id="modalRoot"></div>
 <div aria-labelledby="diStartTitle" aria-modal="true" class="di-start-screen" hidden="" id="diStartScreen" role="dialog">
 <div class="di-start-card"><div class="di-start-logo">Think<b>It</b></div>
-<h1 id="diStartTitle">What would you like to do?</h1><p>Open an existing ThinkIt or DiagramIt project, or create a completely blank project. You choose the diagram type and template before anything is drawn.</p>
-<div class="di-start-actions"><button class="di-start-action" id="diStartOpen" type="button"><span class="di-start-icon">↥</span><strong>Open Project</strong><small>Choose a DiagramIt JSON file from your Mac. Your diagrams and formatting will be preserved.</small></button>
+<h1 id="diStartTitle">What would you like to do?</h1><p>Open an existing ThinkIt or ThinkIt project, or create a completely blank project. You choose the diagram type and template before anything is drawn.</p>
+<div class="di-start-actions"><button class="di-start-action" id="diStartOpen" type="button"><span class="di-start-icon">↥</span><strong>Open Project</strong><small>Choose a ThinkIt JSON file from your Mac. Your diagrams and formatting will be preserved.</small></button>
 <button class="di-start-action" id="diStartCreate" type="button"><span class="di-start-icon">＋</span><strong>Create Blank Project</strong><small>Choose Flowchart, Org Chart, Mind Map, Bubble Diagram or Business Model Canvas.</small></button></div>
 <button class="di-start-resume" id="diStartRecent" type="button">☷ Project Manager / Open Recent</button>
 <button class="di-start-resume" hidden="" id="diStartResume" type="button">↪ Resume the project saved on this device</button>
 <p class="di-start-foot">Closing a diagram tab later will hide it, not delete it. Use File → Download Portable JSON for an editable backup.</p></div>
 </div>
 <script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/thinkit-0.js"></script>
-<script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/thinkit-1.js"></script>
+<script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/thinkit-1.js?v=name-1"></script>
 <link href="/thinkit/ae77075fb58b3483a94b/assets/outline-workspace.css" rel="stylesheet"/><script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/outline-wbs.js"></script>
 <script defer src="/thinkit/ae77075fb58b3483a94b/assets/business-model-host.js"></script><script defer src="/thinkit/ae77075fb58b3483a94b/assets/timeline-host.js?v=tl-7"></script>
 <script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/flow-hierarchy.js"></script>
@@ -143,10 +143,10 @@
 <script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/branch-reflow.js"></script>
 <script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/subtree-layout.js"></script>
 <script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/flow-route-lanes.js"></script>
-<script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/flow-focus.js"></script>
+<script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/flow-focus.js?v=name-1"></script>
 <script defer src="/thinkit/ae77075fb58b3483a94b/assets/responsibility-catalog.js"></script>
 <script defer src="/thinkit/ae77075fb58b3483a94b/assets/role-review.js"></script>
 <script defer src="/thinkit/ae77075fb58b3483a94b/assets/swimlane-view.js?v=sketch-2"></script>
 <script defer src="/thinkit/ae77075fb58b3483a94b/assets/sketch-shapes.js?v=3"></script><script defer src="/thinkit/ae77075fb58b3483a94b/assets/mind-layout.js?v=1"></script>
-<script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/thinkit-2.js?v=sketch-2"></script><script defer src="/thinkit/ae77075fb58b3483a94b/assets/sketch-diagram.js?v=5"></script>
+<script defer="" src="/thinkit/ae77075fb58b3483a94b/assets/thinkit-2.js?v=name-1"></script><script defer src="/thinkit/ae77075fb58b3483a94b/assets/sketch-diagram.js?v=5"></script>
 </body></html>

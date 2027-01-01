@@ -584,3 +584,9 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
   - Note from testing: a ThinkIt canvas edited a moment before a reset can reach KeepIt without its last edit. Give ThinkIt a few seconds after "Synced" (under investigation).
 - **Personal data:** removed a personal name from a TravelIt test and a client project name from two release notes. The apps contain no personal data.
 
+## KI-097 · ThinkIt still said "DiagramIt" (Jan 1, 2027)
+
+- **Fix:** 38 user-facing texts in ThinkIt (menus, buttons, messages, help, page titles, export names) now say ThinkIt.
+- **Unchanged, so existing work keeps opening:** the file format name `DIAGRAMIT` and old `.diagramit` storage keys are internal and stay. ThinkIt still opens older DiagramIt JSON files.
+- **Cache:** scripts are reloaded with `?v=name-1`.
+
