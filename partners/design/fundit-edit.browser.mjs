@@ -62,6 +62,8 @@ async function check(browser,name){
   await fill('amount','3500');await fill('name','School fees (new rate)');await shot('edit-bill');await saved();
   let s=await ws(),o=s.obligations.find(x=>x.name==='School fees (new rate)');
   assert.ok(o,'renamed');assert.equal(o.versions.at(-1).amountMinor,350000);
+  // The upcoming payments are rebuilt just after the save; on a slow machine (seen in WebKit) that can finish a moment later.
+  await frame().waitForFunction(id=>window.FundItTest.store.state.occurrences.some(x=>x.obligationId===id&&x.dueDate==='2027-01-30'),o.id,{timeout:10000});s=await ws();
   assert.equal(s.occurrences.find(x=>x.obligationId===o.id&&x.dueDate==='2027-01-30').amountMinor,350000,'the next payment uses the new amount');
   assert.equal(s.obligations.filter(x=>x.name.startsWith('School fees')).length,1,'edited, not a new bill');
   // Only the name changed: no new version
