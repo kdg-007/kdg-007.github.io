@@ -110,7 +110,9 @@ async function checkLauncher(browser,origin,layout){
   for(const workspace of workspaces){
    const menu=await checkMenu(home,'Today');
    const page=await open(menu.locator('a[href="'+entry+workspace.id+'"]'));
-   await workspace.content(page).waitFor({state:'visible',timeout:20000});
+   // A new window in WebKit on a busy CI machine can take over 20 s to finish loading; this checks navigation, not speed.
+   await page.waitForLoadState('domcontentloaded',{timeout:45000});
+   await workspace.content(page).waitFor({state:'visible',timeout:45000});
    if(workspace.id==='keepit'){
     await page.waitForFunction(()=>document.querySelector('#result-count')?.textContent?.includes('items'),null,{timeout:15000});
    }
@@ -463,7 +465,7 @@ let browser;const featureFailures=[];
 try {
  await new Promise((ok,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',ok);});
  const origin='https://127.0.0.1:'+server.address().port;
- for(const engine of [chromium,webkit]){
+ for(const engine of process.env.STABILITY_CHROMIUM_ONLY?[chromium]:[chromium,webkit]){
   browser=await engine.launch({headless:true});
   const ctx=await browser.newContext({ignoreHTTPSErrors:true,
     viewport:{width:1180,height:820},serviceWorkers:'block'});

@@ -47,7 +47,8 @@ const screenOf=(frame,id)=>frame.evaluate(id=>{const h=window.ThinkItSketchHost,
 // Like a real Pencil: the stroke starts on whatever is under it (a handle, a shape), not just the canvas.
 const inkOn=(frame,pts)=>frame.evaluate(pts=>{const svg=document.getElementById('diagramSvg'),r=svg.getBoundingClientRect(),t=document.elementFromPoint(r.left+pts[0].x,r.top+pts[0].y),o={pointerType:'pen',pointerId:23,isPrimary:true,bubbles:true,cancelable:true};
  t.dispatchEvent(new PointerEvent('pointerdown',{...o,clientX:r.left+pts[0].x,clientY:r.top+pts[0].y,pressure:.5,buttons:1}));for(const p of pts.slice(1))svg.dispatchEvent(new PointerEvent('pointermove',{...o,clientX:r.left+p.x,clientY:r.top+p.y,buttons:1}));svg.dispatchEvent(new PointerEvent('pointerup',{...o,clientX:r.left+pts.at(-1).x,clientY:r.top+pts.at(-1).y}));},pts);
-const twoTaps=async(frame,p)=>{await ink(frame,[[p]]);await ink(frame,[[p]]);};
+// Both taps in one step, as a real double tap: two separate browser calls can land too far apart on a slow machine.
+const twoTaps=(frame,p)=>ink(frame,[[p],[p]]);
 const edgeMid=(frame,from,to)=>frame.evaluate(({from,to})=>{const h=window.ThinkItSketchHost,v=h.view(),e=h.edges().find(e=>e.from===from&&(!to||e.to===to)),q=e.points,a=q[Math.floor((q.length-1)/2)],b=q[Math.ceil((q.length-1)/2)];return{x:(a.x+b.x)/2*v.k+v.x,y:(a.y+b.y)/2*v.k+v.y};},{from,to});
 const touchTap=(frame,n)=>frame.evaluate(n=>{const svg=document.getElementById('diagramSvg'),r=svg.getBoundingClientRect();
  for(let i=0;i<n;i++)svg.dispatchEvent(new PointerEvent('pointerdown',{pointerType:'touch',pointerId:40+i,clientX:r.left+600+i*30,clientY:r.top+500,bubbles:true,cancelable:true}));

@@ -590,3 +590,11 @@ Plan approved by the owner: the sketchbook and Write by hand become one "Journal
 - **Unchanged, so existing work keeps opening:** the file format name `DIAGRAMIT` and old `.diagramit` storage keys are internal and stay. ThinkIt still opens older DiagramIt JSON files.
 - **Cache:** scripts are reloaded with `?v=name-1`.
 
+
+## KI-098 · Tests that failed at random (Jan 2, 2027)
+
+18 failed runs reviewed. Causes and fixes:
+- Journal notebook ("execution context destroyed", always at the old-drawing step) and other drawing-heavy checks: Chromium ran short of shared memory in the CI container (Docker's 64 MB default). The container now runs with `--ipc=host --init`, as Playwright advises; the notebook test names a browser crash if one still happens.
+- ThinkIt Pencil sketch (label box did not open): the test sent a double tap as two separate browser calls, which on a slow machine could land more than ThinkIt's 450 ms double-tap window apart. Both taps are now sent in one step. The app itself is unchanged.
+- Shared navigation (WebKit, a newly opened app window still loading after 20 s): waits for the page to load first, with 45 s for each step.
+- TravelIt busy day and FundIt editing: already fixed (KI-091 and the fixed-clock change); the failures were on older branches or from the New Year date.

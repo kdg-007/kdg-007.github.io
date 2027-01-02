@@ -27,6 +27,8 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-noble
+      # Chromium needs more shared memory than Docker's 64 MB default; without it, drawing-heavy pages crash at random.
+      options: --ipc=host --init
     timeout-minutes: 36
     steps:
       - uses: actions/checkout@v4
