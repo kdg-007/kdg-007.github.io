@@ -45,6 +45,8 @@ try {
       for (const [size, viewport] of [['IPAD', {width: 1180, height: 820}], ['IPHONE', {width: 390, height: 844}]]) {
         const page = await browser.newPage({viewport});
         const errors = []; page.on('pageerror', e => errors.push(e.message));
+        // A browser crash (for example out of shared memory in CI) shows up as "execution context destroyed"; name it.
+        page.on('crash', () => console.error(`BROWSER PAGE CRASHED (${size} ${name})`));
         await page.goto(origin + '/notebook.html');
         // The Journal must never navigate away from itself (that would lose unsaved ink). If anything does, say what and where.
         page.on('framenavigated', f => { if (f === page.mainFrame()) console.error(`UNEXPECTED NAVIGATION (${size}) to ${f.url()}`); });
